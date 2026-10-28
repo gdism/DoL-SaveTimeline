@@ -1,0 +1,49 @@
+{
+  "name": "AutoBackup",
+  "version": "1.0.0",
+  "nickName": {
+    "cn": "存档自动备份",
+    "en": "Auto Backup"
+  },
+  "description": "定时自动备份存档：显式备份下载 .save 文件，隐式备份静默存进浏览器本地数据库（游戏存档列表里看不到），支持网页 / 安卓 / PC，备份页面仿原版设置界面。",
+  "styleFileList": [],
+  "scriptFileList_inject_early": [],
+  "scriptFileList_earlyload": [],
+  "scriptFileList_preload": [],
+  "scriptFileList": [
+    "script/autobackup.js"
+  ],
+  "tweeFileList": [
+    "game/autobackup.twee"
+  ],
+  "imgFileList": [],
+  "imgFileReplaceList": [],
+  "additionFile": [
+    "README.md"
+  ],
+  "addonPlugin": [
+    {
+      "modName": "TweeReplacer",
+      "addonName": "TweeReplacerAddon",
+      "modVersion": "^1.0.0",
+      "params": [
+        {
+          "tip": "【AutoBackup】在「存档」浮层页签栏末尾追加“备份”页签",
+          "passage": "overlayReplace",
+          "findString": "<<replace #customOverlayContent>><<optionsExportImport>><</replace>>\n\t\t<</button>>",
+          "replace": "<<replace #customOverlayContent>><<optionsExportImport>><</replace>>\n\t\t<</button>>\n\t\t<<abTabButton>>"
+        }
+      ]
+    }
+  ],
+  "dependenceInfo": [
+    {
+      "modName": "ModLoader",
+      "version": "^2.60.1"
+    },
+    {
+      "modName": "TweeReplacer",
+      "version": "^1.0.0"
+    }
+  ]
+}

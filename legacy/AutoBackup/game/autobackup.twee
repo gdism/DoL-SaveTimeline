@@ -1,0 +1,180 @@
+:: AutoBackup Styles [stylesheet]
+/* AutoBackup：只补极少量样式，其余全部沿用原版 settingsGrid 系列类名 */
+.ab-page-note {
+	opacity: 0.75;
+	font-size: 0.92em;
+}
+.ab-row {
+	display: block;
+	padding: 0.2em 0;
+}
+.ab-time {
+	color: gold;
+}
+.ab-copied {
+	display: block;
+	width: 100%;
+	min-height: 6em;
+	margin-top: 0.4em;
+	font-family: monospace;
+	font-size: 0.78em;
+}
+
+:: AutoBackup Widgets [widget]
+<<widget "abInit">><<silently>>
+	<<if window.DolAutoBackup>><<run window.DolAutoBackup.ensureConfig()>><</if>>
+<</silently>><</widget>>
+
+<<widget "abTabButton">><<silently>>
+	<<set _abLabel to "备份">>
+<</silently>><<button _abLabel>><<toggleTab>><<replace "#customOverlayContent">><<abPage>><</replace>><</button>><</widget>>
+
+<<widget "abPage">>
+	<<abInit>>
+	<<if !$abCfg>>
+		<div class="settingsGrid" data-ab-page="main">
+			<div class="settingsHeader options"><span class="gold">自动备份</span></div>
+			<div class="settingsToggleItemWide"><span class="red">AutoBackup 的脚本没有加载成功，请查看 Mod 加载日志。</span></div>
+		</div>
+	<<else>>
+		<<set _abView to $abCfg.view>>
+		<<if _abView is "list">>
+			<<abListPage>>
+		<<else>>
+			<<abMainPage>>
+		<</if>>
+	<</if>>
+<</widget>>
+
+<<widget "abMainPage">>
+	<<set _abSt to window.DolAutoBackup.status()>>
+	<div class="settingsGrid" data-ab-page="main">
+		<div class="settingsHeader options"><span class="gold">自动备份</span></div>
+		<div class="settingsToggleItemWide">
+			<<if $abCfg.enabled>>
+				<span class="green">自动备份已启用</span>
+			<<else>>
+				<span class="red">自动备份已关闭</span>
+			<</if>>
+			· 每 <<print $abCfg.intervalMin>> 分钟检查一次
+			<br>
+			上次备份：<span class="gold"><<print _abSt.lastText>></span>
+			<<if _abSt.lastMode isnot "">>（<<print _abSt.lastMode>>）<</if>>
+			<br>
+			隐式备份：<<print _abSt.count>> 份，共 <<print _abSt.sizeText>>　|　存储：<<print _abSt.backend>>
+			<br>
+			<<if _abSt.canNow.ok>>
+				<span class="green">当前可以备份</span>
+			<<else>>
+				<span class="red">当前无法备份：<<print _abSt.canNow.reason>></span>
+			<</if>>
+			<<link "刷新">><<run window.DolAutoBackup.rerender()>><</link>>
+		</div>
+		<div class="settingsToggleItem">
+			<label><<checkbox "$abCfg.enabled" false true autocheck>> 启用自动备份</label>
+		</div>
+		<div class="settingsToggleItem">
+			<label><<checkbox "$abCfg.explicit" false true autocheck>> 显式备份：每次备份都往浏览器下载一份 .save 文件</label>
+		</div>
+		<div class="settingsToggleItem">
+			<label><<checkbox "$abCfg.implicit" false true autocheck>> 隐式备份：后台静默保存，游戏存档列表里看不到</label>
+		</div>
+		<div class="settingsToggleItem">
+			<span class="gold">备份间隔：</span><br>
+			<<set _abMins to ["1", "5", "10", "15", "30", "60"]>>
+			<<for _abMin range _abMins>>
+				<<capture _abMin>>
+					<label><<radiobutton "$abCfg.intervalMin" _abMin autocheck>> <<print _abMin>> 分钟</label><<if _abMin isnot "60">> | <</if>>
+				<</capture>>
+			<</for>>
+		</div>
+		<div class="settingsToggleItem">
+			<span class="gold">隐式备份保留份数：</span><br>
+			<<set _abKeeps to ["5", "10", "20", "50"]>>
+			<<for _abKeep range _abKeeps>>
+				<<capture _abKeep>>
+					<label><<radiobutton "$abCfg.keep" _abKeep autocheck>> <<print _abKeep>> 份</label><<if _abKeep isnot "50">> | <</if>>
+				<</capture>>
+			<</for>>
+		</div>
+	</div>
+	<hr>
+	<div class="settingsGrid">
+		<div class="settingsHeader options"><span class="gold">操作</span></div>
+		<div class="settingsToggleItemWide">
+			<<button "立即备份">><<run window.DolAutoBackup.manualBackup()>><</button>>
+			<<button "立即导出存档">><<run window.DolAutoBackup.manualExport()>><</button>>
+			<<button "隐式备份列表">><<run window.DolAutoBackup.setView("list")>><</button>>
+			<<button "复制存档文本">><<run window.DolAutoBackup.copySave()>><</button>>
+		</div>
+		<<if _abSt.message>>
+			<div class="settingsToggleItemWide"><span class="green"><<print _abSt.message>></span></div>
+		<</if>>
+		<<if _abSt.error>>
+			<div class="settingsToggleItemWide"><span class="red"><<print _abSt.error>></span></div>
+		<</if>>
+		<<set _abCopy to window.DolAutoBackup.copyFallbackText()>>
+		<<if _abCopy isnot "">>
+			<div class="settingsToggleItemWide">
+				剪贴板不可用，下面是存档文本，请手动全选复制后另存为 .save 文件：
+				<textarea class="ab-copied" readonly><<print _abCopy>></textarea>
+			</div>
+		<</if>>
+		<div class="settingsToggleItemWide ab-page-note">
+			显式备份会出现在浏览器下载目录里；隐式备份只存在浏览器本地数据库，不会被游戏的“清除存档”删掉，但清空浏览器站点数据会一起消失。
+			备份只在游戏进行中、且不在战斗/回放/禁存段落时进行。
+		</div>
+	</div>
+<</widget>>
+
+<<widget "abListPage">>
+	<div class="settingsGrid" data-ab-page="list">
+		<div class="settingsHeader options"><span class="gold">隐式备份</span></div>
+		<<set _abRows to window.DolAutoBackup.listRows()>>
+		<<set _abLoading to window.DolAutoBackup.isLoading()>>
+		<<if _abLoading>>
+			<div class="settingsToggleItemWide">正在读取本地备份…</div>
+		<<elseif _abRows.length is 0>>
+			<div class="settingsToggleItemWide">还没有隐式备份。打开“隐式备份”并等一个间隔，或点“立即备份”。</div>
+		<<else>>
+			<<for _abRow range _abRows>>
+				<<capture _abRow>>
+					<div class="settingsToggleItemWide ab-row">
+						<span class="ab-time"><<print _abRow.when>></span>
+						· 第 <<print _abRow.days>> 天
+						· <<print _abRow.sizeText>>
+						· <<print _abRow.mode>>
+						<br>
+						<<if _abRow.pending>>
+							<span class="red">确认恢复？当前进度会被覆盖。</span>
+							<<link "确认恢复">><<run window.DolAutoBackup.confirmRestore(_abRow.id)>><</link>>
+							| <<link "取消">><<run window.DolAutoBackup.requestRestore(0)>><</link>>
+						<<elseif _abRow.pendingDelete>>
+							<span class="red">确认删除这份备份？</span>
+							<<link "确认删除">><<run window.DolAutoBackup.deleteOne(_abRow.id)>><</link>>
+							| <<link "取消">><<run window.DolAutoBackup.askDelete(0)>><</link>>
+						<<else>>
+							<<link "恢复">><<run window.DolAutoBackup.requestRestore(_abRow.id)>><</link>>
+						<</if>>
+						| <<link "导出">><<run window.DolAutoBackup.exportOne(_abRow.id)>><</link>>
+						| <<link "删除">><<run window.DolAutoBackup.askDelete(_abRow.id)>><</link>>
+					</div>
+				<</capture>>
+			<</for>>
+		<</if>>
+		<div class="settingsToggleItemWide">
+			<<link "返回设置">><<run window.DolAutoBackup.setView("main")>><</link>>
+			|
+			<<if $abCfg.confirmClear>>
+				<span class="red">确认清空全部隐式备份？</span>
+				<<link "确认清空">><<run window.DolAutoBackup.clearAll(true)>><</link>>
+				| <<link "取消">><<run window.DolAutoBackup.clearAll(false)>><</link>>
+			<<else>>
+				<<link "清空全部">><<run window.DolAutoBackup.askClear()>><</link>>
+			<</if>>
+		</div>
+		<<if $abCfg.lastError>>
+			<div class="settingsToggleItemWide"><span class="red"><<print $abCfg.lastError>></span></div>
+		<</if>>
+	</div>
+<</widget>>
