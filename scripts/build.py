@@ -1,0 +1,80 @@
+"""Local M0 build. No network, player storage, or legacy build execution."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMON = [
+    "src/shared/result.js",
+    "src/shared/host.js",
+    "src/adapters/game/capabilities.js",
+]
+PROFILES = {
+    "backup-only": ["src/backup/entry.js"],
+    "rewind-only": ["src/rewind/entry.js"],
+    "combined": ["src/backup/entry.js", "src/rewind/entry.js"],
+}
+
+def sources(profile):
+    return COMMON + PROFILES[profile] + ["src/profiles/" + profile + ".js"]
+
+def bundle(profile):
+    text = "\n".join((ROOT / p).read_text(encoding="utf-8") for p in sources(profile))
+    return "(function () {\n'use strict';\ntry {\n" + text + (
+        "\n} catch (error) {\n"
+        "if (window.console) window.console.error('[AutoBackup M0]', error.message);\n"
+        "}\n})();\n"
+    )
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default=str(ROOT / "build"))
+    args = parser.parse_args()
+    out = Path(args.out).resolve()
+    if out.exists():
+        raise SystemExit("Refusing to overwrite existing build output: " + str(out))
+    out.mkdir(parents=True)
+    reports = []
+    for profile in PROFILES:
+        folder = out / profile
+        (folder / "script").mkdir(parents=True)
+        entry = folder / "script" / "entry.js"
+        code = bundle(profile)
+        entry.write_text(code, encoding="utf-8", newline="\n")
+        subprocess.run(["node", "--check", str(entry)], check=True)
+        boot = {
+            "name": "AutoBackup2-" + profile,
+            "version": "0.1.0-m0",
+            "styleFileList": [],
+            "scriptFileList": ["script/entry.js"],
+            "tweeFileList": [],
+            "imgFileList": [],
+            "dependenceInfo": [{"modName": "ModLoader", "version": ">=2.101.1"}],
+        }
+        data = json.dumps(boot, ensure_ascii=False, indent=2).encode("utf-8")
+        (folder / "boot.json").write_bytes(data)
+        package = out / ("AutoBackup2-" + profile + "-0.1.0-m0.mod.zip")
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("boot.json", data)
+            archive.writestr("script/entry.js", code.encode("utf-8"))
+        with zipfile.ZipFile(package) as archive:
+            assert set(archive.namelist()) == {"boot.json", "script/entry.js"}
+            assert archive.read("script/entry.js") == entry.read_bytes()
+        reports.append({
+            "profile": profile,
+            "package": package.name,
+            "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
+            "sources": sources(profile),
+            "scriptSha256": hashlib.sha256(entry.read_bytes()).hexdigest(),
+            "scope": "M0 development program; not a feature-complete release",
+        })
+    (out / "build-report.json").write_text(
+        json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(json.dumps(reports, ensure_ascii=False, indent=2))
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,7 @@
+build/
+artifacts/
+tests/private/
+node_modules/
+__pycache__/
+*.save
+*.apk

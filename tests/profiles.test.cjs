@@ -1,0 +1,58 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '..');
+const common = ['src/shared/result.js', 'src/shared/host.js', 'src/adapters/game/capabilities.js'];
+function start(names, profile, withEngine = true) {
+    const effects = [];
+    const forbid = (name) => () => { effects.push(name); throw new Error(name); };
+    const context = vm.createContext({
+        console: { error: (...args) => effects.push(['error', ...args]) },
+        indexedDB: { open: forbid('database') },
+        localStorage: { setItem: forbid('storage') },
+        fetch: forbid('network'), setInterval: forbid('timer'), setTimeout: forbid('timer'),
+    });
+    vm.runInContext('window = globalThis', context);
+    if (withEngine) vm.runInContext(
+        'State = { history: [{ title:"Start", variables:{} }], marshalForSave(){}, deltaEncode(){}, deltaDecode(){} };' +
+        'Config = { saves: {id:"dol"} }; Story = {domId:"dol"};' +
+        'StartConfig = {version:"0.5.12.13"}; LZString = {compressToBase64(){}};' +
+        'Save = {slots:{get(){}}};', context
+    );
+    const files = common.concat(names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
+    const code = files.map(p => fs.readFileSync(path.join(root, p), 'utf8')).join('\n');
+    vm.runInContext('(function(){ "use strict"; ' + code + '\n})()', context);
+    return { context, effects, code };
+}
+for (const [profile, names] of [
+    ['backup-only', ['backup']], ['rewind-only', ['rewind']], ['combined', ['backup', 'rewind']]
+]) {
+    test(profile + ' starts independently without writes or automatic work', () => {
+        const { context, effects, code } = start(names, profile);
+        assert.deepEqual(effects, []);
+        for (const name of names) {
+            const api = context[name === 'backup' ? 'AutoBackup2Backup' : 'AutoBackup2Rewind'];
+            assert.equal(api.inspectGame().value.ready, true);
+            assert.equal(api.inspectGame().value.compatible, true);
+            api.dispose();
+            assert.equal(api.inspectGame().code, 'MODULE_DISPOSED');
+        }
+        if (profile === 'backup-only') {
+            assert.equal(context.AutoBackup2Rewind, undefined);
+            assert.equal(code.includes('createRewindModule'), false);
+        }
+        if (profile === 'rewind-only') {
+            assert.equal(context.AutoBackup2Backup, undefined);
+            assert.equal(code.includes('createBackupModule'), false);
+        }
+        assert.deepEqual(effects, []);
+    });
+    test(profile + ' tolerates absent game and reports unsupported capability', () => {
+        const { context, effects } = start(names, profile, false);
+        const api = context[names[0] === 'backup' ? 'AutoBackup2Backup' : 'AutoBackup2Rewind'];
+        assert.equal(api.inspectGame().value.compatible, false);
+        assert.deepEqual(effects, []);
+    });
+}

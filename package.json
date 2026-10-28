@@ -1,0 +1,9 @@
+{
+  "name": "autobackup-modular",
+  "version": "0.1.0-m0",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "build": "python scripts/build.py"
+  }
+}
