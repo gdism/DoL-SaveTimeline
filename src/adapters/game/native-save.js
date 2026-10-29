@@ -1,0 +1,124 @@
+function createNativeSaveCodec(host) {
+    const data = createDataTools(host.JSON);
+    // Parser limits, not player-selected defaults. No storage or lifecycle effects.
+    const maxCompressedChars = 8 * 1024 * 1024;
+    const maxExpandedChars = 32 * 1024 * 1024;
+    function fail(error, phase) {
+        return failure(error.code || 'SAVE_FORMAT_INVALID', phase, {
+            reason: error.message, path: error.path || null
+        });
+    }
+    function validate(envelope) {
+        if (!envelope || typeof envelope !== 'object' || typeof envelope.id !== 'string') throw new Error('missing save identity');
+        const st = envelope.state;
+        if (!st || typeof st !== 'object') throw new Error('missing state');
+        const hasHistory = Object.hasOwn(st, 'history'), hasDelta = Object.hasOwn(st, 'delta');
+        if (hasHistory === hasDelta) throw new Error('exactly one history representation required');
+        const frames = hasHistory ? st.history : st.delta;
+        if (!Array.isArray(frames) || !frames.length || frames.length > 10000) throw new Error('invalid history size');
+        if (!Number.isInteger(st.index) || st.index < 0 || st.index >= frames.length) throw new Error('invalid active index');
+        if (hasHistory) for (const frame of frames) {
+            if (!frame || typeof frame.title !== 'string' || !frame.variables || typeof frame.variables !== 'object' ||
+                    Array.isArray(frame.variables)) throw new Error('invalid native moment');
+            if (Object.hasOwn(frame, 'pull') && (!Number.isFinite(frame.pull) || frame.pull < 0)) throw new Error('invalid PRNG pull');
+        }
+        if (Object.hasOwn(st, 'expired') && (!Array.isArray(st.expired) || st.expired.some(v => typeof v !== 'string'))) {
+            throw new Error('invalid expired passages');
+        }
+        return { historyCount: frames.length, activeIndex: st.index, identity: envelope.id, representation: hasHistory ? 'history' : 'delta' };
+    }
+    function decode(text, expectedId, domId) {
+        try {
+            if (typeof text !== 'string' || text.length > maxCompressedChars) throw new Error('compressed save limit exceeded');
+            const jsonText = decodeNativeBase64(text, maxExpandedChars);
+            const encoded = host.LZString.compressToBase64(jsonText);
+            if (!text.startsWith(encoded) || text.length === encoded.length) throw new Error('missing or noncanonical save data/trailer');
+            const trailerText = decodeNativeBase64(text.slice(encoded.length), 65536);
+            const trailer = data.parsePlain(trailerText, 65536);
+            const identityKey = domId || expectedId;
+            if (typeof identityKey !== 'string' || trailer[identityKey] !== encoded.length ||
+                    Object.keys(trailer).length !== 1) throw new Error('trailer identity/offset mismatch');
+            if (host.LZString.compressToBase64(trailerText) !== text.slice(encoded.length)) throw new Error('invalid trailing data');
+            const nativeEnvelope = data.parse(jsonText);
+            data.validateNativeTree(nativeEnvelope);
+            const summary = validate(nativeEnvelope);
+            if (expectedId && nativeEnvelope.id !== expectedId) throw new Error('save identity mismatch');
+            let envelope = null;
+            const warnings = [];
+            try { envelope = data.fromNativeData(nativeEnvelope); }
+            catch (error) {
+                if (error.code !== 'CODEC_UNSUPPORTED_TYPE') throw error;
+                warnings.push({ code: 'NATIVE_REVIVAL_PRESERVED', path: error.path, reason: error.message });
+            }
+            return ok({ envelope: envelope, nativeEnvelope: nativeEnvelope,
+                typedSupported: envelope !== null, summary: summary }, warnings);
+        } catch (error) { return fail(error, 'decode'); }
+    }
+    function encode(envelope, domId) {
+        try {
+            const summary = validate(envelope);
+            const jsonText = data.stringify(data.nativeData(envelope));
+            if (jsonText.length > maxExpandedChars) throw new Error('expanded save limit exceeded');
+            const encoded = host.LZString.compressToBase64(jsonText);
+            const trailer = {};
+            trailer[domId] = encoded.length;
+            const text = encoded + host.LZString.compressToBase64(data.stringify(trailer));
+            const checked = decode(text, envelope.id, domId);
+            if (!checked.ok) return checked;
+            if (!checked.value.typedSupported || data.signature(checked.value.envelope) !== data.signature(envelope)) throw new Error('save round-trip mismatch');
+            return ok({ text: text, summary: summary, formatVersion: 'dol-native-save-v1' });
+        } catch (error) { return fail(error, 'encode'); }
+    }
+    function encodeNativeEnvelope(nativeEnvelope, domId) {
+        try {
+            data.validateNativeTree(nativeEnvelope);
+            const summary = validate(nativeEnvelope);
+            if (typeof domId !== 'string' || !domId) throw new Error('missing dom identity');
+            const jsonText = data.stringify(nativeEnvelope);
+            if (jsonText.length > maxExpandedChars) throw new Error('expanded save limit exceeded');
+            const body = host.LZString.compressToBase64(jsonText);
+            const trailer = {}; trailer[domId] = body.length;
+            const text = body + host.LZString.compressToBase64(data.stringify(trailer));
+            const checked = decode(text, nativeEnvelope.id, domId);
+            if (!checked.ok) return checked;
+            if (data.stringify(checked.value.nativeEnvelope) !== jsonText) throw new Error('native wire round-trip mismatch');
+            return ok({text: text, summary: summary, formatVersion: 'dol-native-save-v1'}, checked.warnings);
+        } catch (error) { return fail(error, 'encode-native'); }
+    }
+    function stateSignature() {
+        const state = host.State;
+        const signature = {
+            history: state.history, variables: state.variables,
+            activeIndex: state.activeIndex, expired: state.expired || [], qc: state.qc
+        };
+        if (state.prng) {
+            signature.seed = state.prng.seed;
+            signature.pull = state.prng.pull;
+        }
+        return data.signature(signature);
+    }
+    function captureCurrent(policy) {
+        try {
+            if (!policy || policy.historyDepth !== 'all') return failure('CAPTURE_POLICY_REQUIRED', 'capture', { required: 'historyDepth: all' });
+            const state = host.State;
+            if (!state || !Array.isArray(state.history) || !state.history.length) return failure('ENGINE_NOT_READY', 'capture');
+            if (!host.Config || !host.Config.saves || !host.Story || !host.LZString ||
+                    typeof state.marshalForSave !== 'function') return failure('ENGINE_UNSUPPORTED', 'capture');
+            const before = stateSignature();
+            if (state.variables.ironmanmode) return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'ironman path not validated' });
+            if (typeof host.Config.saves.isAllowed === 'function' && !host.Config.saves.isAllowed()) {
+                return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'game disallows saving' });
+            }
+            const count = state.history.length;
+            const st = state.marshalForSave(count, true);
+            if (!st || !st.history || st.history.length !== count || st.index !== state.activeIndex) throw new Error('capture history mismatch');
+            const envelope = { id: host.Config.saves.id, state: st, idx: state.qc };
+            if (host.Config.saves.version) envelope.version = host.Config.saves.version;
+            const encoded = encode(envelope, host.Story.domId);
+            if (stateSignature() !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
+            return encoded;
+        } catch (error) { return fail(error, 'capture'); }
+    }
+    return Object.freeze({ encode: encode, encodeNativeEnvelope: encodeNativeEnvelope,
+        decode: decode, captureCurrent: captureCurrent });
+}

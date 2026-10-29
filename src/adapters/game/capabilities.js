@@ -19,5 +19,8 @@ function createGameAdapter(host) {
             ready: !!(state && Array.isArray(state.history) && state.history.length > 0)
         });
     }
-    return Object.freeze({ probe: probe });
+    return Object.freeze({
+        probe: probe,
+        createSaveCodec: function () { return createNativeSaveCodec(host); }
+    });
 }

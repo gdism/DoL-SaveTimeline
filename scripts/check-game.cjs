@@ -1,0 +1,170 @@
+// Target-owned M0 check, using the selected Paisley 6.1 CDP transport.
+// Only a new browser profile + randomized localhost origin; no real player profile.
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
+const { spawn } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
+const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
+const tool = path.resolve(toolArg);
+const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
+const browserFile = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const workspace = path.resolve(__dirname, '../..');
+const relative = path.relative(workspace, out);
+if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Output must be inside this task workspace');
+if (fs.existsSync(out)) throw new Error('Refusing existing output');
+fs.mkdirSync(out, { recursive: true });
+const digest = value => createHash('sha256').update(value).digest('hex');
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const record = { startedAt: new Date().toISOString(), status: 'running', profiles: [],
+    scope: 'Owned desktop game/loader profile startup; not Android/full backup/rewind acceptance',
+    tool: {root: tool, version: require(path.join(tool, 'package.json')).version} };
+const save = () => fs.writeFileSync(path.join(out, 'game-check.json'), JSON.stringify(record, null, 2));
+save();
+async function waitFor(client, expression, seconds) {
+    const deadline = performance.now() + seconds * 1000;
+    let lastError = null;
+    while (performance.now() < deadline) {
+        try { if (await client.evaluate(expression)) return; } catch (error) { lastError = error.message; }
+        await pause(200);
+    }
+    throw new Error('Observed-state timeout: ' + (lastError || expression));
+}
+function exitObserved(child, timeout) {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+    return new Promise(resolve => {
+        const timer = setTimeout(() => {child.off('exit', done); resolve(false);}, timeout);
+        function done() {clearTimeout(timer); resolve(true);}
+        child.once('exit', done);
+    });
+}
+async function check(profile, html) {
+    const report = {profile, status:'running', stage:'create', cleanup:{}};
+    record.profiles.push(report); save();
+    const folder = path.join(out, profile);
+    fs.mkdirSync(folder);
+    const browserProfile = path.join(folder, 'browser-profile');
+    fs.mkdirSync(browserProfile);
+    let server, browser, client, endpoint;
+    try {
+        const route = '/' + randomUUID();
+        server = http.createServer((req, res) => {
+            if (req.url !== route || req.method !== 'GET') {res.statusCode=404;res.end();return;}
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('Content-Security-Policy',
+                "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; img-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'");
+            res.end(html);
+        });
+        await new Promise((resolve, reject) => {server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+        const url = 'http://127.0.0.1:' + server.address().port + route;
+        report.origin = url; save();
+        browser = spawn(browserFile, [
+            '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+            '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
+        ], {windowsHide:true,stdio:'ignore'});
+        let spawnError;
+        browser.on('error', error => {spawnError=error;});
+        const active = path.join(browserProfile,'DevToolsActivePort');
+        for(let i=0;i<100 && !fs.existsSync(active) && !spawnError;i++) await pause(100);
+        if(spawnError || !fs.existsSync(active)) throw spawnError || new Error('Owned browser startup failed');
+        const port=fs.readFileSync(active,'utf8').split('\n')[0];
+        if(!/^\d+$/.test(port)) throw new Error('Invalid owned browser endpoint');
+        endpoint='http://127.0.0.1:'+port;
+        let pages=[];
+        for(let i=0;i<50;i++){
+            pages=(await targets(endpoint)).filter(p=>p.type==='page'&&p.url===url);
+            if(pages.length===1)break;
+            await pause(100);
+        }
+        if(pages.length!==1)throw new Error('Owned target not unique');
+        report.targetId=pages[0].id;
+        client=await connect(endpoint,15000,()=>{},pages[0].id);
+        await client.send('Page.enable');
+        report.stage='game-ready';save();
+        await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
+        const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+        const packageFile=path.join(build,'AutoBackup2-'+profile+'-0.1.0-m0.mod.zip');
+        const packageBytes=fs.readFileSync(packageFile);
+        const name='AutoBackup2-'+profile;
+        report.packageSha256=digest(packageBytes);
+        const persistExpression='(async()=>{const c=modUtils.getModLoadController();' +
+            'if((await c.listModIndexDB()).length || (await c.loadHiddenModList()).length) throw Error("Origin not empty");' +
+            'const bytes='+JSON.stringify(packageBytes.toString('base64'))+';' +
+            'const boot=await c.checkModZipFileIndexDB(bytes);' +
+            'if(boot.name!=='+JSON.stringify(name)+')throw Error("Wrong mod package");' +
+            'await c.addModIndexDB('+JSON.stringify(name)+',bytes);' +
+            'return (await c.listModIndexDB()).length===1;})()';
+        report.stage='persist';save();
+        if(!await client.evaluate(persistExpression))throw new Error('Mod write not confirmed');
+        report.stage='reload';save();
+        await client.send('Page.reload',{ignoreCache:true});
+        await waitFor(client,
+            '(typeof window.SugarCube?.State !== "undefined") && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
+        const current=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+        if(current===previous)throw new Error('New game document not confirmed');
+        report.loaderId=current;
+        report.stage='loaded-program';save();
+        const checkExpression='(()=>{const info=modUtils.getModAndFromInfo('+JSON.stringify(name)+');' +
+            'return {from:info.from,version:info.mod.version,declaredScripts:info.mod.bootJson.scriptFileList,source:info.mod.cache.scriptFileItems.items,' +
+            'backup:window.AutoBackup2Backup?.inspectGame(),rewind:window.AutoBackup2Rewind?.inspectGame(),' +
+            'backupStatus:window.AutoBackup2Backup?.status(),rewindStatus:window.AutoBackup2Rewind?.status()};})()';
+        const loaded=await client.evaluate(checkExpression);
+        const expectedSource=fs.readFileSync(path.join(build,profile,'script/entry.js'));
+        if(!Array.isArray(loaded.source)||loaded.source.length!==1||loaded.source[0].name!=='script/entry.js'||
+            JSON.stringify(loaded.declaredScripts)!=='["script/entry.js"]')throw new Error('Unexpected loaded script list');
+        loaded.sourceSha256=digest(loaded.source[0].content);
+        delete loaded.source;
+        report.loaded=loaded;save();
+        if(loaded.from!=='IndexDB'||loaded.sourceSha256!==digest(expectedSource))throw new Error('Loaded package/source identity mismatch');
+        const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
+        for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
+        if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        report.status='passed';
+        console.log(profile+': packaged source and independent startup passed');
+    } catch(error) {
+        report.status='failed';report.reason=error.message;
+        report.errorCause={code:error.cause?.code||error.code||null,message:error.cause?.message||null};
+        if(client)report.diagnostic=await client.evaluate('({state:!!window.SugarCube?.State,modUtils:!!window.modUtils,backup:!!window.AutoBackup2Backup,rewind:!!window.AutoBackup2Rewind})').catch(()=>null);
+        throw error;
+    } finally {
+        if(browser){
+            try{await client?.send('Browser.close');}catch(_){}
+            client?.close();
+            let closed=await exitObserved(browser,3000);
+            if(!closed){browser.kill();closed=await exitObserved(browser,3000);}
+            report.cleanup.browser=closed?'closed':'unknown';
+            if(!closed)record.cleanupUncertain=true;
+        }
+        if(server){
+            report.cleanup.server=await new Promise(resolve=>{server.close(e=>resolve(e?'unknown':'closed'));server.closeAllConnections();});
+        }
+        save();
+    }
+}
+(async()=>{
+    fs.copyFileSync(game,path.join(out,'game-source.html'),fs.constants.COPYFILE_EXCL);
+    const original=fs.readFileSync(path.join(out,'game-source.html'));
+    record.gameSha256=digest(original);
+    const text=original.toString('utf8');
+    const re=/<script\b[^>]*>\s*window\.modDataValueZipList\s*=\s*(\[[\s\S]*?\])\s*;?\s*<\/script>/g;
+    const matches=[...text.matchAll(re)];
+    if(matches.length!==1)throw new Error('Exactly one standard embedded mod registry required');
+    const entries=JSON.parse(matches[0][1]);
+    if(!Array.isArray(entries)||entries.some(v=>typeof v!=='string'))throw new Error('Unexpected mod registry');
+    const html=Buffer.from(text.replace(re,'<script>window.modDataValueZipList=[];</script>'));
+    record.excludedEmbeddedMods=entries.length;
+    record.servedHtmlSha256=digest(html);
+    fs.writeFileSync(path.join(out,'game-isolated.html'),html,{flag:'wx'});
+    save();
+    for(const profile of ['backup-only','rewind-only','combined'])await check(profile,html);
+    record.status=record.cleanupUncertain?'partial':'passed';
+})().catch(error=>{
+    record.status='failed';record.reason=error.message;
+    record.errorCause={code:error.cause?.code||error.code||null,message:error.cause?.message||null};
+    process.exitCode=1;
+    console.error(error.message);
+}).finally(()=>{
+    record.completedAt=new Date().toISOString();save();
+    console.log(JSON.stringify({status:record.status,profiles:record.profiles.map(p=>({profile:p.profile,status:p.status,cleanup:p.cleanup}))}));
+});
