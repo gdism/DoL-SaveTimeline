@@ -1,0 +1,163 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {webcrypto, createHash} = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const {engine, run, root} = require('./engine.cjs');
+function setup() {
+    const e = engine();
+    e.context.testCrypto = webcrypto;
+    e.context.TestTextEncoder = TextEncoder;
+    for (const file of ['src/shared/bytes.js','src/adapters/game/slots.js']) e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    e.run(`host.crypto=testCrypto; host.TextEncoder=TestTextEncoder;
+        var reader=createSlotReader(host);
+        var base={id:Config.saves.id,idx:7,title:'manual',date:123,metadata:{saveId:12345},
+          state:{index:1,seed:'a',expired:['expired'],history:[
+            {title:'one',pull:1,variables:{saveId:12345,value:1}},
+            {title:'two',pull:4,variables:{saveId:12345,value:2}}]}};
+        var stored={slot:1,data:base.state};
+        var detail={slot:1,data:Object.fromEntries(Object.entries(base).filter(([k])=>k!=='state'))};
+        var calls={writes:0,loads:0};
+        host.idb={active:true,getAllSaves:async()=>[stored],getSaveDetails:async()=>[detail],
+          getItem:async()=>stored,setItem(){calls.writes++},loadState(){calls.loads++}};
+        var ref={backend:'idb',kind:'manual',id:'1'};
+    `);
+    return e;
+}
+test('IDB delta + baddies become independent native save without eval or mutating backend objects',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        globalThis.pwned=0;
+        base.state.history[0].variables.special=JSON._real_stringify(['(revive:date)','2020-01-01T00:00:00.000Z']);
+        base.state.history[0].baddies=["['special']"];
+        base.state.history[1].variables.special=JSON._real_stringify(['(revive:eval)','(globalThis.pwned=1)']);
+        base.state.history[1].baddies=["['special']"];
+        base.state.delta=State.deltaEncode(base.state.history);delete base.state.history;
+        const before=dataTools.signature({stored,detail});
+        const result=await reader.read(ref);
+        if(!result.ok)return {result};
+        const decoded=codec.decode(result.value.text,Config.saves.id,Story.domId);
+        return {result,decoded,unchanged:before===dataTools.signature({stored,detail}),pwned,calls};
+    });
+    assert.equal(r.result.ok,true,JSON.stringify(r.result));
+    assert.equal(r.unchanged,true);
+    assert.equal(r.pwned,0);
+    assert.equal(r.calls.writes+r.calls.loads,0);
+    const wire=r.decoded.value.nativeEnvelope;
+    assert.equal(wire.state.history.length,2);
+    assert.equal(wire.state.history[0].variables.special[0],'(revive:date)');
+    assert.equal(wire.state.history[1].variables.special[0],'(revive:eval)');
+    assert.equal(Object.hasOwn(wire.state.history[0],'baddies'),false);
+    assert.equal(wire.state.seed,'a');
+    assert.equal(wire.state.history[1].pull,4);
+    assert.equal(wire.metadata.saveId,12345);
+    assert.equal(r.result.value.sha256,createHash('sha256').update(r.result.value.text).digest('hex'));
+    assert.equal(r.result.value.byteCount,Buffer.byteLength(r.result.value.text));
+    assert.equal(e.effects.onLoad+e.effects.onSave+e.effects.show,0);
+});
+test('IDB saved slot output is accepted by exact native loader',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const result=await reader.read(ref);
+        if(!result.ok)return {result};
+        const returned=deserialize(result.value.text);
+        return {result,title:State.passage,value:State.variables.value,metadata:returned};
+    });
+    assert.equal(r.result.ok,true,JSON.stringify(r.result));
+    assert.equal(r.title,'two');assert.equal(r.value,2);assert.equal(r.metadata.saveId,12345);
+    assert.equal(e.effects.onSave,0);assert.equal(e.effects.onLoad,1);
+});
+test('inventory reports corrupt/missing-details/orphan slots and preserves other readable slots',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const valid=stored;
+        const bad={slot:2,data:{index:9,history:[]}};
+        const noDetail={slot:3,data:base.state};
+        host.idb.getAllSaves=async()=>[valid,bad,noDetail];
+        host.idb.getSaveDetails=async()=>[detail,{slot:2,data:detail.data},{slot:4,data:detail.data}];
+        host.idb.getItem=async id=>({1:valid,2:bad,3:noDetail})[id];
+        return await reader.enumerate(['idb']);
+    });
+    assert.equal(r.ok,true,JSON.stringify(r));
+    assert.equal(r.value.slots.length,4);
+    assert.equal(r.value.slots[0].status,'readable');
+    assert.equal(r.value.slots.filter(v=>v.status==='failed').length,3);
+    assert.equal(Object.hasOwn(r.value.slots[0],'text'),false);
+});
+test('legacy auto/manual zero and IDB auto zero remain distinct; empty and disabled are explicit',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const empty=null;
+        host.Save={autosave:{get:()=>base},slots:{length:2,ok:false,get:n=>n===0?base:empty}};
+        stored.slot=0;detail.slot=0;
+        const all=await reader.enumerate(['idb','legacy']);
+        const good=await reader.read({backend:'legacy',kind:'manual',id:'0'});
+        const emptyRead=await reader.read({backend:'legacy',kind:'manual',id:'1'});
+        return {all,good,emptyRead};
+    });
+    assert.equal(r.all.ok,true,JSON.stringify(r));
+    const refs=Array.from(r.all.value.slots,v=>[v.slotRef.backend,v.slotRef.kind,v.slotRef.id].join(':'));
+    assert.deepEqual(refs,['idb:auto:0','legacy:auto:auto','legacy:manual:0','legacy:manual:1']);
+    assert.equal(r.all.value.backends[1].enabled,false);
+    assert.equal(r.good.ok,true);
+    assert.equal(r.emptyRead.value.status,'empty');
+});
+test('undefined IDB reads and missing backend capabilities never masquerade as empty slots',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        host.idb.getItem=async()=>undefined;
+        const missing=await reader.read(ref);
+        host.idb.getAllSaves=async()=>undefined;
+        const inventory=await reader.enumerate(['idb','legacy']);
+        return {missing,inventory};
+    });
+    assert.equal(r.missing.code,'SLOT_READ_FAILED');
+    assert.equal(r.inventory.ok,true);
+    assert.equal(r.inventory.value.backends.every(b=>b.status==='failed'),true);
+});
+test('slot revision binds a selection and changes during repeated reads are rejected',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const first=await reader.read(ref);
+        const matched=await reader.read(ref,first.value.revision);
+        base.state.history[1].variables.value=8;
+        const stale=await reader.read(ref,first.value.revision);
+        let count=0;
+        host.idb.getItem=async()=>{base.state.history[1].variables.value=++count;return stored;};
+        const racing=await reader.read(ref);
+        return {first,matched,stale,racing};
+    });
+    assert.equal(r.first.ok&&r.matched.ok,true);
+    assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.racing.code,'SOURCE_CHANGED');
+});
+test('unsafe, broken and duplicate baddies paths fail individually without evaluation',async()=>{
+    for(const pathText of ["['__proto__']['x']","['missing']","['x']);globalThis.pwned=1;//"]){
+        const e=setup();e.context.testPath=pathText;
+        const r=await run(e,async function(){
+            globalThis.pwned=0;base.state.history[0].baddies=[testPath];
+            const result=await reader.read(ref);return {result,pwned};
+        });
+        assert.equal(r.result.ok,false);assert.equal(r.pwned,0);
+    }
+    const e=setup();
+    const r=await run(e,async function(){
+        base.state.history[0].variables.x='1';base.state.history[0].baddies=["['x']","['x']"];
+        return await reader.read(ref);
+    });
+    assert.equal(r.ok,false);
+});
+test('invalid references, unsupported values and missing SHA fail visibly',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const badRef=await reader.read({backend:'idb',kind:'manual',id:'0'});
+        const badList=await reader.enumerate(['idb','idb']);
+        base.state.history[0].variables.fn=function(){};
+        const unsupported=await reader.read(ref);delete base.state.history[0].variables.fn;
+        host.crypto=null;
+        const noHash=await reader.read(ref);
+        return {badRef,badList,unsupported,noHash};
+    });
+    assert.equal(r.badRef.ok,false);assert.equal(r.badList.ok,false);
+    assert.equal(r.unsupported.code,'CODEC_UNSUPPORTED_TYPE');assert.match(r.unsupported.details.path,/variables.fn/);
+    assert.equal(r.noHash.ok,false);assert.match(r.noHash.details.reason,/SHA-256/);
+});

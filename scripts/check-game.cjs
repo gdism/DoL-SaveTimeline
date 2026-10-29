@@ -4,6 +4,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
 const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
+const exerciseSlots = process.argv.includes('--slots');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -120,6 +121,13 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseSlots && profile !== 'rewind-only') {
+            report.stage='owned-slot-fixtures';save();
+            const exercise=require('../tests/browser-slots.cjs');
+            report.slotChecks=await client.evaluate('('+exercise.toString()+')()');
+            if(report.slotChecks?.status!=='passed')throw new Error('Owned slot checks failed');
+            save();
+        }
         report.status='passed';
         console.log(profile+': packaged source and independent startup passed');
     } catch(error) {

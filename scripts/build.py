@@ -16,9 +16,9 @@ COMMON = [
     "src/adapters/game/capabilities.js",
 ]
 PROFILES = {
-    "backup-only": ["src/backup/entry.js"],
+    "backup-only": ["src/shared/bytes.js", "src/adapters/game/slots.js", "src/backup/entry.js"],
     "rewind-only": ["src/rewind/entry.js"],
-    "combined": ["src/backup/entry.js", "src/rewind/entry.js"],
+    "combined": ["src/shared/bytes.js", "src/adapters/game/slots.js", "src/backup/entry.js", "src/rewind/entry.js"],
 }
 
 def sources(profile):

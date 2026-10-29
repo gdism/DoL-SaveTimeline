@@ -11,6 +11,12 @@ function createBackupModule(adapter) {
         captureNativeSave: function (policy) {
             return disposed ? failure('MODULE_DISPOSED', 'capture') : adapter.createSaveCodec().captureCurrent(policy);
         },
+        enumerateSlots: function (backends) {
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : adapter.createSlotReader().enumerate(backends);
+        },
+        readSlot: function (slotRef, expectedRevision) {
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : adapter.createSlotReader().read(slotRef, expectedRevision);
+        },
         dispose: function () { disposed = true; }
     });
 }

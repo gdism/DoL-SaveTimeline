@@ -8,6 +8,8 @@ function resolveGameHost() {
         get LZString() { return typeof LZString === 'undefined' ? undefined : LZString; },
         get StartConfig() { return typeof StartConfig === 'undefined' ? undefined : StartConfig; },
         get JSON() { return JSON; },
+        get crypto() { return window.crypto; },
+        get TextEncoder() { return window.TextEncoder; },
         get engineVersion() {
             const version = window.SugarCube && window.SugarCube.version;
             return version && typeof version.toString === 'function' ? version.toString() : null;
