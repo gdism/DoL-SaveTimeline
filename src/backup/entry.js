@@ -3,7 +3,7 @@ function createBackupModule(adapter, services) {
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-native-library', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download'] });
+            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-full-archive', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -25,6 +25,9 @@ function createBackupModule(adapter, services) {
         prepareNativeExport: function (backupId) { return services.prepare(backupId); },
         requestNativeDownload: function (handle) { return services.download(handle); },
         releaseNativeExport: function (handle) { return services.release(handle); },
+        prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
+        requestExportDownload: function (handle) { return services.download(handle); },
+        releaseExport: function (handle) { return services.release(handle); },
         dispose: function () { disposed = true; services.dispose(); }
     });
 }

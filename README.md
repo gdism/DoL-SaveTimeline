@@ -20,10 +20,12 @@ M1新增 enumerateSlots(['idb','legacy']) 与 readSlot(slotRef, expectedRevision
 
 mod清单与可取本体新增 inspectMods / collectMods，保持实际加载顺序，明确repacked/缺件状态及partial决定。累计42项测试通过，实际Loader无业务脚本测试包重新打包及GC缺件检查通过。详见 [M1 mod采集](docs/M1-mod采集.md)。
 
+prepareFullExport / requestExportDownload / releaseExport可将本次明确选择的冻结.save与mod内容导出完整ZIP；必需清单、每项SHA、缺件stop/明确partial及取消均已接入。累计50项测试通过，实际浏览器的槽位→隐式主体→ZIP下载及独立解析核对通过。详见 [M1全量ZIP](docs/M1-全量ZIP.md)。
+
 运行 node --test tests/*.test.cjs。
 构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
 
 ## 尚未决定
 
 Q1基线时点/范围、Q2附件范围/更新时间、Q3首次发布形式、Q4默认开关和数值、Q5高级选择记忆与默认、Q6自动日志节奏均未确定。
-M1的基线、ZIP、mod内容、高级界面、协调器及隐式管理/保留仍未完成；M2—M6尚未实施，58项计划验收并未因此通过。
+M1的基线、高级界面、协调器、隐式管理/保留及其他内容源整合仍未完成；M2—M6尚未实施，58项计划验收并未因此通过。

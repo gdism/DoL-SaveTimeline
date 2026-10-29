@@ -7,6 +7,7 @@ const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
 const exerciseRepository = process.argv.includes('--repository');
 const exerciseMods = process.argv.includes('--mods');
+const exerciseArchive = process.argv.includes('--archive');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -133,7 +134,7 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
-        if(exerciseSlots && profile !== 'rewind-only') {
+        if((exerciseSlots || exerciseArchive) && profile !== 'rewind-only') {
             report.stage='owned-slot-fixtures';save();
             const exercise=require('../tests/browser-slots.cjs');
             report.slotChecks=await client.evaluate('('+exercise.toString()+')()');
@@ -143,7 +144,7 @@ async function check(profile, html) {
         if(exerciseRepository && profile !== 'rewind-only') {
             report.stage='owned-backup-repository';save();
             const exercise=require('../tests/browser-repository.cjs');
-            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder);
+            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
             await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
             const first=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(profile)+')');
             report.repositoryStart=first;save();
@@ -155,7 +156,7 @@ async function check(profile, html) {
             if(!fs.existsSync(downloadFile))throw new Error('Owned native .save download not observed');
             const disk=fs.readFileSync(downloadFile);
             if(digest(disk)!==first.sha256 || disk.length!==first.byteCount)throw new Error('Native .save disk content mismatch');
-            report.nativeDownload={productReceipt:await client.evaluate('window.__ab2DownloadReceipt'),fileSha256:digest(disk),byteCount:disk.length,events:downloadEvents};
+            report.nativeDownload={productReceipt:await client.evaluate('window.__ab2DownloadReceipt'),fileSha256:digest(disk),byteCount:disk.length,events:downloadEvents.slice()};
             if(!report.nativeDownload.productReceipt?.ok || report.nativeDownload.productReceipt.value.diskConfirmed!==false)throw new Error('Incorrect download receipt');
             await client.evaluate('AutoBackup2Backup.releaseNativeExport(window.__ab2DownloadHandle)');
             const beforeReload=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
@@ -166,7 +167,7 @@ async function check(profile, html) {
             report.repositoryResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+','+JSON.stringify(profile)+')');
             save();
         }
-        if(exerciseMods && profile !== 'rewind-only') {
+        if((exerciseMods || exerciseArchive) && profile !== 'rewind-only') {
             report.stage='owned-loader-fixtures';save();
             for(const suffix of ['Z','A']){
                 const fixtureBytes=fs.readFileSync(path.join(build,'owned-fixtures',suffix+'.zip')).toString('base64');
@@ -191,6 +192,47 @@ async function check(profile, html) {
                 delete receipt._bytes;receipt.independentZipParser='Pinned JSZip 3.10.1';
             }
             save();
+        }
+        if(exerciseArchive && profile !== 'rewind-only') {
+            report.stage='owned-full-archive';save();
+            const exercise=require('../tests/browser-archive.cjs');
+            const firstEvent=downloadEvents.length;
+            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+            const prepared=await client.evaluate('('+exercise.toString()+')()');report.archiveChecks=prepared;save();
+            if(!/^[0-9a-f-]{36}\.zip$/.test(prepared.filename))throw new Error('Unsafe generated archive filename');
+            const point=await client.evaluate('(()=>{const r=document.getElementById("ab2-owned-archive-download").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+            await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+            await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+            const diskFile=path.join(downloadFolder,prepared.filename);
+            for(let n=0;n<100&&!fs.existsSync(diskFile);n++)await pause(100);
+            if(!fs.existsSync(diskFile))throw new Error('Full archive download not observed');
+            const disk=fs.readFileSync(diskFile);
+            if(digest(disk)!==prepared.sha256||disk.length!==prepared.byteCount)throw new Error('Full ZIP disk identity mismatch');
+            const Parser=require('../tests/jszip-fixture.cjs'),parsed=await Parser.loadAsync(new Uint8Array(disk),{checkCRC32:true});
+            const manifestText=await parsed.file('manifest.json').async('string'),manifest=JSON.parse(manifestText);
+            if(digest(Buffer.from(manifestText,'utf8'))!==prepared.manifestSha256||manifest.completion!=='partial')throw new Error('Full ZIP manifest mismatch');
+            const actual=Object.keys(parsed.files).filter(p=>!parsed.files[p].dir).sort();
+            if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(e=>e.path)].sort()))throw new Error('Archive has undeclared/missing entries');
+            let saves=0,mods=0;
+            for(const entry of manifest.entries){
+                const bytes=await parsed.file(entry.path).async('uint8array');
+                if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw new Error('Archive entry byte/hash mismatch');
+                if(entry.path.endsWith('.save')){
+                    const lz=require('../tests/private/lz.cjs'),native=JSON.parse(lz.decompressFromBase64(Buffer.from(bytes).toString('utf8')));
+                    if(native.state.history.length!==2||native.state.index!==1||native.state.history[1].variables.value!==2)throw new Error('Independent save payload mismatch');saves++;
+                }
+                if(entry.kind==='mod-package'){
+                    const inner=await Parser.loadAsync(new Uint8Array(bytes),{checkCRC32:true});
+                    const boot=JSON.parse(await inner.file('boot.json').async('string'));
+                    if(boot.name!=='AutoBackup2-Owned-Fixture-A'||await inner.file('data/中文.txt').async('string')!=='owned fixture A')throw new Error('Nested mod content mismatch');mods++;
+                }
+            }
+            if(saves!==3||mods!==1)throw new Error('Full ZIP selected content count mismatch');
+            const receipt=await client.evaluate('window.__ab2ArchiveDownloadReceipt');
+            if(!receipt?.ok||receipt.value.diskConfirmed!==false||receipt.value.completion!=='partial')throw new Error('Partial archive download receipt mismatch');
+            report.archiveDownload={productReceipt:receipt,sha256:digest(disk),byteCount:disk.length,saves:saves,mods:mods,allEntryHashes:true,independentCRC:true,events:downloadEvents.slice(firstEvent)};
+            await client.evaluate('AutoBackup2Backup.releaseExport(window.__ab2ArchiveDownloadHandle)');save();
         }
         report.status='passed';
         console.log(profile+': packaged source and independent startup passed');

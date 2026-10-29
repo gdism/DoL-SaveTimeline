@@ -21,7 +21,7 @@ function start(names, profile, withEngine = true) {
         'StartConfig = {version:"0.5.12.13"}; LZString = {compressToBase64(){}};' +
         'Save = {slots:{get(){}}};', context
     );
-    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/services.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
+    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/archive.js','src/backup/services.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
     const code = files.map(p => fs.readFileSync(path.join(root, p), 'utf8')).join('\n');
     vm.runInContext('(function(){ "use strict"; ' + code + '\n})()', context);
     return { context, effects, code };

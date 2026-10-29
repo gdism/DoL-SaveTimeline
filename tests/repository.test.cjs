@@ -6,7 +6,7 @@ const {engine,run,root}=require('./engine.cjs');
 function setup(mode='absent'){
     const e=engine();
     Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestAbortController:AbortController,TestBlob:Blob});
-    for(const file of ['src/shared/bytes.js','src/backup/repository.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    for(const file of ['src/shared/bytes.js','src/adapters/game/native-validation.js','src/backup/repository.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
     e.run(`host.crypto=testCrypto;host.TextEncoder=TestTextEncoder;host.AbortController=TestAbortController;host.Blob=TestBlob;
         var records=new Map(),requests=new Map(),fault={};
         var copy=v=>v==null?v:dataTools.parse(dataTools.stringify(v));
@@ -140,9 +140,10 @@ test('invalid schema, source request or page bounds never writes',async()=>{
         const invalidText=await repo.save(Object.assign({},input,{text:'broken'}));
         const badPage=await repo.list({limit:101});
         const badRef=await repo.save(Object.assign({},input,{sourceBackend:'idb',sourceSlotRef:{backend:'idb',kind:'manual',id:'0'}}));
-        return {unsupported,invalidText,badPage,badRef,count:records.size};
+        const badRevision=await repo.save(Object.assign({},input,{captureRevision:[input.captureRevision]}));
+        return {unsupported,invalidText,badPage,badRef,badRevision,count:records.size};
     });
-    assert.equal(r.unsupported.code,'REQUEST_INVALID');assert.equal(r.invalidText.ok,false);assert.equal(r.badPage.ok,false);assert.equal(r.badRef.code,'REQUEST_INVALID');assert.equal(r.count,0);
+    assert.equal(r.unsupported.code,'REQUEST_INVALID');assert.equal(r.invalidText.ok,false);assert.equal(r.badPage.ok,false);assert.equal(r.badRef.code,'REQUEST_INVALID');assert.equal(r.badRevision.code,'REQUEST_INVALID');assert.equal(r.count,0);
 });
 test('native export requires user activation, returns initiation only and releases all owned URLs',async()=>{
     const e=setup();

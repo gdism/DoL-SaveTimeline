@@ -1,0 +1,104 @@
+function createFullArchive(host) {
+    const data=createDataTools(host.JSON),byteTools=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host);
+    const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const shaPattern=/^[0-9a-f]{64}$/;
+    function issue(code,message){const e=new Error(message);e.code=code;throw e;}
+    function cancelled(signal){if(signal?.aborted)issue('CANCELLED','Full archive cancelled');}
+    function uuid(value){if(typeof value!=='string'||!uuidPattern.test(value))issue('REQUEST_INVALID','Full UUID required');return value;}
+    function slotRef(ref){
+        if(!ref||Object.keys(ref).some(k=>!['backend','kind','id'].includes(k))||!['idb','legacy'].includes(ref.backend)||!['auto','manual'].includes(ref.kind)||typeof ref.id!=='string')issue('REQUEST_INVALID','Invalid archive slot reference');
+        const numeric=/^(0|[1-9][0-9]{0,3})$/.test(ref.id);
+        if(ref.backend==='idb'?!numeric||ref.kind!==(ref.id==='0'?'auto':'manual'):ref.kind==='auto'?ref.id!=='auto':!numeric)issue('REQUEST_INVALID','Invalid archive backend slot');
+        return ref;
+    }
+    function freeze(request){
+        // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
+        const input=data.nativeData(request);
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        uuid(input.requestId);
+        if(!Array.isArray(input.saves)||input.saves.length>256||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
+        let total=0;const selected=new Set();
+        for(const save of input.saves){
+            if(!save||Object.keys(save).some(k=>!['kind','text','slotRef','backupId','nativeOnly','sourceRevision','profileRef'].includes(k))||
+                !['current','slot','implicit'].includes(save.kind)||typeof save.text!=='string')issue('REQUEST_INVALID','Invalid frozen save selection');
+            if(save.text.length>8*1024*1024)issue('ARCHIVE_LIMIT','Save input exceeds codec limit');
+            total+=save.text.length;if(total>64*1024*1024)issue('ARCHIVE_LIMIT','Frozen saves total exceeds 64 Mi characters');
+            if(save.sourceRevision!==undefined&&(typeof save.sourceRevision!=='string'||!shaPattern.test(save.sourceRevision)))issue('REQUEST_INVALID','Invalid source revision');
+            if(save.profileRef!==undefined&&save.profileRef!==null){
+                if(Object.keys(save.profileRef).some(k=>k!=='profileId'))issue('REQUEST_INVALID','Invalid profile reference');uuid(save.profileRef.profileId);
+            }
+            let key=save.kind;
+            if(save.kind==='slot'){slotRef(save.slotRef);key+=':'+save.slotRef.backend+':'+save.slotRef.kind+':'+save.slotRef.id;}
+            else if(save.slotRef!==undefined)issue('REQUEST_INVALID','Unexpected slot reference');
+            if(save.kind==='implicit'){key+=':'+uuid(save.backupId);if(save.nativeOnly!==true)issue('ARCHIVE_UNSUPPORTED','Explicit native-only implicit export required');}
+            else if(save.backupId!==undefined||save.nativeOnly!==undefined)issue('REQUEST_INVALID','Unexpected implicit export field');
+            if(selected.has(key))issue('REQUEST_INVALID','Duplicate selected save source');selected.add(key);
+        }
+        if(input.mods!==null){
+            if(!input.mods||Object.keys(input.mods).some(k=>!['packages','names','expectedRevision'].includes(k)))issue('REQUEST_INVALID','Invalid mod content selection');
+        }
+        if(input.missingItems===undefined)input.missingItems=[];
+        data.parsePlain(data.stringify(input.missingItems),1048576);
+        if(!Array.isArray(input.missingItems)||input.missingItems.length>4096)issue('REQUEST_INVALID','Invalid missing-item list');
+        for(const item of input.missingItems){
+            if(!item||Object.keys(item).some(k=>!['kind','ref','code'].includes(k))||
+                ['kind','ref','code'].some(k=>typeof item[k]!=='string'||!item[k]||item[k].length>4096))issue('REQUEST_INVALID','Invalid missing-item descriptor');
+        }
+        return input;
+    }
+    async function build(request,options){
+        const signal=options?.signal;
+        try{
+            cancelled(signal);const input=freeze(request);
+            if(!input.saves.length&&input.mods===null)issue('EMPTY_SELECTION','Select exportable content');
+            const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
+            const manifest={packageVersion:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+                selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
+                environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
+                entries:entries,warnings:warnings,missingItems:missingItems};
+            async function add(path,bytes,metadata){
+                if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
+                const sha256=await byteTools.sha256(bytes);cancelled(signal);
+                files.push({path:path,bytes:bytes});entries.push(Object.assign({entryId:host.crypto.randomUUID(),kind:metadata.kind,path:path,bytes:bytes.length,sha256:sha256,formatVersion:metadata.formatVersion},metadata));
+            }
+            for(let n=0;n<input.saves.length;n++){
+                cancelled(signal);const save=input.saves[n],checked=validator.verify(save.text);
+                if(!checked.ok){
+                    if(input.missingPolicy==='stop')return checked;
+                    missingItems.push({kind:'save',ref:String(n),code:checked.code});continue;
+                }
+                const entryId=host.crypto.randomUUID();
+                const path=save.kind==='implicit'?'implicit/'+entryId+'.save':save.kind==='slot'?'saves/slots/'+entryId+'.save':'saves/current/'+entryId+'.save';
+                const metadata={entryId:entryId,kind:save.kind+'-save',formatVersion:'dol-native-save-v1',historyCount:checked.value.summary.historyCount,activeIndex:checked.value.summary.activeIndex};
+                for(const key of ['slotRef','backupId','nativeOnly','profileRef','sourceRevision'])if(save[key]!==undefined)metadata[key]=save[key];
+                await add(path,byteTools.bytes(save.text),metadata);
+                for(const warning of checked.warnings)warnings.push(Object.assign({entryId:entryId},warning));
+                options?.onProgress?.({phase:'verifying-saves',completed:n+1,total:input.saves.length,byteCount:entries[entries.length-1].bytes});
+            }
+            if(input.mods!==null){
+                const mods=await createModCollector(host).collect(Object.assign({},input.mods,{missingPolicy:input.missingPolicy}),options);
+                if(!mods.ok)return mods;
+                missingItems.push(...mods.value.manifest.missingItems.map(item=>({kind:item.kind,ref:item.name,code:item.code})));
+                for(const pkg of mods.value.packages){
+                    uuid(pkg.entryId);const path='mods/packages/'+pkg.entryId+'.zip';
+                    const record=mods.value.manifest.entries.find(e=>e.entryId===pkg.entryId);
+                    if(!record)issue('ARCHIVE_INVALID','Missing mod package manifest binding');record.packagePath=path;
+                    await add(path,pkg.bytes,{kind:'mod-package',entryId:pkg.entryId,formatVersion:'zip32-store-utf8-v1',provenance:pkg.provenance});
+                }
+                const modManifestText=data.stringify(mods.value.manifest);data.parsePlain(modManifestText,8*1024*1024);
+                await add('mods/manifest.json',byteTools.bytes(modManifestText),{kind:'mod-manifest',formatVersion:'autobackup-mod-manifest-v1'});
+                warnings.push(...mods.warnings);
+            }
+            if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');
+            if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});
+            manifest.completion=missingItems.length?'partial':'complete';
+            const manifestText=data.stringify(manifest);data.parsePlain(manifestText,8*1024*1024);
+            files.unshift({path:'manifest.json',bytes:byteTools.bytes(manifestText)});
+            cancelled(signal);
+            const output=await zip.build(files,options);cancelled(signal);
+            const manifestSha256=await byteTools.sha256(byteTools.bytes(manifestText));cancelled(signal);
+            return ok({bytes:output.bytes,sha256:output.sha256,byteCount:output.byteCount,filename:input.requestId+'.zip',manifest:manifest,manifestSha256:manifestSha256},warnings);
+        }catch(e){return failure(typeof e.code==='string'?e.code:'ARCHIVE_BUILD_FAILED','build-archive',{reason:e.message});}
+    }
+    return Object.freeze({build:build});
+}

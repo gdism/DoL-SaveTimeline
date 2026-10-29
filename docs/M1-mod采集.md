@@ -23,3 +23,5 @@ JSZip文件使用internalStream分块读取，检查展开量并支持取消，�
 game-mods-001测试器误以为实例constructor提供loadAsync，原失败记录保留；产品无此假设，修正为Node独立字节解析，复用未变构建。测试JSZip提取自固定游戏，保留原字节与哈希，只放tests/private，不进入Git或产品。
 
 正式高级界面、全量ZIP整合、基线和完整恢复仍未完成；原整合包所有mod、ModPack、Android、大包/性能及自动网络运行监测均未据此宣称全部验收。
+
+后续进展：所选正常.save与mod内容的ZIP整合已完成，见[M1全量ZIP](M1-全量ZIP.md)；上述本项完成时的范围记录保留。

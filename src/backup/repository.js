@@ -1,5 +1,5 @@
 function createBackupRepository(host, store, attachmentState) {
-    const data=createDataTools(host.JSON), byteTools=createByteTools(host), codec=createNativeSaveCodec(host);
+    const data=createDataTools(host.JSON), byteTools=createByteTools(host), validator=createNativeSaveValidator(host);
     const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const digestPattern=/^[0-9a-f]{64}$/;
     function issue(code,message){const e=new Error(message);e.code=code;throw e;}
@@ -8,21 +8,6 @@ function createBackupRepository(host, store, attachmentState) {
     function plain(value){return data.parsePlain(data.stringify(data.nativeData(value)),9*1024*1024);}
     function immutable(record){return Object.fromEntries(Object.entries(record).filter(([key])=>!['status','verifiedAt','revision','recordSha256'].includes(key)));}
     const hash=value=>byteTools.sha256(byteTools.bytes(typeof value==='string'?value:data.stringify(value)));
-    function checkHistory(state){
-        if(!state.delta)return;
-        let previous,expanded=0;
-        const limit=32*1024*1024;
-        for(let n=0;n<state.delta.length;n++){
-            if(n && typeof host.State?.deltaDecode!=='function')issue('ENGINE_UNSUPPORTED','Native delta decoder unavailable');
-            const moment=n?host.State.deltaDecode([previous,state.delta[n]])?.[1]:state.delta[0];
-            if(!moment || typeof moment.title!=='string' || !moment.variables || typeof moment.variables!=='object' || Array.isArray(moment.variables))issue('SAVE_FORMAT_INVALID','Delta does not reconstruct valid native moments');
-            if(Object.hasOwn(moment,'pull')&&(!Number.isFinite(moment.pull)||moment.pull<0))issue('SAVE_FORMAT_INVALID','Invalid reconstructed random-state field');
-            // Keep one previous moment, not the whole expanded history. JSON wrappers stay opaque.
-            expanded+=data.stringify(moment).length;
-            if(expanded>limit)issue('SAVE_EXPANSION_LIMIT','Reconstructed native history exceeds 32 Mi characters');
-            previous=moment;
-        }
-    }
     function fail(e,phase,backupId){
         const code=e.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof e.code==='string'?e.code:'BACKUP_STORAGE_FAILED';
         return failure(code,phase,{reason:e.message,backupId:backupId||null});
@@ -38,7 +23,7 @@ function createBackupRepository(host, store, attachmentState) {
             uuid(value.profileRef.profileId);
         }
         if(!['current','idb','legacy','import'].includes(value.sourceBackend))issue('REQUEST_INVALID','Explicit source backend required');
-        if(!digestPattern.test(value.captureRevision))issue('REQUEST_INVALID','Source revision SHA-256 required');
+        if(typeof value.captureRevision!=='string'||!digestPattern.test(value.captureRevision))issue('REQUEST_INVALID','Source revision SHA-256 required');
         if(['idb','legacy'].includes(value.sourceBackend)){
             const ref=value.sourceSlotRef;
             if(!ref || Object.keys(ref).some(k=>!['backend','kind','id'].includes(k)) || ref.backend!==value.sourceBackend ||
@@ -62,9 +47,8 @@ function createBackupRepository(host, store, attachmentState) {
         if(record.status==='staged' ? record.revision!==0 || record.verifiedAt!==undefined :
             record.revision!==1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
         if(await hash(immutable(record))!==record.recordSha256)issue('HASH_MISMATCH','Backup metadata checksum mismatch');
-        const checked=codec.decode(payload.text,host.Config?.saves?.id,host.Story?.domId);
+        const checked=validator.verify(payload.text);
         if(!checked.ok)issue(checked.code,checked.details.reason);
-        checkHistory(checked.value.nativeEnvelope.state);
         const content=byteTools.bytes(payload.text), sha=await byteTools.sha256(content);
         if(sha!==payload.sha256 || sha!==record.payloadSha256 || content.length!==payload.byteCount || content.length!==record.payloadBytes ||
             payload.formatVersion!=='dol-native-save-v1' || record.nativeFormatVersion!==payload.formatVersion ||
@@ -77,9 +61,8 @@ function createBackupRepository(host, store, attachmentState) {
         try{
             cancelled(signal);
             const input=freezeRequest(request);
-            const checked=codec.decode(input.text,host.Config?.saves?.id,host.Story?.domId);
+            const checked=validator.verify(input.text);
             if(!checked.ok)return checked;
-            checkHistory(checked.value.nativeEnvelope.state);
             const bytes=byteTools.bytes(input.text), sha=await byteTools.sha256(bytes);
             const sourceSlotRef=input.sourceSlotRef?{backend:input.sourceSlotRef.backend,kind:input.sourceSlotRef.kind,id:input.sourceSlotRef.id}:null;
             const fingerprint=await hash({requestId:input.requestId,payloadSha256:sha,profileRef:input.profileRef,

@@ -23,6 +23,14 @@ function createBackupServices(host, mode) {
         catch(e){return failure('EXPORT_RELEASE_FAILED','release-export',{reason:e.message});}
         finally{exports.delete(handle);}
     }
+    function retain(payload,metadata,mime){
+        if(disposed)return unavailable('prepare-export');
+        if(exports.size>=maxExports)return failure('EXPORT_LIMIT','prepare-export',{reason:'Release an existing export first'});
+        if(!host.Blob||!host.URL?.createObjectURL||!host.document)return failure('ENGINE_UNSUPPORTED','prepare-export',{reason:'Browser download unavailable'});
+        const handle=host.crypto.randomUUID(),blob=new host.Blob([payload],{type:mime});
+        const item=Object.assign({url:host.URL.createObjectURL(blob)},metadata);exports.set(handle,item);
+        return ok(Object.assign({handle:handle},metadata));
+    }
     async function prepare(backupId){
         try{
         if(disposed)return unavailable('prepare-export');
@@ -33,11 +41,9 @@ function createBackupServices(host, mode) {
         // Recheck after asynchronous reads so concurrent preparations remain bounded.
         if(exports.size>=maxExports)return failure('EXPORT_LIMIT','prepare-export');
         if(!host.Blob || !host.URL?.createObjectURL || !host.document)return failure('ENGINE_UNSUPPORTED','prepare-export',{reason:'Browser download unavailable; verified text remains readable'});
-        const handle=host.crypto.randomUUID();
-        const blob=new host.Blob([result.value.text],{type:'text/plain;charset=utf-8'});
-        const item={url:host.URL.createObjectURL(blob),filename:backupId+'.save',sha256:result.value.record.payloadSha256,byteCount:result.value.record.payloadBytes};
-        exports.set(handle,item);
-        return ok({handle:handle,filename:item.filename,sha256:item.sha256,byteCount:item.byteCount},result.warnings);
+        const retained=retain(result.value.text,{filename:backupId+'.save',sha256:result.value.record.payloadSha256,byteCount:result.value.record.payloadBytes},'text/plain;charset=utf-8');
+        if(retained.ok)retained.warnings=result.warnings;
+        return retained;
         }catch(e){return failure('EXPORT_PREPARE_FAILED','prepare-export',{reason:e.message});}
     }
     function download(handle){
@@ -49,7 +55,7 @@ function createBackupServices(host, mode) {
         try{
             anchor=host.document.createElement('a');anchor.href=item.url;anchor.download=item.filename;anchor.hidden=true;
             host.document.body.appendChild(anchor);anchor.click();
-            return ok({status:'download-requested',diskConfirmed:false,filename:item.filename,sha256:item.sha256,byteCount:item.byteCount});
+            return ok({status:'download-requested',diskConfirmed:false,filename:item.filename,sha256:item.sha256,byteCount:item.byteCount,completion:item.completion});
         }catch(e){return failure('DOWNLOAD_REQUEST_FAILED','request-download',{reason:e.message});}
         finally{anchor?.remove();}
     }
@@ -70,6 +76,14 @@ function createBackupServices(host, mode) {
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
+        prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
+            const built=await createFullArchive(host).build(request,{signal:signal,onProgress:options?.onProgress});
+            if(!built.ok)return built;
+            if(signal.aborted)return failure('CANCELLED','prepare-full-export');
+            const result=retain(built.value.bytes,{filename:built.value.filename,sha256:built.value.sha256,byteCount:built.value.byteCount,completion:built.value.manifest.completion},'application/zip');
+            if(result.ok){result.value.manifest=built.value.manifest;result.value.manifestSha256=built.value.manifestSha256;result.warnings=built.warnings;}
+            return result;
+        }),
         prepare:prepare,download:download,release:release,
         dispose:function(){disposed=true;for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     });
