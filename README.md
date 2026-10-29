@@ -9,11 +9,14 @@
 这是开发程序，不是可替代1.0.0的功能完整发行版。
 
 编解码支持 Date、Map、Set、RegExp、undefined 等值；实际运行状态中的函数、访问器、循环/共享引用返回明确失败。旧文件的函数恢复表达式可原样保留并重新封装，读取时不执行；尚未验收这些旧文件的完整恢复。
-当前检查：14项隔离测试通过；0.5.12.13 游戏副本中的三个包通过 Loader 实际加载、源码哈希和模块独立启动检查。实际游戏检查排除了原嵌入mod，未覆盖 Android、UI、完整备份存储或回溯。
+M0完成时14项隔离测试通过；0.5.12.13 游戏副本中的三个包通过 Loader 实际加载、源码哈希和模块独立启动检查。实际游戏检查排除了原嵌入mod，未覆盖 Android、正式UI或回溯。
 详见 [M0实施记录](docs/M0-实施记录.md)。
 
 M1新增 enumerateSlots(['idb','legacy']) 与 readSlot(slotRef, expectedRevision)：按后端枚举真实槽位，逐槽返回正常.save文本、长度和SHA-256。选择时保存清单中的revision，导出读取时传回；槽位变化、损坏和缺元数据均明确报错。清单外层ok表示已生成报告，必须另查backends和slots中每项状态；不能把含失败项的报告当完整成功。
 新增8项测试通过，累计22项；实际游戏的独立配置中，IDB手动槽、legacy自动槽及手动slot0的合成样本读取通过，游戏及槽位不变，onSave/onLoad均未触发。详见 [M1槽位读取记录](docs/M1-槽位读取.md)。
+
+隐式库新增 storeNativeSave / listImplicit / readImplicit，以及 prepareNativeExport / requestNativeDownload / releaseNativeExport。写入单份已冻结.save，事务提交后回读验证，再发布；相同请求幂等，未验证条目保持暂存。无回溯包可生成ready条目，组合包当前只能生成待补链主体并单独导出正常.save。
+累计34项测试通过；真实IndexedDB并发/中止、重载续作、损坏拒绝与实际下载SHA核对通过。详见 [M1隐式库与导出](docs/M1-隐式库与导出.md)。
 
 运行 node --test tests/*.test.cjs。
 构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
@@ -21,4 +24,4 @@ M1新增 enumerateSlots(['idb','legacy']) 与 readSlot(slotRef, expectedRevision
 ## 尚未决定
 
 Q1基线时点/范围、Q2附件范围/更新时间、Q3首次发布形式、Q4默认开关和数值、Q5高级选择记忆与默认、Q6自动日志节奏均未确定。
-M1的隐式库、基线、归档与界面仍未完成；M2—M6尚未实施，58项计划验收并未因此通过。
+M1的基线、ZIP、mod内容、高级界面、协调器及隐式管理/保留仍未完成；M2—M6尚未实施，58项计划验收并未因此通过。

@@ -10,6 +10,13 @@ function resolveGameHost() {
         get JSON() { return JSON; },
         get crypto() { return window.crypto; },
         get TextEncoder() { return window.TextEncoder; },
+        get indexedDB() { return window.indexedDB; },
+        get IDBKeyRange() { return window.IDBKeyRange; },
+        get Blob() { return window.Blob; },
+        get URL() { return window.URL; },
+        get document() { return window.document; },
+        get navigator() { return window.navigator; },
+        get AbortController() { return window.AbortController; },
         get engineVersion() {
             const version = window.SugarCube && window.SugarCube.version;
             return version && typeof version.toString === 'function' ? version.toString() : null;

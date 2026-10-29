@@ -1,10 +1,11 @@
-// Target-owned M0 check, using the selected Paisley 6.1 CDP transport.
+// Target-owned isolated checks, using the selected Paisley 6.1 CDP transport.
 // Only a new browser profile + randomized localhost origin; no real player profile.
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
+const exerciseRepository = process.argv.includes('--repository');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -17,7 +18,7 @@ fs.mkdirSync(out, { recursive: true });
 const digest = value => createHash('sha256').update(value).digest('hex');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const record = { startedAt: new Date().toISOString(), status: 'running', profiles: [],
-    scope: 'Owned desktop game/loader profile startup; not Android/full backup/rewind acceptance',
+    scope: 'Owned isolated desktop game/loader and explicitly selected fixture checks; not Android/full-game restore acceptance',
     tool: {root: tool, version: require(path.join(tool, 'package.json')).version} };
 const save = () => fs.writeFileSync(path.join(out, 'game-check.json'), JSON.stringify(record, null, 2));
 save();
@@ -29,6 +30,15 @@ async function waitFor(client, expression, seconds) {
         await pause(200);
     }
     throw new Error('Observed-state timeout: ' + (lastError || expression));
+}
+async function waitForNewDocument(client, previous, seconds) {
+    const deadline=performance.now()+seconds*1000;
+    while(performance.now()<deadline){
+        const frame=(await client.send('Page.getFrameTree')).frameTree.frame;
+        if(frame.loaderId && frame.loaderId!==previous)return frame.loaderId;
+        await pause(100);
+    }
+    throw new Error('New owned game document not observed');
 }
 function exitObserved(child, timeout) {
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
@@ -80,7 +90,8 @@ async function check(profile, html) {
         }
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
-        client=await connect(endpoint,15000,()=>{},pages[0].id);
+        const downloadEvents=[];
+        client=await connect(endpoint,15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -126,6 +137,32 @@ async function check(profile, html) {
             const exercise=require('../tests/browser-slots.cjs');
             report.slotChecks=await client.evaluate('('+exercise.toString()+')()');
             if(report.slotChecks?.status!=='passed')throw new Error('Owned slot checks failed');
+            save();
+        }
+        if(exerciseRepository && profile !== 'rewind-only') {
+            report.stage='owned-backup-repository';save();
+            const exercise=require('../tests/browser-repository.cjs');
+            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder);
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+            const first=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(profile)+')');
+            report.repositoryStart=first;save();
+            const point=await client.evaluate('(()=>{const r=document.getElementById("ab2-owned-download").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+            await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+            await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+            const downloadFile=path.join(downloadFolder,first.filename);
+            for(let n=0;n<100&&!fs.existsSync(downloadFile);n++)await pause(100);
+            if(!fs.existsSync(downloadFile))throw new Error('Owned native .save download not observed');
+            const disk=fs.readFileSync(downloadFile);
+            if(digest(disk)!==first.sha256 || disk.length!==first.byteCount)throw new Error('Native .save disk content mismatch');
+            report.nativeDownload={productReceipt:await client.evaluate('window.__ab2DownloadReceipt'),fileSha256:digest(disk),byteCount:disk.length,events:downloadEvents};
+            if(!report.nativeDownload.productReceipt?.ok || report.nativeDownload.productReceipt.value.diskConfirmed!==false)throw new Error('Incorrect download receipt');
+            await client.evaluate('AutoBackup2Backup.releaseNativeExport(window.__ab2DownloadHandle)');
+            const beforeReload=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            const afterReload=await waitForNewDocument(client,beforeReload,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.readImplicit && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
+            report.repositoryReloadLoaderId=afterReload;
+            report.repositoryResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+','+JSON.stringify(profile)+')');
             save();
         }
         report.status='passed';

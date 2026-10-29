@@ -1,9 +1,9 @@
-function createBackupModule(adapter) {
+function createBackupModule(adapter, services) {
     let disposed = false;
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm0-interface-check', implemented: ['capability-inspection', 'pure-native-save-capture'] });
+            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-native-library', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -17,6 +17,12 @@ function createBackupModule(adapter) {
         readSlot: function (slotRef, expectedRevision) {
             return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : adapter.createSlotReader().read(slotRef, expectedRevision);
         },
-        dispose: function () { disposed = true; }
+        storeNativeSave: function (request, options) { return services.save(request, options); },
+        listImplicit: function (query) { return services.list(query); },
+        readImplicit: function (backupId) { return services.read(backupId); },
+        prepareNativeExport: function (backupId) { return services.prepare(backupId); },
+        requestNativeDownload: function (handle) { return services.download(handle); },
+        releaseNativeExport: function (handle) { return services.release(handle); },
+        dispose: function () { disposed = true; services.dispose(); }
     });
 }

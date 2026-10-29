@@ -1,4 +1,4 @@
-"""Local M0 build. No network, player storage, or legacy build execution."""
+"""Local development build. No network, player storage, or legacy build execution."""
 import argparse
 import hashlib
 import json
@@ -15,10 +15,11 @@ COMMON = [
     "src/adapters/game/native-save.js",
     "src/adapters/game/capabilities.js",
 ]
+BACKUP = ["src/shared/bytes.js", "src/adapters/game/slots.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/services.js", "src/backup/entry.js"]
 PROFILES = {
-    "backup-only": ["src/shared/bytes.js", "src/adapters/game/slots.js", "src/backup/entry.js"],
+    "backup-only": BACKUP,
     "rewind-only": ["src/rewind/entry.js"],
-    "combined": ["src/shared/bytes.js", "src/adapters/game/slots.js", "src/backup/entry.js", "src/rewind/entry.js"],
+    "combined": BACKUP + ["src/rewind/entry.js"],
 }
 
 def sources(profile):
@@ -72,7 +73,7 @@ def main():
             "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
             "sources": sources(profile),
             "scriptSha256": hashlib.sha256(entry.read_bytes()).hexdigest(),
-            "scope": "M0 development program; not a feature-complete release",
+            "scope": "M0/M1 development program; not a feature-complete release",
         })
     (out / "build-report.json").write_text(
         json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"
