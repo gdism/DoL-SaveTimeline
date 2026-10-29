@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
 const exerciseRepository = process.argv.includes('--repository');
+const exerciseMods = process.argv.includes('--mods');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -163,6 +164,32 @@ async function check(profile, html) {
             await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.readImplicit && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
             report.repositoryReloadLoaderId=afterReload;
             report.repositoryResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+','+JSON.stringify(profile)+')');
+            save();
+        }
+        if(exerciseMods && profile !== 'rewind-only') {
+            report.stage='owned-loader-fixtures';save();
+            for(const suffix of ['Z','A']){
+                const fixtureBytes=fs.readFileSync(path.join(build,'owned-fixtures',suffix+'.zip')).toString('base64');
+                const fixtureName='AutoBackup2-Owned-Fixture-'+suffix;
+                await client.evaluate('(async()=>{const c=modUtils.getModLoadController();await c.addModIndexDB('+JSON.stringify(fixtureName)+','+JSON.stringify(fixtureBytes)+');})()');
+            }
+            const oldDocument=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            report.modFixtureLoaderId=await waitForNewDocument(client,oldDocument,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.collectMods && !!window.SugarCube?.State && !!modUtils.getMod("AutoBackup2-Owned-Fixture-A") && typeof JSON._real_parse==="function"',45);
+            const exercise=require('../tests/browser-mods.cjs');
+            report.modChecks=await client.evaluate('('+exercise.toString()+')()');
+            const Parser=require('../tests/jszip-fixture.cjs');
+            for(let n=0;n<report.modChecks.receipts.length;n++){
+                const receipt=report.modChecks.receipts[n],bytes=new Uint8Array(receipt._bytes);
+                const parsed=await Parser.loadAsync(bytes,{checkCRC32:true});
+                const boot=JSON.parse(await parsed.file('boot.json').async('string'));
+                const content=await parsed.file('data/中文.txt').async('string');
+                if(boot.name!==receipt.name||boot.version!=='1.0.0'||content!=='owned fixture '+boot.name.slice(-1))throw new Error('Independent mod ZIP verification failed');
+                if(digest(bytes)!==receipt.sha256)throw new Error('Independent mod byte SHA mismatch');
+                fs.writeFileSync(path.join(folder,'repacked-fixture-'+n+'.zip'),bytes,{flag:'wx'});
+                delete receipt._bytes;receipt.independentZipParser='Pinned JSZip 3.10.1';
+            }
             save();
         }
         report.status='passed';

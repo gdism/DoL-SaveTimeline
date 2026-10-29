@@ -17,6 +17,9 @@ function resolveGameHost() {
         get document() { return window.document; },
         get navigator() { return window.navigator; },
         get AbortController() { return window.AbortController; },
+        get TextDecoder() { return window.TextDecoder; },
+        get setTimeout() { return window.setTimeout && window.setTimeout.bind(window); },
+        get modUtils() { return window.modUtils; },
         get engineVersion() {
             const version = window.SugarCube && window.SugarCube.version;
             return version && typeof version.toString === 'function' ? version.toString() : null;

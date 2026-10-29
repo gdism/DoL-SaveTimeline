@@ -1,0 +1,79 @@
+// ZIP32 STORE only: complete independent files, no cross-save compression scheme.
+function createZipStore(host) {
+    const byteTools=createByteTools(host);
+    const limits=Object.freeze({entries:4096,totalBytes:128*1024*1024,nameBytes:1024});
+    const table=new Uint32Array(256);
+    for(let n=0;n<256;n++){let value=n;for(let k=0;k<8;k++)value=value&1?0xedb88320^(value>>>1):value>>>1;table[n]=value>>>0;}
+    function issue(code,message){const e=new Error(message);e.code=code;throw e;}
+    function cancelled(signal){if(signal?.aborted)issue('CANCELLED','ZIP creation cancelled');}
+    function pathBytes(path){
+        if(typeof path!=='string'||!path||/[\\:\x00-\x1f\x7f]/.test(path)||path.startsWith('/')||
+            path.split('/').some(part=>!part||part==='.'||part==='..'))issue('ZIP_PATH_INVALID','Unsafe ZIP entry path');
+        const name=byteTools.bytes(path);
+        if(name.length>limits.nameBytes)issue('ZIP_LIMIT','ZIP path too long');
+        return name;
+    }
+    function independentBytes(value){
+        if(Object.prototype.toString.call(value)!=='[object Uint8Array]')issue('ZIP_INPUT_INVALID','Independent Uint8Array required');
+        return new Uint8Array(value);
+    }
+    function task(){
+        if(typeof host.setTimeout!=='function')issue('ENGINE_UNSUPPORTED','Event-loop yielding unavailable');
+        return new Promise(resolve=>host.setTimeout(resolve,0));
+    }
+    async function build(input,options){
+        const signal=options?.signal;
+        cancelled(signal);
+        if(!Array.isArray(input)||!input.length||input.length>limits.entries)issue('ZIP_LIMIT','Invalid ZIP entry count');
+        const entries=[],seen=new Set();let total=22;
+        // Freeze every entry before the first await; caller mutations cannot change this request.
+        for(const item of input){
+            const name=pathBytes(item.path);
+            if(seen.has(item.path))issue('ZIP_PATH_INVALID','Duplicate ZIP path');seen.add(item.path);
+            if(Object.prototype.toString.call(item.bytes)!=='[object Uint8Array]')issue('ZIP_INPUT_INVALID','ZIP bytes required');
+            total+=76+name.length*2+item.bytes.length;
+            if(total>limits.totalBytes)issue('ZIP_LIMIT','ZIP total byte limit exceeded');
+            entries.push({path:item.path,name:name,bytes:independentBytes(item.bytes)});
+        }
+        for(let n=0;n<entries.length;n++){
+            const entry=entries[n];let crc=0xffffffff;
+            for(let start=0;start<entry.bytes.length;start+=262144){
+                cancelled(signal);
+                const end=Math.min(start+262144,entry.bytes.length);
+                for(let i=start;i<end;i++)crc=table[(crc^entry.bytes[i])&255]^(crc>>>8);
+                await task();
+            }
+            entry.crc=(crc^0xffffffff)>>>0;
+            options?.onProgress?.({phase:'zip-checksums',completed:n+1,total:entries.length,byteCount:entry.bytes.length});
+        }
+        cancelled(signal);
+        const output=new Uint8Array(total),view=new DataView(output.buffer);let offset=0;
+        const u16=(at,v)=>view.setUint16(at,v,true),u32=(at,v)=>view.setUint32(at,v,true);
+        for(const entry of entries){
+            cancelled(signal);entry.offset=offset;
+            u32(offset,0x04034b50);u16(offset+4,20);u16(offset+6,0x800);u16(offset+8,0);
+            u16(offset+10,0);u16(offset+12,33);u32(offset+14,entry.crc);
+            u32(offset+18,entry.bytes.length);u32(offset+22,entry.bytes.length);u16(offset+26,entry.name.length);u16(offset+28,0);
+            output.set(entry.name,offset+30);offset+=30+entry.name.length;
+            for(let start=0;start<entry.bytes.length;start+=1048576){
+                cancelled(signal);const end=Math.min(start+1048576,entry.bytes.length);
+                output.set(entry.bytes.subarray(start,end),offset);offset+=end-start;await task();
+            }
+        }
+        const centralOffset=offset;
+        for(const entry of entries){
+            u32(offset,0x02014b50);u16(offset+4,20);u16(offset+6,20);u16(offset+8,0x800);u16(offset+10,0);
+            u16(offset+12,0);u16(offset+14,33);u32(offset+16,entry.crc);
+            u32(offset+20,entry.bytes.length);u32(offset+24,entry.bytes.length);u16(offset+28,entry.name.length);
+            u16(offset+30,0);u16(offset+32,0);u16(offset+34,0);u16(offset+36,0);u32(offset+38,0);u32(offset+42,entry.offset);
+            output.set(entry.name,offset+46);offset+=46+entry.name.length;
+        }
+        const centralSize=offset-centralOffset;
+        u32(offset,0x06054b50);u16(offset+4,0);u16(offset+6,0);u16(offset+8,entries.length);u16(offset+10,entries.length);
+        u32(offset+12,centralSize);u32(offset+16,centralOffset);u16(offset+20,0);
+        cancelled(signal);
+        const sha256=await byteTools.sha256(output);cancelled(signal);
+        return {bytes:output,entryCount:entries.length,byteCount:output.length,sha256:sha256,formatVersion:'zip32-store-utf8-v1'};
+    }
+    return Object.freeze({build:build,pathBytes:pathBytes,limits:limits});
+}

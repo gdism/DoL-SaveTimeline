@@ -6,6 +6,16 @@ function createBackupServices(host, mode) {
         return repository;
     }
     function unavailable(phase){return failure('MODULE_DISPOSED',phase);}
+    async function controlled(phase,options,action){
+        if(disposed)return unavailable(phase);
+        if(!host.AbortController)return failure('ENGINE_UNSUPPORTED',phase,{reason:'Cancellation controller unavailable'});
+        const controller=new host.AbortController(),forward=()=>controller.abort();controllers.add(controller);
+        try{
+            options?.signal?.addEventListener('abort',forward,{once:true});if(options?.signal?.aborted)forward();
+            return await action(controller.signal);
+        }catch(e){return failure(typeof e.code==='string'?e.code:'BACKUP_OPERATION_FAILED',phase,{reason:e.message});}
+        finally{controllers.delete(controller);options?.signal?.removeEventListener('abort',forward);}
+    }
     function release(handle){
         const item=exports.get(handle);
         if(!item)return failure('EXPORT_HANDLE_INVALID','release-export');
@@ -58,6 +68,8 @@ function createBackupServices(host, mode) {
         },
         read:backupId=>disposed?Promise.resolve(unavailable('read-implicit')):repo().read(backupId),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
+        inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
+        collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
         prepare:prepare,download:download,release:release,
         dispose:function(){disposed=true;for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     });

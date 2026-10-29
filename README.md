@@ -18,6 +18,8 @@ M1新增 enumerateSlots(['idb','legacy']) 与 readSlot(slotRef, expectedRevision
 隐式库新增 storeNativeSave / listImplicit / readImplicit，以及 prepareNativeExport / requestNativeDownload / releaseNativeExport。写入单份已冻结.save，事务提交后回读验证，再发布；相同请求幂等，未验证条目保持暂存。无回溯包可生成ready条目，组合包当前只能生成待补链主体并单独导出正常.save。
 累计34项测试通过；真实IndexedDB并发/中止、重载续作、损坏拒绝与实际下载SHA核对通过。详见 [M1隐式库与导出](docs/M1-隐式库与导出.md)。
 
+mod清单与可取本体新增 inspectMods / collectMods，保持实际加载顺序，明确repacked/缺件状态及partial决定。累计42项测试通过，实际Loader无业务脚本测试包重新打包及GC缺件检查通过。详见 [M1 mod采集](docs/M1-mod采集.md)。
+
 运行 node --test tests/*.test.cjs。
 构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
 

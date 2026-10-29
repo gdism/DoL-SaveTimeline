@@ -17,6 +17,8 @@ function createBackupModule(adapter, services) {
         readSlot: function (slotRef, expectedRevision) {
             return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : adapter.createSlotReader().read(slotRef, expectedRevision);
         },
+        inspectMods: function () { return services.inspectMods(); },
+        collectMods: function (request, options) { return services.collectMods(request, options); },
         storeNativeSave: function (request, options) { return services.save(request, options); },
         listImplicit: function (query) { return services.list(query); },
         readImplicit: function (backupId) { return services.read(backupId); },
