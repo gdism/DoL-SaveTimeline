@@ -1,8 +1,9 @@
-function createBackupModule(adapter, services, host) {
+function createBackupModule(adapter, services, host, options) {
     let disposed = false;
     let ui;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
+    const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
@@ -10,6 +11,9 @@ function createBackupModule(adapter, services, host) {
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
+        },
+        inspectFirstExportUpgrade: function (context) {
+            return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');

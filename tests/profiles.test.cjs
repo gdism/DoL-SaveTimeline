@@ -21,7 +21,7 @@ function start(names, profile, withEngine = true) {
         'StartConfig = {version:"0.5.12.13"}; LZString = {compressToBase64(){}};' +
         'Save = {slots:{get(){}}};', context
     );
-    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
+    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/first-export-upgrade.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
     const code = files.map(p => fs.readFileSync(path.join(root, p), 'utf8')).join('\n');
     vm.runInContext('(function(){ "use strict"; ' + code + '\n})()', context);
     return { context, effects, code };
@@ -36,8 +36,14 @@ for (const [profile, names] of [
             const api = context[name === 'backup' ? 'AutoBackup2Backup' : 'AutoBackup2Rewind'];
             assert.equal(api.inspectGame().value.ready, true);
             assert.equal(api.inspectGame().value.compatible, true);
+            if (name === 'backup') {
+                const decision = vm.runInContext('AutoBackup2Backup.inspectFirstExportUpgrade({previousModVersion:"1.0",currentModVersion:"99.0"})', context);
+                assert.equal(decision.ok, true, JSON.stringify(decision));
+                assert.equal(decision.value.shouldReask, false);
+            }
             api.dispose();
             assert.equal(api.inspectGame().code, 'MODULE_DISPOSED');
+            if (name === 'backup') assert.equal(api.inspectFirstExportUpgrade().code, 'MODULE_DISPOSED');
         }
         if (profile === 'backup-only') {
             assert.equal(context.AutoBackup2Rewind, undefined);
