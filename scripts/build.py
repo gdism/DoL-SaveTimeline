@@ -15,7 +15,7 @@ COMMON = [
     "src/adapters/game/native-save.js",
     "src/adapters/game/capabilities.js",
 ]
-BACKUP = ["src/shared/bytes.js", "src/shared/zip-store.js", "src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/adapters/game/slots.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/selection.js", "src/backup/ui.js", "src/backup/entry.js"]
+BACKUP = ["src/shared/bytes.js", "src/shared/zip-store.js", "src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/adapters/game/slots.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/current.js", "src/backup/selection.js", "src/backup/ui.js", "src/backup/entry.js"]
 PROFILES = {
     "backup-only": BACKUP,
     "rewind-only": ["src/rewind/entry.js"],

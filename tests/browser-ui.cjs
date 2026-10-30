@@ -21,6 +21,34 @@ module.exports = async function exerciseBackupUI(stage) {
         ensure(byId('advanced').previousElementSibling === byId('main'), 'Small button is not adjacent');
         return { status: 'passed', noStartupInventoryOrDatabase: true, noDefaultChoice: true, adjacentButtons: true };
     }
+    if (stage === 'current') {
+        const name='AutoBackupOwnedCapture',element=document.createElement('tw-passagedata');
+        element.setAttribute('tags','');element.textContent='Owned inert capture fixture';
+        const Passage=sc.Story.get('Start').constructor;ensure(sc.Story.add(new Passage(name,element)),'Owned inert passage registration failed');
+        const history=Array.from({length:125},(_,n)=>({title:name,pull:n+1,variables:{saveId:987654,saveName:'Owned current',value:n,ironmanmode:false}}));
+        sc.State.unmarshalForSave({history:history,index:124,idx:1,seed:'owned-current-seed',expired:['owned-expired']});
+        ensure(sc.Engine.isIdle(),'Engine not idle before owned current capture');
+        let onSave=0,onLoad=0,attempted=0,nested;
+        const saved=()=>onSave++,loaded=()=>onLoad++,originalAllowed=sc.Config.saves.isAllowed;
+        sc.Save.onSave.add(saved);sc.Save.onLoad.add(loaded);
+        const trigger=document.createElement('button');trigger.hidden=true;trigger.onclick=()=>attempted++;document.body.appendChild(trigger);
+        try {
+            const before=signature();
+            sc.Config.saves.isAllowed=()=>{trigger.click();nested=api.captureNativeSave({historyDepth:'all'});return originalAllowed();};
+            const inspected=api.inspectCurrentProgress();ensure(inspected.ok,'Owned current inspect failed: '+stringify(inspected));
+            const capture=api.captureNativeSave({historyDepth:'all',token:inspected.value.token});
+            ensure(capture.ok&&capture.value.summary.historyCount===125,'Owned real engine capture lost history');
+            ensure(nested.code==='CAPTURE_BUSY'&&attempted===0,'Synchronous DOM/reentry guard failed');
+            trigger.click();ensure(attempted===1,'Synchronous guard leaked after capture');
+            sc.Config.saves.isAllowed=originalAllowed;
+            ensure(before===signature()&&onSave===0&&onLoad===0,'Owned current capture activated or changed game');
+            const selection=api.inspectCurrentProgress();sc.State.variables.changedAfterSelection=true;
+            const stale=api.captureNativeSave({historyDepth:'all',token:selection.value.token});
+            ensure(stale.code==='SOURCE_CHANGED'&&!stale.value,'Changed active variables exported from stale choice');delete sc.State.variables.changedAfterSelection;
+            window.__ab2CurrentUI=true;
+            return {status:'passed',historyCount:125,nativeInputGuard:true,reentryRejected:true,guardReleased:true,staleChoiceRejected:true,onSave:onSave,onLoad:onLoad,sourceUnchanged:true};
+        } finally {sc.Config.saves.isAllowed=originalAllowed;sc.Save.onSave.delete(saved);sc.Save.onLoad.delete(loaded);trigger.remove();}
+    }
     if (stage === 'select') {
         ensure(!byId('panel').hidden, 'Keyboard did not open panel');
         ensure(document.activeElement === byId('refresh'), 'Opening did not focus first enabled control');
@@ -69,11 +97,17 @@ module.exports = async function exerciseBackupUI(stage) {
         byId('refresh').click(); await settled();
         for (const input of rows()) if (input.checked) choose(input.dataset.key, false);
         choose('slot:idb:manual:1', true); choose('implicit:' + hidden.value.backupId, true);
+        if(window.__ab2CurrentUI)choose('current',true);
         choose('mod:AutoBackup2-Owned-Fixture-Z', true); choose('mod:AutoBackup2-Owned-Fixture-A', true);
         window.__ab2UIBefore = { game: signature(), slots: await slotSignature() };
         byId('main').click(); await settled();
         ensure(!byId('partial').hidden && byId('message').textContent.includes('AutoBackup2-Owned-Fixture-Z'), 'Missing body not named or no explicit decision');
         ensure(byId('main').textContent === '备份', 'Missing body silently published complete ZIP');
+        if(window.__ab2CurrentUI){
+            ensure(window.__ab2UIBefore.game===signature(),'Current freeze changed source');
+            sc.State.history[124].variables.value=999;sc.State.variables.value=999;
+            window.__ab2UIBefore.game=signature();
+        }
         byId('partial').click(); await settled();
         ensure(byId('main').textContent === '下载 ZIP' && byId('message').textContent.includes('缺件包已准备'), 'Explicit partial not prepared');
         ensure(window.__ab2UIBefore.game === signature() && window.__ab2UIBefore.slots === await slotSignature(), 'UI changed game or native slots');

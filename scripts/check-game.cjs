@@ -8,7 +8,8 @@ const exerciseSlots = process.argv.includes('--slots');
 const exerciseRepository = process.argv.includes('--repository');
 const exerciseMods = process.argv.includes('--mods');
 const exerciseArchive = process.argv.includes('--archive');
-const exerciseUI = process.argv.includes('--ui');
+const exerciseCurrent = process.argv.includes('--current');
+const exerciseUI = process.argv.includes('--ui') || exerciseCurrent;
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -263,6 +264,7 @@ async function check(profile, html) {
             await key('Escape','Escape',27);
             if(!await client.evaluate('document.getElementById("ab2-backup-panel").hidden && document.activeElement.id==="ab2-backup-advanced"'))throw new Error('Escape did not close and return focus');
             await key(' ','Space',32);
+            if(exerciseCurrent){report.currentChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('current')+')');save();}
             const firstEvent=downloadEvents.length,downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
             await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
             report.uiChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('select')+')');save();
@@ -289,9 +291,16 @@ async function check(profile, html) {
             const manifest=JSON.parse(await parsed.file('manifest.json').async('string'));
             const actual=Object.keys(parsed.files).filter(name=>!parsed.files[name].dir).sort();
             if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw new Error('UI ZIP undeclared entries');
-            if(manifest.completion!=='partial'||manifest.entries.filter(entry=>entry.path.endsWith('.save')).length!==2||manifest.entries.filter(entry=>entry.kind==='mod-package').length!==1||
+            if(manifest.completion!=='partial'||manifest.entries.filter(entry=>entry.path.endsWith('.save')).length!==(exerciseCurrent?3:2)||manifest.entries.filter(entry=>entry.kind==='mod-package').length!==1||
                 !manifest.missingItems.some(item=>item.ref==='AutoBackup2-Owned-Fixture-Z'))throw new Error('UI selection differs from downloaded scope');
             for(const entry of manifest.entries){const bytes=await parsed.file(entry.path).async('uint8array');if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw new Error('UI entry hash mismatch');}
+            if(exerciseCurrent){
+                const entry=manifest.entries.find(entry=>entry.kind==='current-save');if(!entry)throw new Error('Current progress missing from UI ZIP');
+                const body=await parsed.file(entry.path).async('string'),lz=require('../tests/private/lz.cjs');
+                const native=JSON.parse(lz.decompressFromBase64(body));
+                if(native.state.history.length!==125||native.state.index!==124||native.state.history[124].variables.value!==124||native.state.expired[0]!=='owned-expired')throw new Error('Current capture was truncated or re-captured during partial decision');
+                report.currentArchive={historyCount:125,activeIndex:124,frozenBeforePartialDecision:true,independentPayload:true};
+            }
             report.uiDownload={...result,sha256:digest(disk),byteCount:disk.length,manifest:manifest,independentCRC:true,allEntryHashes:true,events:downloadEvents.slice(firstEvent)};
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui") && AutoBackup2Backup.status().value.phase==="disposed"'))throw new Error('UI dispose left controls mounted');

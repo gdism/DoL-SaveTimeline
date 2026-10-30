@@ -43,8 +43,9 @@ function installBackupUI(host, api) {
         const focused = doc.activeElement, focusKey = focused?.dataset.key, focusGroup = focused?.dataset.group;
         const scrollTop = panel.scrollTop;
         list.replaceChildren();
-        const current = checkbox('当前进度（等待协调器，暂不可用）', list); current.disabled = true;
-        const groups = { slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
+        const currentGroup = element('div', undefined, list);
+        if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
+        const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
         const baseline = checkbox('首份基线（尚未建立，创建时点待确认）', list); baseline.disabled = true;
         groups.info = list;
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
@@ -91,12 +92,14 @@ function installBackupUI(host, api) {
                 if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
                 addImplicit(page.value.entries); cursor = page.value.nextCursor;
             } else {
-                const results = await Promise.allSettled([api.enumerateSlots(['idb', 'legacy']), api.listImplicit({ limit: 100 }), api.inspectMods()]);
+                const results = await Promise.allSettled([api.enumerateSlots(['idb', 'legacy']), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
                 if (token !== generation || disposed) return;
                 inventory = []; notices = []; cursor = null;
                 const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
-                    failure('SOURCE_READ_FAILED', 'ui-refresh', { reason: ['槽位', '隐式库', 'mod'][index] + '：' + String(result.reason?.message || result.reason) }));
-                const [slots, hidden, mods] = values;
+                    failure('SOURCE_READ_FAILED', 'ui-refresh', { reason: ['槽位', '隐式库', 'mod', '当前进度'][index] + '：' + String(result.reason?.message || result.reason) }));
+                const [slots, hidden, mods, current] = values;
+                inventory.push({ key: 'current', group: 'current', label: '当前进度' + (current.ok ? ' · 全部原生历史 ' + current.value.historyCount + ' 帧' : ''),
+                    available: current.ok, reason: current.ok ? '' : describe(current), revision: current.ok ? current.value.token : null });
                 if (slots.ok) {
                     for (const backend of slots.value.backends) if (backend.status !== 'available') notices.push('槽位后端不可用：' + backend.backend + ' [' + (backend.error?.code || backend.status) + ']');
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
@@ -130,7 +133,7 @@ function installBackupUI(host, api) {
     async function prepare(usePartial) {
         if (busy || disposed) return;
         const selected = model.snapshot(); if (!selected.length) return;
-        if (selected.filter(item => ['slots', 'implicit'].includes(item.group)).length > 256) {
+        if (selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 256) {
             say('本次超过技术上限：最多选择 256 份存档。请缩小范围。'); return;
         }
         busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
@@ -145,6 +148,12 @@ function installBackupUI(host, api) {
                     textChars += save.text.length;
                     if (textChars > 64 * 1024 * 1024) throw new Error('ARCHIVE_LIMIT：所选存档累计超过 64 Mi 字符，请缩小范围');
                     saves.push(save);
+                }
+                const current = selected.find(item => item.group === 'current');
+                if (current) {
+                    const captured = api.captureNativeSave({ historyDepth: 'all', token: current.revision }, { signal: signal });
+                    if (!captured.ok) { say('当前进度采集失败，请刷新并重新选择：' + describe(captured)); return; }
+                    retainSave({ kind: 'current', text: captured.value.text });
                 }
                 for (const item of selected) {
                     if (signal.aborted || disposed) return;

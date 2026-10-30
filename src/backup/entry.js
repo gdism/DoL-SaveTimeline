@@ -1,16 +1,20 @@
 function createBackupModule(adapter, services, host) {
     let disposed = false;
     let ui;
+    const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-content-selection', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection'] });
+            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-current-export', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
-        captureNativeSave: function (policy) {
-            return disposed ? failure('MODULE_DISPOSED', 'capture') : adapter.createSaveCodec().captureCurrent(policy);
+        inspectCurrentProgress: function () {
+            return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
+        },
+        captureNativeSave: function (policy, options) {
+            return disposed ? failure('MODULE_DISPOSED', 'capture') : current ? current.capture(policy, options) : adapter.createSaveCodec().captureCurrent(policy);
         },
         enumerateSlots: function (backends) {
             return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : adapter.createSlotReader().enumerate(backends);
@@ -29,7 +33,7 @@ function createBackupModule(adapter, services, host) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; current?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) ui = installBackupUI(host, api);
     return api;
