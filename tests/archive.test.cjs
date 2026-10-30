@@ -6,7 +6,7 @@ const {engine,run,root}=require('./engine.cjs');
 function setup(){
     const e=engine();
     Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestTextDecoder:TextDecoder,TestAbortController:AbortController,TestBlob:Blob,JSZip,yieldTask:cb=>setImmediate(cb)});
-    for(const file of ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/backup/archive.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    for(const file of ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/backup/continuity.js','src/backup/archive.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
     e.run(`Object.assign(host,{crypto:testCrypto,TextEncoder:TestTextEncoder,TextDecoder:TestTextDecoder,setTimeout:yieldTask,AbortController:TestAbortController,Blob:TestBlob});
       var names=['Z-mod','A-mod'],readers={};
       host.modUtils={version:'2.101.1',getModListNameNoAlias:()=>names.slice(),getModAndFromInfo:n=>({from:'IndexDB',mod:{name:n,version:'1'}}),getModZip:n=>readers[n]};
@@ -38,6 +38,8 @@ test('selected full ZIP freezes request, has exact manifest/SHA and every .save 
     const actual=Object.keys(zip.files).filter(n=>!zip.files[n].dir).sort();
     assert.deepEqual(actual,['manifest.json',...manifest.entries.map(e=>e.path)].sort());
     assert.equal(manifest.entries.length,6);
+    assert.deepEqual(manifest.coverage,{scope:'selected-content',fullClone:false});
+    assert.deepEqual(manifest.continuity,{state:'not-provided',path:null});
     let saves=0;
     for(const entry of manifest.entries){
         const bytes=await zip.file(entry.path).async('uint8array');
@@ -137,4 +139,96 @@ test('unsafe native revival stays opaque; metadata/body are separated and getter
     });
     assert.equal(r.opaque.ok,true);assert.equal(r.pwned,0);assert.equal(r.blocked.code,'CODEC_UNSUPPORTED_TYPE');
     assert.equal(JSON.stringify(r.opaque.value.manifest).includes('globalThis.pwned'),false);
+});
+
+function promptRecord(e) {
+    e.run(`request.continuity={formatVersion:1,gameId:Config.saves.id,firstExport:{
+        answer:'declined',answeredAt:'2026-10-30T16:00:00.000Z',modVersion:'0.1.0-m0',saveMechanism:null}};`);
+}
+
+test('portable prompt answer is frozen into a bound ZIP entry without claiming a full clone',async()=>{
+    const e=setup();promptRecord(e);
+    const r=await run(e,async function(){
+        request.mods=null;request.saves=[request.saves[0]];
+        const pending=builder.build(request);
+        request.continuity.firstExport.answer='accepted';request.continuity.gameId='changed';
+        return await pending;
+    });
+    assert.equal(r.ok,true,JSON.stringify(r));
+    const zip=await JSZip.loadAsync(new Uint8Array(r.value.bytes),{checkCRC32:true});
+    const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+    const bytes=await zip.file('state/continuity.json').async('uint8array');
+    const record=JSON.parse(new TextDecoder().decode(bytes));
+    assert.equal(record.firstExport.answer,'declined');assert.equal(record.gameId,'degrees-of-lewdity');
+    assert.equal(record.firstExport.saveMechanism,null);
+    const entry=manifest.entries.find(item=>item.kind==='continuity');
+    assert.equal(entry.path,'state/continuity.json');assert.equal(entry.bytes,bytes.length);
+    assert.equal(entry.sha256,createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(entry.formatVersion,'autobackup-continuity-v1');
+    assert.deepEqual(manifest.continuity,{state:'included',path:entry.path});
+    assert.deepEqual(manifest.coverage,{scope:'selected-content',fullClone:false});
+    assert.equal(manifest.completion,'complete');assert.equal(manifest.entries.length,2);
+    assert.equal(e.effects.onSave+e.effects.onLoad+e.effects.show,0);
+});
+
+test('accepted answer is also preserved by the export service; null means no supplied evidence',async()=>{
+    const e=setup();promptRecord(e);
+    const r=await run(e,async function(){
+        request.mods=null;request.saves=[request.saves[0]];request.continuity.firstExport.answer='accepted';
+        const blobs=new Map();host.URL={createObjectURL:blob=>{blobs.set('blob:test',blob);return 'blob:test';},revokeObjectURL:id=>blobs.delete(id)};
+        host.document={};
+        const services=createBackupServices(host,'backup-only'),prepared=await services.prepareFull(request);
+        if(!prepared.ok)return {prepared};
+        const bytes=new Uint8Array(await blobs.get('blob:test').arrayBuffer());services.dispose();
+        request.continuity=null;const absent=await builder.build(request);
+        return {prepared,bytes,absent,urls:blobs.size};
+    });
+    assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.urls,0);
+    const zip=await JSZip.loadAsync(new Uint8Array(r.bytes),{checkCRC32:true});
+    assert.equal(JSON.parse(await zip.file('state/continuity.json').async('string')).firstExport.answer,'accepted');
+    assert.equal(r.absent.ok,true);assert.equal(r.absent.value.manifest.continuity.state,'not-provided');
+    assert.equal(r.absent.value.manifest.entries.some(item=>item.kind==='continuity'),false);
+});
+
+test('continuity schema rejects unknown, incomplete and invalid records even under explicit partial',async()=>{
+    const mutations=[
+        "request.continuity.formatVersion=2", "request.continuity.extra=true",
+        "delete request.continuity.firstExport.answeredAt", "request.continuity.firstExport.answer='not-asked'",
+        "request.continuity.firstExport.answeredAt='2026-02-30T00:00:00.000Z'",
+        "request.continuity.firstExport.answeredAt='2026-10-30'", "request.continuity.firstExport.modVersion=''",
+        "request.continuity.firstExport.saveMechanism=42", "request.continuity.firstExport.settings={}",
+        "request.continuity=[]", "request.continuity.firstExport.modVersion='x'.repeat(129)"
+    ];
+    for(const change of mutations){
+        const e=setup();promptRecord(e);e.run(change+";request.missingPolicy='explicit-partial';");
+        const r=await run(e,async function(){return await builder.build(request);});
+        assert.equal(r.ok,false,change);assert.equal(r.code,'CONTINUITY_INVALID',change);
+    }
+});
+
+test('wrong game continuity fails; executable metadata never runs and errors do not become partial',async()=>{
+    const e=setup();promptRecord(e);
+    const r=await run(e,async function(){
+        request.missingPolicy='explicit-partial';request.continuity.gameId='another-game';
+        const wrong=await builder.build(request);request.continuity.gameId=Config.saves.id;
+        globalThis.continuityEffects=0;
+        Object.defineProperty(request.continuity.firstExport,'answer',{get(){continuityEffects++;return 'accepted';},enumerable:true,configurable:true});
+        const getter=await builder.build(request);
+        Object.defineProperty(request.continuity.firstExport,'answer',{value:'accepted',enumerable:true,configurable:true,writable:true});
+        request.continuity.firstExport.modVersion='@@revive@@globalThis.continuityEffects++';
+        const revival=await builder.build(request);
+        return {wrong,getter,revival,effects:continuityEffects};
+    });
+    assert.equal(r.wrong.code,'GAME_MISMATCH');assert.equal(r.getter.code,'CODEC_UNSUPPORTED_TYPE');
+    assert.equal(r.revival.ok,false);assert.equal(r.effects,0);
+});
+
+test('prompt evidence cannot by itself turn an empty or entirely failed selection into a backup',async()=>{
+    const e=setup();promptRecord(e);
+    const r=await run(e,async function(){
+        request.mods=null;request.saves=[];const empty=await builder.build(request);
+        request.saves=[{kind:'current',text:'broken'}];request.missingPolicy='explicit-partial';
+        return {empty,failed:await builder.build(request)};
+    });
+    assert.equal(r.empty.code,'EMPTY_SELECTION');assert.equal(r.failed.code,'EMPTY_SELECTION');
 });

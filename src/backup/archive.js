@@ -1,5 +1,5 @@
 function createFullArchive(host) {
-    const data=createDataTools(host.JSON),byteTools=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host);
+    const data=createDataTools(host.JSON),byteTools=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host),continuity=createContinuityCodec(host);
     const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const shaPattern=/^[0-9a-f]{64}$/;
     function issue(code,message){const e=new Error(message);e.code=code;throw e;}
@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(!Array.isArray(input.saves)||input.saves.length>256||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         let total=0;const selected=new Set();
@@ -44,6 +44,7 @@ function createFullArchive(host) {
             if(!item||Object.keys(item).some(k=>!['kind','ref','code'].includes(k))||
                 ['kind','ref','code'].some(k=>typeof item[k]!=='string'||!item[k]||item[k].length>4096))issue('REQUEST_INVALID','Invalid missing-item descriptor');
         }
+        if(input.continuity!==undefined&&input.continuity!==null)input.continuity=continuity.freeze(input.continuity);
         return input;
     }
     async function build(request,options){
@@ -54,6 +55,8 @@ function createFullArchive(host) {
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
             const manifest={packageVersion:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
+                coverage:{scope:'selected-content',fullClone:false},
+                continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
                 environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
                 entries:entries,warnings:warnings,missingItems:missingItems};
             async function add(path,bytes,metadata){
@@ -91,6 +94,7 @@ function createFullArchive(host) {
             }
             if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});
+            if(input.continuity)await add('state/continuity.json',byteTools.bytes(data.stringify(input.continuity)),{kind:'continuity',formatVersion:'autobackup-continuity-v1'});
             manifest.completion=missingItems.length?'partial':'complete';
             const manifestText=data.stringify(manifest);data.parsePlain(manifestText,8*1024*1024);
             files.unshift({path:'manifest.json',bytes:byteTools.bytes(manifestText)});
