@@ -1,0 +1,223 @@
+function installBackupUI(host, api) {
+    const doc = host.document;
+    if (!doc?.createElement) return { dispose: function () {} };
+    const model = createBackupSelection(), cleanup = [];
+    let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary;
+    let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null;
+    let inventory = [], notices = [];
+    function element(tag, text, parent) {
+        const node = doc.createElement(tag); if (text !== undefined) node.textContent = text;
+        if (parent) parent.appendChild(node); return node;
+    }
+    function listen(node, type, fn) { node.addEventListener(type, fn); cleanup.push(() => node.removeEventListener(type, fn)); }
+    function button(text, parent, id, fn) {
+        const node = element('button', text, parent); node.type = 'button'; node.id = id;
+        listen(node, 'click', fn); return node;
+    }
+    function say(text) { if (!disposed) message.textContent = text; }
+    function describe(result) {
+        const missing = result.details?.missingItems;
+        return result.code + (missing?.length ? '：' + missing.map(item => (item.name || item.ref || item.kind) + ' [' + item.code + ']').join('；') :
+            result.details?.reason ? '：' + result.details.reason : '');
+    }
+    function release() { if (prepared) api.releaseExport(prepared.handle); prepared = null; }
+    function invalidate() { release(); retryRequest = null; partial.hidden = true; }
+    function checkbox(text, parent) {
+        const label = element('label', undefined, parent), input = element('input', undefined, label);
+        input.type = 'checkbox'; element('span', text, label); return input;
+    }
+    function applyState(input, state) { input.checked = state.checked; input.indeterminate = state.indeterminate; input.disabled = busy || state.disabled; }
+    function changed() { invalidate(); render(); }
+    function group(title, groupName) {
+        const details = element('details', undefined, list), header = element('summary', undefined, details);
+        details.dataset.group = groupName;
+        element('span', title, header);
+        const toggle = checkbox('选择此组全部可用项', details); toggle.dataset.group = groupName;
+        applyState(toggle, model.state(groupName));
+        toggle.onchange = () => { model.chooseAll(toggle.checked, groupName); changed(); };
+        return details;
+    }
+    function render() {
+        if (!root || disposed) return;
+        const expanded = new Set(Array.from(list.querySelectorAll('details[open]')).map(node => node.dataset.group));
+        const focused = doc.activeElement, focusKey = focused?.dataset.key, focusGroup = focused?.dataset.group;
+        const scrollTop = panel.scrollTop;
+        list.replaceChildren();
+        const current = checkbox('当前进度（等待协调器，暂不可用）', list); current.disabled = true;
+        const groups = { slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
+        const baseline = checkbox('首份基线（尚未建立，创建时点待确认）', list); baseline.disabled = true;
+        groups.info = list;
+        groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
+        for (const item of model.items()) {
+            const row = checkbox(item.label + (item.available ? '' : ' · 不可用：' + item.reason), groups[item.group]);
+            row.dataset.key = item.key; row.checked = model.has(item.key); row.disabled = busy || !item.available;
+            row.onchange = () => {
+                model.choose(item.key, row.checked); changed();
+                if (item.key === 'mod-info' && !row.checked) say('已取消 mod 信息及本体；本体导出必须附带对应清单。');
+            };
+        }
+        if (!inventory.some(item => item.group === 'slots')) element('p', '尚无已枚举的可用槽位。点击刷新读取来源。', groups.slots);
+        if (!inventory.some(item => item.group === 'implicit')) element('p', '尚无已枚举的隐式备份。', groups.implicit);
+        element('p', '本体在准备时逐项核验；可能已被加载器释放。可取得内容会重新打包，并非原 ZIP 字节。', groups.mods);
+        for (const text of ['本 mod 设置（内容导出尚未实现）', '操作记录（内容导出尚未实现）']) checkbox(text, list).disabled = true;
+        element('p', '环境版本信息随包包含，属于必要清单。', list);
+        for (const note of notices) element('p', note, list);
+        applyState(all, model.state());
+        const selected = model.snapshot();
+        const knownBytes = selected.reduce((total, item) => total + (item.byteCount || 0), 0);
+        summary.textContent = '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（估算，未含清单、mod 与 ZIP 开销）。';
+        main.disabled = busy || !selected.length;
+        main.textContent = prepared ? '下载 ZIP' : '备份';
+        main.title = !selected.length ? '请展开高级内容并选择可导出主体' : prepared ? '点击请求浏览器下载准备好的 ZIP' : '准备本次所选内容的 ZIP';
+        refresh.disabled = busy; more.disabled = busy || !cursor; cancel.hidden = !busy;
+        advanced.disabled = false; partial.disabled = busy;
+        for (const details of list.querySelectorAll('details')) details.open = expanded.has(details.dataset.group);
+        const restoreFocus = Array.from(list.querySelectorAll('input')).find(node =>
+            focusKey ? node.dataset.key === focusKey : focusGroup ? node.dataset.group === focusGroup : false);
+        if (restoreFocus && !restoreFocus.disabled) restoreFocus.focus({ preventScroll: true });
+        panel.scrollTop = scrollTop;
+    }
+    function open(value) {
+        panel.hidden = !value; advanced.setAttribute('aria-expanded', String(value));
+        if (value) (all.disabled ? refresh : all).focus(); else advanced.focus();
+    }
+    async function refreshSources(append) {
+        if (busy || disposed) return;
+        invalidate(); busy = true; const token = ++generation; render(); say('正在枚举来源；不会创建备份。');
+        try {
+            if (append) {
+                const page = await api.listImplicit({ limit: 100, cursor: cursor });
+                if (token !== generation || disposed) return;
+                if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
+                addImplicit(page.value.entries); cursor = page.value.nextCursor;
+            } else {
+                const results = await Promise.allSettled([api.enumerateSlots(['idb', 'legacy']), api.listImplicit({ limit: 100 }), api.inspectMods()]);
+                if (token !== generation || disposed) return;
+                inventory = []; notices = []; cursor = null;
+                const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
+                    failure('SOURCE_READ_FAILED', 'ui-refresh', { reason: ['槽位', '隐式库', 'mod'][index] + '：' + String(result.reason?.message || result.reason) }));
+                const [slots, hidden, mods] = values;
+                if (slots.ok) {
+                    for (const backend of slots.value.backends) if (backend.status !== 'available') notices.push('槽位后端不可用：' + backend.backend + ' [' + (backend.error?.code || backend.status) + ']');
+                    for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
+                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id,
+                        available: item.status === 'readable', reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
+                        revision: item.revision, byteCount: item.byteCount });
+                } else notices.push('槽位枚举失败：' + describe(slots));
+                if (hidden.ok) { addImplicit(hidden.value.entries); cursor = hidden.value.nextCursor; }
+                else notices.push('隐式库读取失败：' + describe(hidden));
+                if (mods.ok) {
+                    inventory.push({ key: 'mod-info', group: 'info', label: 'mod 信息（完整实际加载顺序）', available: true, revision: mods.value.revision });
+                    for (const item of mods.value.entries) inventory.push({ key: 'mod:' + item.name, group: 'mods', name: item.name,
+                        label: (item.order + 1) + '. ' + item.name + ' / ' + (item.version || '版本未知') + ' / ' + item.source + ' · 本体待读取',
+                        available: item.metadataStatus === 'available', reason: 'MOD_METADATA_UNAVAILABLE', revision: mods.value.revision });
+                } else notices.push('mod 信息读取失败：' + describe(mods));
+            }
+            const before = model.snapshot().length; model.replace(inventory);
+            say('来源已刷新，未自动勾选新增项。' + (model.snapshot().length < before ? '已取消不可用或 revision 改变的选择，请核对。' : ''));
+        } catch (error) { if (token === generation) say('来源读取失败：' + error.message); }
+        finally { if (token === generation && !disposed) { busy = false; render(); } }
+    }
+    function addImplicit(entries) {
+        const known = new Set(inventory.map(item => item.key));
+        for (const item of entries) if (!known.has('implicit:' + item.backupId)) {
+            const available = ['ready', 'pending-attachment'].includes(item.status);
+            inventory.push({ key: 'implicit:' + item.backupId, group: 'implicit', backupId: item.backupId,
+                label: item.createdAt + ' / ' + item.backupId + (item.status === 'pending-attachment' ? ' · 待补链，仅导出正常主体' : ''),
+                available: available, reason: item.status, revision: item.backupId + ':' + item.status, byteCount: item.payloadBytes });
+        }
+    }
+    async function prepare(usePartial) {
+        if (busy || disposed) return;
+        const selected = model.snapshot(); if (!selected.length) return;
+        if (selected.filter(item => ['slots', 'implicit'].includes(item.group)).length > 256) {
+            say('本次超过技术上限：最多选择 256 份存档。请缩小范围。'); return;
+        }
+        busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
+        if (!usePartial) { retryRequest = null; partial.hidden = true; }
+        release(); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
+        try {
+            let request;
+            if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
+            else {
+                const saves = [], missingItems = []; let textChars = 0;
+                function retainSave(save) {
+                    textChars += save.text.length;
+                    if (textChars > 64 * 1024 * 1024) throw new Error('ARCHIVE_LIMIT：所选存档累计超过 64 Mi 字符，请缩小范围');
+                    saves.push(save);
+                }
+                for (const item of selected) {
+                    if (signal.aborted || disposed) return;
+                    if (item.group === 'slots') {
+                        const result = await api.readSlot(item.slotRef, item.revision);
+                        if (signal.aborted || disposed || token !== generation) return;
+                        if (!result.ok) {
+                            if (result.code === 'SOURCE_CHANGED') { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
+                            missingItems.push({ kind: 'slot', ref: item.label, code: result.code }); continue;
+                        }
+                        retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: result.value.revision });
+                    } else if (item.group === 'implicit') {
+                        const result = await api.readImplicit(item.backupId);
+                        if (signal.aborted || disposed || token !== generation) return;
+                        if (!result.ok) { missingItems.push({ kind: 'implicit', ref: item.backupId, code: result.code }); continue; }
+                        retainSave({ kind: 'implicit', text: result.value.text, backupId: item.backupId, nativeOnly: true });
+                    }
+                }
+                const info = selected.find(item => item.key === 'mod-info');
+                request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
+                    names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                if (missingItems.length) {
+                    retryRequest = request; partial.hidden = false;
+                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(item => item.ref + ' [' + item.code + ']').join('；')); return;
+                }
+            }
+            if (signal.aborted || disposed) return;
+            const result = await api.prepareFullExport(request, { signal: signal, onProgress: progress => {
+                if (!signal.aborted) say('正在准备：' + progress.phase + '；已完成 ' + (progress.completed ?? '?') + ' / ' + (progress.total ?? '?') + ' 项；已处理 ' + (progress.byteCount ?? '?') + ' 字节。');
+            } });
+            if (signal.aborted || token !== generation || disposed) { if (result.ok) api.releaseExport(result.value.handle); return; }
+            if (!result.ok) {
+                say('准备失败：' + describe(result));
+                if (result.details?.missingItems?.length && ['MOD_PACKAGE_UNAVAILABLE', 'MISSING_CONTENT'].includes(result.code)) {
+                    retryRequest = request; partial.hidden = false;
+                }
+                return;
+            }
+            prepared = result.value; retryRequest = null; partial.hidden = true;
+            say((prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
+                '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
+                (result.warnings?.length ? '警告：' + result.warnings.map(warning => warning.code).join('；') : ''));
+        } catch (error) { if (!signal.aborted) say('准备失败：' + error.message); }
+        finally { if (token === generation && !disposed) { busy = false; controller = null; render(); } }
+    }
+    function stop() { ++generation; controller?.abort(); controller = null; busy = false; invalidate(); render(); say('已取消；未发布的包不可下载。'); }
+    function mount() {
+        if (disposed || root) return;
+        const container = doc.getElementById('ui-bar-body'); if (!container) return;
+        root = element('section', undefined, container); root.id = 'ab2-backup-ui'; root.setAttribute('aria-label', 'AutoBackup 备份');
+        const style = element('style', undefined, root);
+        style.textContent = '#ab2-backup-ui{font:inherit;text-align:left;max-width:100%;overflow-wrap:anywhere}#ab2-backup-ui *{box-sizing:border-box}#ab2-backup-ui [hidden]{display:none!important}#ab2-backup-ui button{font:inherit;white-space:normal;max-width:100%;margin:.2em 0}#ab2-backup-ui label{display:flex;align-items:flex-start;gap:.4em;padding:.25em 0}#ab2-backup-ui input{flex:0 0 auto;margin:.3em 0}#ab2-backup-ui details{border:1px solid #555;padding:.3em;margin:.4em 0}#ab2-backup-ui p{font-size:.9em;margin:.5em 0}#ab2-backup-panel{border:1px solid #555;padding:.5em;margin:.4em 0;max-height:65vh;overflow:auto}#ab2-backup-ui .ab2-actions{display:flex;gap:.25em}#ab2-backup-ui .ab2-actions>button:first-child{flex:1}#ab2-backup-ui :focus-visible{outline:2px solid currentColor;outline-offset:2px}';
+        const actions = element('div', undefined, root); actions.className = 'ab2-actions';
+        main = button('备份', actions, 'ab2-backup-main', () => {
+            if (!prepared) { void prepare(false); return; }
+            const result = api.requestExportDownload(prepared.handle);
+            say(result.ok ? '已向浏览器请求下载 ' + result.value.filename + '；请在下载列表确认落盘。' : '下载请求失败：' + describe(result));
+        });
+        advanced = button('▾', actions, 'ab2-backup-advanced', () => open(panel.hidden));
+        advanced.setAttribute('aria-label', '高级备份内容'); advanced.setAttribute('aria-expanded', 'false'); advanced.setAttribute('aria-controls', 'ab2-backup-panel');
+        panel = element('div', undefined, root); panel.id = 'ab2-backup-panel'; panel.hidden = true;
+        element('p', '请为本次备份选择内容。默认勾选和跨次记忆策略待确认；本界面不写入选择设置。', panel);
+        all = checkbox('全选可用内容', panel); all.id = 'ab2-backup-all'; all.onchange = () => { model.chooseAll(all.checked); changed(); };
+        refresh = button('刷新来源', panel, 'ab2-backup-refresh', () => { void refreshSources(false); });
+        more = button('更多隐式备份', panel, 'ab2-backup-more', () => { void refreshSources(true); });
+        list = element('div', undefined, panel); summary = element('p', undefined, root);
+        message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+        cancel = button('取消准备', root, 'ab2-backup-cancel', stop);
+        partial = button('导出当前可取得内容（缺件包）', root, 'ab2-backup-partial', () => { void prepare(true); }); partial.hidden = true;
+        listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); open(false); } });
+        render();
+    }
+    mount();
+    if (host.jQuery) { const target = host.jQuery(doc), event = ':storyready.ab2BackupUI'; target.on(event, mount); cleanup.push(() => target.off(event, mount)); }
+    return { dispose: function () { disposed = true; ++generation; controller?.abort(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
+}

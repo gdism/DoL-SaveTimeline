@@ -1,0 +1,43 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+function setup() {
+    const context = vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/backup/selection.js'), 'utf8') + ';var model=createBackupSelection();', context);
+    const items = [
+        {key:'slot:1',group:'slots',available:true,revision:'one',slotRef:{backend:'idb',kind:'manual',id:'1'}},
+        {key:'slot:bad',group:'slots',available:false,revision:'bad'},
+        {key:'mod-info',group:'info',available:true,revision:'mods'},
+        {key:'mod:A',group:'mods',available:true,revision:'mods'},
+        {key:'mod:bad',group:'mods',available:false,revision:'mods'}
+    ];
+    const m = context.model; m.replace(items); return {m,items};
+}
+test('explicit choice, all three states and unavailable sources', () => {
+    const {m} = setup();
+    assert.equal(m.state().count,0); assert.equal(m.state().checked,false);
+    m.choose('slot:1',true); assert.equal(m.state().indeterminate,true);
+    m.chooseAll(true); assert.equal(m.state().checked,true); assert.equal(m.state().count,3);
+    assert.equal(m.has('slot:bad'),false); assert.equal(m.has('mod:bad'),false);
+    m.chooseAll(false); assert.equal(m.state().count,0); assert.equal(m.state().indeterminate,false);
+});
+test('mod bodies require metadata; cancelling metadata clears bodies and recomputes groups', () => {
+    const {m} = setup(); m.choose('mod:A',true);
+    assert.equal(m.has('mod-info'),true); assert.equal(m.state('mods').checked,true);
+    m.choose('mod-info',false); assert.equal(m.has('mod:A'),false);
+    m.chooseAll(true,'mods'); assert.equal(m.has('mod-info'),true);
+    m.chooseAll(false,'mods'); assert.equal(m.has('mod-info'),true);
+});
+test('refresh never auto-selects new or changed sources; frozen selection stays independent', () => {
+    const {m,items} = setup(); m.chooseAll(true); const snapshot=m.snapshot();
+    const next=items.map(item=>Object.assign({},item)); next[0].revision='changed'; next[2].revision='newmods'; next[3].revision='newmods';
+    next.push({key:'slot:2',group:'slots',available:true,revision:'two'}); m.replace(next);
+    assert.equal(m.state().count,0); assert.equal(snapshot.length,3); assert.equal(snapshot[0].revision,'one');
+    snapshot[0].slotRef.id='99'; assert.equal(items[0].slotRef.id,'1');
+});
+test('unavailable groups are disabled and removing a source removes its choice', () => {
+    const {m,items} = setup(); m.choose('slot:1',true);
+    m.replace(items.filter(item=>item.key!=='slot:1'));
+    assert.equal(m.state('slots').disabled,true); assert.equal(m.has('slot:1'),false);
+    assert.equal(m.choose('slot:bad',true),false); assert.equal(m.choose('missing',true),false);
+});

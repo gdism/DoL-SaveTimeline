@@ -8,6 +8,7 @@ const exerciseSlots = process.argv.includes('--slots');
 const exerciseRepository = process.argv.includes('--repository');
 const exerciseMods = process.argv.includes('--mods');
 const exerciseArchive = process.argv.includes('--archive');
+const exerciseUI = process.argv.includes('--ui');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -134,7 +135,7 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
-        if((exerciseSlots || exerciseArchive) && profile !== 'rewind-only') {
+        if((exerciseSlots || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
             report.stage='owned-slot-fixtures';save();
             const exercise=require('../tests/browser-slots.cjs');
             report.slotChecks=await client.evaluate('('+exercise.toString()+')()');
@@ -167,7 +168,7 @@ async function check(profile, html) {
             report.repositoryResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+','+JSON.stringify(profile)+')');
             save();
         }
-        if((exerciseMods || exerciseArchive) && profile !== 'rewind-only') {
+        if((exerciseMods || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
             report.stage='owned-loader-fixtures';save();
             for(const suffix of ['Z','A']){
                 const fixtureBytes=fs.readFileSync(path.join(build,'owned-fixtures',suffix+'.zip')).toString('base64');
@@ -234,12 +235,75 @@ async function check(profile, html) {
             report.archiveDownload={productReceipt:receipt,sha256:digest(disk),byteCount:disk.length,saves:saves,mods:mods,allEntryHashes:true,independentCRC:true,events:downloadEvents.slice(firstEvent)};
             await client.evaluate('AutoBackup2Backup.releaseExport(window.__ab2ArchiveDownloadHandle)');save();
         }
+        if(exerciseUI && profile !== 'rewind-only') {
+            report.stage='owned-selection-ui';save();
+            const exercise=require('../tests/browser-ui.cjs');
+            report.uiInitial=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('initial')+')');save();
+            // Task-owned fixture scene: retain the real sidebar/engine/slots; no gameplay or age attestation.
+            report.uiScene=await client.evaluate('(()=>{const sc=window.SugarCube,stringify=JSON._real_stringify.bind(JSON);' +
+                'const before=stringify({history:sc.State.history,variables:sc.State.variables,index:sc.State.activeIndex,qc:sc.State.qc});' +
+                'const ageBefore=localStorage.getItem("verifiedAge"),dialogWasOpen=sc.Dialog.isOpen();' +
+                'sc.Dialog.close();' +
+                'document.getElementById("story").classList.remove("gateBlur");document.getElementById("ui-bar").classList.remove("gateBlur");' +
+                'const text=document.createElement("p");text.textContent="AutoBackup 界面检查：本场景仅使用合成槽位与无业务脚本的测试 mod。";' +
+                'document.getElementById("passages").replaceChildren(text);' +
+                'if(before!==stringify({history:sc.State.history,variables:sc.State.variables,index:sc.State.activeIndex,qc:sc.State.qc})||ageBefore!==localStorage.getItem("verifiedAge"))throw Error("UI scene changed engine or age setting");' +
+                'return {kind:"owned-inert-dom-scene",dialogWasOpen:dialogWasOpen,gameStateUnchanged:true,ageSettingUnchanged:true};})()');save();
+            await client.evaluate('(()=>{const bar=document.getElementById("ui-bar");if(bar.classList.contains("stowed"))document.getElementById("ui-bar-toggle").click();})()');
+            await waitFor(client,'getComputedStyle(document.getElementById("ab2-backup-advanced")).visibility==="visible"',5);
+            const key=async (value,code,vkey)=>{
+                const text=value==='Enter'?'\r':value===' '?' ':undefined;
+                await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:value,code:code,windowsVirtualKeyCode:vkey,text:text});
+                await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:value,code:code,windowsVirtualKeyCode:vkey});
+            };
+            await client.evaluate('document.getElementById("ab2-backup-advanced").focus()');
+            if(!await client.evaluate('document.activeElement.id==="ab2-backup-advanced"'))throw new Error('Advanced button focus precondition failed');
+            await key('Enter','Enter',13);
+            if(!await client.evaluate('!document.getElementById("ab2-backup-panel").hidden'))throw new Error('Enter did not open advanced panel');
+            await key('Escape','Escape',27);
+            if(!await client.evaluate('document.getElementById("ab2-backup-panel").hidden && document.activeElement.id==="ab2-backup-advanced"'))throw new Error('Escape did not close and return focus');
+            await key(' ','Space',32);
+            const firstEvent=downloadEvents.length,downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+            report.uiChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('select')+')');save();
+            if(downloadEvents.length!==firstEvent)throw new Error('UI downloaded before an explicit click');
+            await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+            const layout=await client.evaluate('(()=>{const root=document.getElementById("ab2-backup-ui");const panel=document.getElementById("ab2-backup-panel");root.scrollIntoView();return {viewport:innerWidth,rootWidth:root.getBoundingClientRect().width,rootClient:root.clientWidth,rootScroll:root.scrollWidth,panelClient:panel.clientWidth,panelScroll:panel.scrollWidth};})()');
+            if(layout.rootScroll>layout.rootClient+1||layout.panelScroll>layout.panelClient+1||layout.rootWidth>390)throw new Error('Narrow selection UI overflows horizontally');
+            report.uiLayout=layout;report.uiKeyboard={enter:true,escapeFocusReturn:true,space:true};
+            // Own narrow viewport may stow the native sidebar; expand it through the native control.
+            await client.evaluate('(()=>{const bar=document.getElementById("ui-bar");if(bar.classList.contains("stowed"))document.getElementById("ui-bar-toggle").click();document.getElementById("ab2-backup-main").scrollIntoView({block:"center"});})()');
+            await waitFor(client,'(()=>{const r=document.getElementById("ab2-backup-main").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})()',5);
+            const screenshot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+            fs.writeFileSync(path.join(folder,'ui-narrow.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
+            const point=await client.evaluate('(()=>{const button=document.getElementById("ab2-backup-main"),r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;' +
+                'if(button.disabled||!button.contains(document.elementFromPoint(x,y)))throw Error("Owned download button is obscured");return {x:x,y:y};})()');
+            await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+            await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+            const result=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('downloaded')+')');
+            const diskFile=path.join(downloadFolder,result.filename);
+            for(let n=0;n<100&&!fs.existsSync(diskFile);n++)await pause(100);
+            if(!fs.existsSync(diskFile))throw new Error('UI ZIP download not observed');
+            const disk=fs.readFileSync(diskFile),Parser=require('../tests/jszip-fixture.cjs');
+            const parsed=await Parser.loadAsync(new Uint8Array(disk),{checkCRC32:true});
+            const manifest=JSON.parse(await parsed.file('manifest.json').async('string'));
+            const actual=Object.keys(parsed.files).filter(name=>!parsed.files[name].dir).sort();
+            if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw new Error('UI ZIP undeclared entries');
+            if(manifest.completion!=='partial'||manifest.entries.filter(entry=>entry.path.endsWith('.save')).length!==2||manifest.entries.filter(entry=>entry.kind==='mod-package').length!==1||
+                !manifest.missingItems.some(item=>item.ref==='AutoBackup2-Owned-Fixture-Z'))throw new Error('UI selection differs from downloaded scope');
+            for(const entry of manifest.entries){const bytes=await parsed.file(entry.path).async('uint8array');if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw new Error('UI entry hash mismatch');}
+            report.uiDownload={...result,sha256:digest(disk),byteCount:disk.length,manifest:manifest,independentCRC:true,allEntryHashes:true,events:downloadEvents.slice(firstEvent)};
+            await client.evaluate('AutoBackup2Backup.dispose()');
+            if(!await client.evaluate('!document.getElementById("ab2-backup-ui") && AutoBackup2Backup.status().value.phase==="disposed"'))throw new Error('UI dispose left controls mounted');
+            report.uiDisposed=true;save();
+        }
         report.status='passed';
         console.log(profile+': packaged source and independent startup passed');
     } catch(error) {
         report.status='failed';report.reason=error.message;
         report.errorCause={code:error.cause?.code||error.code||null,message:error.cause?.message||null};
         if(client)report.diagnostic=await client.evaluate('({state:!!window.SugarCube?.State,modUtils:!!window.modUtils,backup:!!window.AutoBackup2Backup,rewind:!!window.AutoBackup2Rewind})').catch(()=>null);
+        if(client&&exerciseUI)report.uiDiagnostic=await client.evaluate('({bar:document.getElementById("ui-bar")?.className,active:document.activeElement?.id,expanded:document.getElementById("ab2-backup-advanced")?.getAttribute("aria-expanded"),message:document.getElementById("ab2-backup-message")?.textContent})').catch(()=>null);
         throw error;
     } finally {
         if(browser){

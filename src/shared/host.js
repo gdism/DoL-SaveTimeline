@@ -15,6 +15,7 @@ function resolveGameHost() {
         get Blob() { return window.Blob; },
         get URL() { return window.URL; },
         get document() { return window.document; },
+        get jQuery() { return window.jQuery; },
         get navigator() { return window.navigator; },
         get AbortController() { return window.AbortController; },
         get TextDecoder() { return window.TextDecoder; },

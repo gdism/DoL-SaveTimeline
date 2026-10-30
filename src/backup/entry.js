@@ -1,9 +1,10 @@
-function createBackupModule(adapter, services) {
+function createBackupModule(adapter, services, host) {
     let disposed = false;
-    return Object.freeze({
+    let ui;
+    const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-full-archive', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive'] });
+            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-content-selection', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -28,6 +29,8 @@ function createBackupModule(adapter, services) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; services.dispose(); }
+        dispose: function () { disposed = true; ui?.dispose(); services.dispose(); }
     });
+    if (host) ui = installBackupUI(host, api);
+    return api;
 }
