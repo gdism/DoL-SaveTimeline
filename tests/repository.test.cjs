@@ -31,7 +31,7 @@ function setup(mode='absent'){
             if(signal?.aborted)throw Object.assign(new Error('cancelled'),{code:'CANCELLED'});
             if(fault.publishConflict)throw Object.assign(new Error('changed'),{code:'WRITE_CONFLICT'});
             const value=records.get(expected.record.backupId);
-            value.record.status=value.record.attachmentState==='absent'?'ready':'pending-attachment';value.record.revision=1;value.record.verifiedAt=new Date().toISOString();
+            if(value.record.status==='staged'){value.record.status=value.record.attachmentState==='absent'?'ready':'pending-attachment';value.record.revision=1;value.record.verifiedAt=new Date().toISOString();}
             if(fault.cancelAfterPublish)fault.controller.abort();
             if(fault.corruptAfterPublish)fault.corrupt=true;
             return copy(value);
@@ -221,4 +221,87 @@ test('native delta is validated by reconstruction with a cumulative expansion bo
     });
     assert.equal(r.good.ok,true,JSON.stringify(r.good));assert.equal(r.malformed.code,'SAVE_FORMAT_INVALID');
     assert.equal(r.expanded.code,'SAVE_EXPANSION_LIMIT');assert.equal(r.count,1);
+});
+
+function pinSetup(){
+    const e=setup();e.run(`driver.replaceRecord=async(expected,next,signal)=>{
+      if(fault.beforePin)fault.beforePin();
+      if(signal?.aborted)throw Object.assign(new Error('cancelled'),{code:'CANCELLED'});
+      const current=records.get(expected.record.backupId);
+      if(!current||dataTools.stringify(current.record)!==dataTools.stringify(expected.record)||dataTools.stringify(current.payload)!==dataTools.stringify(expected.payload))throw Object.assign(new Error('changed'),{code:'WRITE_CONFLICT'});
+      current.record=copy(next);
+      if(fault.afterPin)fault.afterPin();
+      return copy(next);
+    };`);return e;
+}
+test('pin/unpin preserves payload and publication status and original save retry does not reset it',async()=>{
+    const e=pinSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),id=saved.value.backupId,before=dataTools.stringify(records.get(id).payload);
+        const pin=await repo.pin({backupId:id,expectedRevision:1,pinned:true});
+        const retry=await repo.save(input),list=await repo.list({limit:10});
+        const unpin=await repo.pin({backupId:id,expectedRevision:2,pinned:false});
+        const recreated=createBackupRepository(host,driver,'absent'),read=await recreated.read(id);
+        return {pin,retry,list,unpin,read,payloadUnchanged:before===dataTools.stringify(records.get(id).payload)};
+    });
+    assert.equal(r.pin.ok,true,JSON.stringify(r.pin));assert.equal(r.pin.value.pinned,true);assert.equal(r.pin.value.revision,2);
+    assert.equal(r.retry.value.pinned,true);assert.equal(r.list.value.entries[0].revision,2);assert.equal(r.list.value.entries[0].reason,'manual');
+    assert.equal(r.unpin.value.revision,3);assert.equal(r.read.value.record.pinned,false);assert.equal(r.payloadUnchanged,true);
+});
+test('pin requires exact current revision and no-op keeps the existing revision',async()=>{
+    const e=pinSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),id=saved.value.backupId;
+        const noop=await repo.pin({backupId:id,expectedRevision:1,pinned:false});
+        const pinned=await repo.pin({backupId:id,expectedRevision:1,pinned:true});
+        const stale=await repo.pin({backupId:id,expectedRevision:1,pinned:false});
+        const invalid=await repo.pin({backupId:id,expectedRevision:2,pinned:'true'});
+        return {noop,pinned,stale,invalid};
+    });
+    assert.equal(r.noop.value.revision,1);assert.equal(r.pinned.value.revision,2);
+    assert.equal(r.stale.code,'WRITE_CONFLICT');assert.equal(r.invalid.code,'REQUEST_INVALID');
+});
+test('pin CAS rejects changes to metadata or payload after verification',async()=>{
+    for(const kind of ['metadata','payload']){
+        const e=pinSetup();e.context.pinConflictKind=kind;
+        const r=await run(e,async function(){
+            const saved=await repo.save(input),id=saved.value.backupId;
+            fault.beforePin=()=>{const item=records.get(id);if(pinConflictKind==='metadata')item.record.revision++;else item.payload.text+='AAAA';};
+            const result=await repo.pin({backupId:id,expectedRevision:1,pinned:true});
+            return {result,pinned:records.get(id).record.pinned};
+        });
+        assert.equal(r.result.code,'WRITE_CONFLICT');assert.equal(r.pinned,false);
+    }
+});
+test('pin cancellation before commit leaves metadata and after commit reports a verified warning',async()=>{
+    const e=pinSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),id=saved.value.backupId,controller=new TestAbortController();controller.abort();
+        const before=await repo.pin({backupId:id,expectedRevision:1,pinned:true},{signal:controller.signal});
+        const during=new TestAbortController();fault.beforePin=()=>during.abort();
+        const aborted=await repo.pin({backupId:id,expectedRevision:1,pinned:true},{signal:during.signal});fault.beforePin=null;
+        const after=new TestAbortController();fault.afterPin=()=>after.abort();
+        const committed=await repo.pin({backupId:id,expectedRevision:1,pinned:true},{signal:after.signal});
+        return {before,aborted,committed};
+    });
+    assert.equal(r.before.code,'CANCELLED');assert.equal(r.aborted.code,'CANCELLED');
+    assert.equal(r.committed.ok,true);assert.equal(r.committed.value.revision,2);assert.equal(r.committed.warnings.some(w=>w.code==='CANCEL_AFTER_COMMIT'),true);
+});
+test('pin postcommit read corruption reports recovery pending, without claiming rollback',async()=>{
+    const e=pinSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),id=saved.value.backupId;fault.afterPin=()=>{fault.corrupt=true;};
+        const result=await repo.pin({backupId:id,expectedRevision:1,pinned:true});
+        return {result,pinned:records.get(id).record.pinned};
+    });
+    assert.equal(r.result.code,'RECOVERY_PENDING');assert.equal(r.result.details.committed,true);assert.equal(r.pinned,true);
+});
+test('staged or corrupt entries cannot be pinned and combined state stays pending attachment',async()=>{
+    const e=pinSetup(),r=await run(e,async function(){
+        fault.publishConflict=true;const staged=await repo.save(input);fault.publishConflict=false;
+        const blocked=await repo.pin({backupId:staged.details.backupId,expectedRevision:1,pinned:true});
+        const combined=createBackupRepository(host,driver,'required-unavailable');
+        const saved=await combined.save(Object.assign({},input,{requestId:host.crypto.randomUUID()}));
+        const pinned=await combined.pin({backupId:saved.value.backupId,expectedRevision:1,pinned:true});
+        records.get(saved.value.backupId).record.pinned=false;
+        const corrupt=await combined.pin({backupId:saved.value.backupId,expectedRevision:2,pinned:false});
+        return {blocked,pinned,corrupt};
+    });
+    assert.equal(r.blocked.code,'RECOVERY_PENDING');assert.equal(r.pinned.value.status,'pending-attachment');assert.equal(r.corrupt.code,'HASH_MISMATCH');
 });

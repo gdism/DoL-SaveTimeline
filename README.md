@@ -26,6 +26,8 @@ prepareFullExport / requestExportDownload / releaseExport可将本次明确选�
 
 当前进度已接入 inspectCurrentProgress 和一次性token，captureNativeSave同步检查Engine空闲、绑定来源、防输入/重复进入，失败/取消清理后才进行异步归档。累计63项自动检查通过；两个备份包在真实引擎的125帧合成来源中完成UI导出、实际ZIP下载及独立解析，缺件决定时不会重新采集已固定文本。它不是全局Engine锁、跨源原子读或完整游戏恢复证明；基线、设置/日志仍禁用。详见 [M1当前进度采集保护](docs/M1-当前进度采集保护.md)。
 
+setImplicitPinned提供正常隐式条目的固定/取消固定，核对详情revision、原子比较元数据和正文、提交后回读；旧版本、暂存或损坏拒绝修改。累计69项检查通过，真实IndexedDB并发/中止及重载持久化通过。尚未完成管理页、删除和保留策略。详见[M1隐式备份管理](docs/M1-隐式备份管理.md)。
+
 运行 node --test tests/*.test.cjs。
 构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
 

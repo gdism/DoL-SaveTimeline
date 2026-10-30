@@ -87,6 +87,14 @@ function createBackupStore(host) {
             t.done(current);
         }));
     }
+    function replaceRecord(expected,record,signal){
+        return transaction(['backups','payloads'],'readwrite',signal,t=>readIn(t,expected.record.backupId,current=>{
+            const stringify=(host.JSON._real_stringify || host.JSON.stringify).bind(host.JSON);
+            if(!current || stringify(current.record)!==stringify(expected.record) || stringify(current.payload)!==stringify(expected.payload))
+                throw problem('WRITE_CONFLICT','Backup changed before metadata update');
+            t.tx.objectStore('backups').put(record);t.done(record);
+        }));
+    }
     function page(query){
         return transaction(['backups'],'readonly',null,t=>{
             const entries=[];
@@ -102,5 +110,5 @@ function createBackupStore(host) {
             };
         });
     }
-    return Object.freeze({stage:stage,read:read,publish:publish,page:page});
+    return Object.freeze({stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord});
 }

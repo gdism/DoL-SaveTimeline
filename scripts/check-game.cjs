@@ -5,7 +5,8 @@ const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
-const exerciseRepository = process.argv.includes('--repository');
+const exercisePin = process.argv.includes('--pin');
+const exerciseRepository = process.argv.includes('--repository') || exercisePin;
 const exerciseMods = process.argv.includes('--mods');
 const exerciseArchive = process.argv.includes('--archive');
 const exerciseCurrent = process.argv.includes('--current');
@@ -168,6 +169,16 @@ async function check(profile, html) {
             report.repositoryReloadLoaderId=afterReload;
             report.repositoryResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+','+JSON.stringify(profile)+')');
             save();
+        }
+        if(exercisePin && profile !== 'rewind-only') {
+            report.stage='owned-pinned-management';save();
+            const exercise=require('../tests/browser-pin.cjs');
+            report.pinChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');save();
+            const previousDocument=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            report.pinReloadLoaderId=await waitForNewDocument(client,previousDocument,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.setImplicitPinned && typeof JSON._real_stringify==="function"',45);
+            report.pinResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.pinChecks)+')');save();
         }
         if((exerciseMods || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
             report.stage='owned-loader-fixtures';save();

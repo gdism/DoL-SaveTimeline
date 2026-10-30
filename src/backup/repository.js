@@ -43,9 +43,9 @@ function createBackupRepository(host, store, attachmentState) {
             !['absent','required-unavailable'].includes(record.attachmentState)||
             record.status==='ready'&&record.attachmentState!=='absent'||
             record.status==='pending-attachment'&&record.attachmentState!=='required-unavailable'||
-            typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt))||record.pinned!==false)issue('SCHEMA_UNSUPPORTED','Invalid backup schema/state');
+            typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt))||typeof record.pinned!=='boolean')issue('SCHEMA_UNSUPPORTED','Invalid backup schema/state');
         if(record.status==='staged' ? record.revision!==0 || record.verifiedAt!==undefined :
-            record.revision!==1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
+            !Number.isSafeInteger(record.revision) || record.revision<1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
         if(await hash(immutable(record))!==record.recordSha256)issue('HASH_MISMATCH','Backup metadata checksum mismatch');
         const checked=validator.verify(payload.text);
         if(!checked.ok)issue(checked.code,checked.details.reason);
@@ -117,11 +117,39 @@ function createBackupRepository(host, store, attachmentState) {
                 const intact=await hash(immutable(record))===record.recordSha256;
                 entries.push(intact?{backupId:record.backupId,createdAt:record.createdAt,status:record.status,
                     profileRef:record.profileRef,historyCount:record.historyCount,payloadBytes:record.payloadBytes,
+                    reason:record.reason,pinned:record.pinned,revision:record.revision,sourceBackend:record.sourceBackend,
                     attachmentState:record.attachmentState,verification:'read-required'}:
                     {backupId:record.backupId,status:'invalid',verification:'metadata-check-failed'});
             }
             return ok({entries:entries,nextCursor:page.nextCursor});
         }catch(e){return fail(e,'list-implicit');}
     }
-    return Object.freeze({save:save,read:read,list:list});
+    async function pin(request,options){
+        const signal=options?.signal;let backupId,committed=false;
+        try{
+            const input=plain(request);
+            if(!input||Object.keys(input).some(key=>!['backupId','expectedRevision','pinned'].includes(key))||typeof input.pinned!=='boolean'||
+                !Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1)issue('REQUEST_INVALID','Explicit backupId, revision and pinned boolean required');
+            backupId=uuid(input.backupId);cancelled(signal);
+            const verified=await validate(await store.read(backupId));
+            if(verified.record.backupId!==backupId)issue('HASH_MISMATCH','Backup identity mismatch');
+            if(verified.record.status==='staged')issue('RECOVERY_PENDING','Unpublished backup cannot be pinned');
+            if(verified.record.revision!==input.expectedRevision)issue('WRITE_CONFLICT','Refresh backup details before changing pinned state');
+            cancelled(signal);
+            if(verified.record.pinned===input.pinned)return ok(verified.record,verified.warnings);
+            if(input.expectedRevision===Number.MAX_SAFE_INTEGER)issue('WRITE_CONFLICT','Revision counter exhausted');
+            const next=Object.assign({},verified.record,{pinned:input.pinned,revision:input.expectedRevision+1});
+            next.recordSha256=await hash(immutable(next));cancelled(signal);
+            await store.replaceRecord(verified,next,signal);committed=true;
+            const after=await validate(await store.read(backupId));
+            if(data.stringify(after.record)!==data.stringify(next))issue('WRITE_CONFLICT','Backup changed after pinned update');
+            const warnings=after.warnings.slice();
+            if(signal?.aborted)warnings.push({code:'CANCEL_AFTER_COMMIT',reason:'Pinned update already committed and verified'});
+            return ok(after.record,warnings);
+        }catch(e){
+            if(committed)return failure('RECOVERY_PENDING','pin-implicit',{backupId:backupId,committed:true,cause:e.code||e.name,reason:e.message});
+            return fail(e,'pin-implicit',backupId);
+        }
+    }
+    return Object.freeze({save:save,read:read,list:list,pin:pin});
 }

@@ -74,6 +74,7 @@ function createBackupServices(host, mode) {
         },
         read:backupId=>disposed?Promise.resolve(unavailable('read-implicit')):repo().read(backupId),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
+        pin:(request,options)=>controlled('pin-implicit',options,signal=>repo().pin(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
