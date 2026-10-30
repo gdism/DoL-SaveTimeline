@@ -190,6 +190,25 @@ test('accepted answer is also preserved by the export service; null means no sup
     assert.equal(r.absent.value.manifest.entries.some(item=>item.kind==='continuity'),false);
 });
 
+test('closing the prompt remains a distinct asked outcome through an independently verified ZIP',async()=>{
+    const e=setup();promptRecord(e);
+    const r=await run(e,async function(){
+        request.mods=null;request.saves=[request.saves[0]];request.continuity.firstExport.answer='dismissed';
+        const pending=builder.build(request);request.continuity.firstExport.answer='declined';
+        return await pending;
+    });
+    assert.equal(r.ok,true,JSON.stringify(r));
+    const zip=await JSZip.loadAsync(new Uint8Array(r.value.bytes),{checkCRC32:true});
+    const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+    const bytes=await zip.file('state/continuity.json').async('uint8array');
+    assert.equal(JSON.parse(new TextDecoder().decode(bytes)).firstExport.answer,'dismissed');
+    const entry=manifest.entries.find(item=>item.kind==='continuity');
+    assert.equal(entry.bytes,bytes.length);
+    assert.equal(entry.sha256,createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(manifest.coverage.fullClone,false);
+    assert.equal(e.effects.onSave+e.effects.onLoad+e.effects.show,0);
+});
+
 test('continuity schema rejects unknown, incomplete and invalid records even under explicit partial',async()=>{
     const mutations=[
         "request.continuity.formatVersion=2", "request.continuity.extra=true",

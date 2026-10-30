@@ -1,4 +1,4 @@
-// Portable evidence supplied by a future prompt controller. Never creates an answer.
+// Portable evidence supplied by a future prompt controller. Never invents a user action.
 function createContinuityCodec(host) {
     const data = createDataTools(host.JSON);
     function reject(message, code) {
@@ -21,7 +21,7 @@ function createContinuityCodec(host) {
         if (input.gameId !== host.Config?.saves?.id) reject('Continuity game namespace differs', 'GAME_MISMATCH');
         const answer = input.firstExport;
         object(answer, ['answer', 'answeredAt', 'modVersion', 'saveMechanism']);
-        if (!['accepted', 'declined'].includes(answer.answer)) reject('An actual prompt answer is required');
+        if (!['accepted', 'declined', 'dismissed'].includes(answer.answer)) reject('An actual prompt outcome is required');
         if (typeof answer.answeredAt !== 'string' || !Number.isFinite(Date.parse(answer.answeredAt)) ||
                 new Date(answer.answeredAt).toISOString() !== answer.answeredAt) reject('Canonical UTC answer time required');
         identifier(answer.modVersion);
