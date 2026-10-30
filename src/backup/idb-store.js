@@ -95,19 +95,26 @@ function createBackupStore(host) {
             t.tx.objectStore('backups').put(record);t.done(record);
         }));
     }
-    function page(query){
-        return transaction(['backups'],'readonly',null,t=>{
+    function page(query,signal){
+        return transaction(['backups'],'readonly',signal||null,t=>{
             const entries=[];
             const range=query.cursor?host.IDBKeyRange.upperBound(query.cursor,true):null;
-            const request=t.tx.objectStore('backups').index('createdAtId').openCursor(range,'prev');
-            request.onsuccess=()=>{
-                try{
-                    const cursor=request.result;
-                    if(!cursor){t.done({entries:entries,nextCursor:null});return;}
-                    if(entries.length===query.limit){t.done({entries:entries,nextCursor:entries[entries.length-1].key});return;}
-                    entries.push({key:cursor.key,record:cursor.value});cursor.continue();
-                }catch(e){t.fail(e);}
-            };
+            const table=t.tx.objectStore('backups'),index=table.index('createdAtId');
+            function scan(){
+                const request=index.openCursor(range,'prev');
+                request.onsuccess=()=>{
+                    try{
+                        const cursor=request.result;
+                        if(!cursor){t.done({entries:entries,nextCursor:null});return;}
+                        if(entries.length===query.limit){t.done({entries:entries,nextCursor:entries[entries.length-1].key});return;}
+                        entries.push({key:cursor.key,record:cursor.value});cursor.continue();
+                    }catch(e){t.fail(e);}
+                };
+            }
+            if(query.strictIndex)t.then(table.count(),total=>t.then(index.count(),indexed=>{
+                if(total!==indexed)throw problem('INDEX_INCOMPLETE','Backup records missing from the chronological index');
+                scan();
+            }));else scan();
         });
     }
     return Object.freeze({stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord});

@@ -5,8 +5,9 @@ function installImplicitManager(host, api, parent) {
     const openButton=node('button','隐式备份管理',settings);openButton.type='button';openButton.id='ab2-library-open';
     const style=node('style',undefined,settings);
     style.textContent='#ab2-library-dialog{font:inherit;color:#eee;background:#222;border:1px solid #888;max-width:96vw;width:48em;max-height:85vh;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box}#ab2-library-dialog *{box-sizing:border-box}#ab2-library-dialog button,#ab2-library-dialog input,#ab2-library-dialog select{font:inherit;max-width:100%}#ab2-library-dialog fieldset{min-width:0;margin:.5em 0}#ab2-library-dialog button{margin:.2em;white-space:normal}#ab2-library-dialog label{display:block}#ab2-library-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}#ab2-library-dialog::backdrop{background:#0009}';
-    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter,saveButton,retryButton,abandonButton,manualMessage;
+    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter,saveButton,retryButton,abandonButton,manualMessage,queryButton,normalButton;
     let entries=[],cursor=null,record=null,prepared=null,busy=false,disposed=false,generation=0,controller=null;
+    let queryMode=false,queryDirty=false,queryFilters=null,queryScanned=0,queryLoaded=false;
     function say(text){if(message)message.textContent=text;}
     function describe(result){return result.code+(result.details?.reason?'：'+result.details.reason:'');}
     const statusText=value=>({ready:'正常主体已验证','pending-attachment':'正常主体已验证，链附件待补',staged:'暂存，尚未发布',invalid:'元数据校验失败'}[value]||'未知状态');
@@ -14,7 +15,7 @@ function installImplicitManager(host, api, parent) {
     const reasonText=value=>value==='manual'?'手动备份':'未知原因';
     function release(){if(prepared)api.releaseNativeExport(prepared.handle);prepared=null;}
     function alive(ticket){return !disposed&&dialog?.open&&ticket===generation;}
-    function close(){++generation;controller?.abort();controller=null;busy=false;release();record=null;entries=[];cursor=null;dialog?.close();dialog?.remove();dialog=null;openButton.focus();}
+    function close(){++generation;controller?.abort();controller=null;busy=false;release();record=null;entries=[];cursor=null;queryMode=false;queryDirty=false;queryFilters=null;queryScanned=0;queryLoaded=false;dialog?.close();dialog?.remove();dialog=null;openButton.focus();}
     function button(text,container,id,action){const item=node('button',text,container);item.type='button';item.id=id;item.onclick=action;return item;}
     function controls(){
         if(!dialog)return;
@@ -26,15 +27,18 @@ function installImplicitManager(host, api, parent) {
         retryButton.hidden=!state?.pending;abandonButton.hidden=!state?.pending;
         manualMessage.textContent=state?.pending?'当前请求 '+state.requestId+'；采集时间 '+state.capturedAt+'。'+(state.busy?'正在处理。':'重试复用这次已采集的数据，不会改成最新进度。'):
             '保存点击时的完整原生历史，仅写本mod隐式库。'+(!available?'当前进度不可采集，请等待游戏空闲或切换至允许保存的状态。':'');
-        refreshButton.disabled=busy;moreButton.disabled=busy||!cursor||entries.length>=500;
+        filter.disabled=busy;reasonFilter.disabled=busy;queryButton.disabled=busy;normalButton.disabled=busy;normalButton.hidden=!queryMode;
+        refreshButton.disabled=busy||queryDirty;moreButton.disabled=busy||queryDirty||!cursor||!queryMode&&entries.length>=500;
+        moreButton.textContent=queryMode?'下一批':'下一页';
         pinButton.disabled=busy||!record;prepareButton.disabled=busy||!record;downloadButton.disabled=busy||!prepared;
         pinButton.textContent=record?.pinned?'取消固定':'固定此条目';
     }
     function renderList(){
         if(!list)return;list.replaceChildren();
         const wanted=filter.value.trim(),reason=reasonFilter.value;
-        const shown=entries.filter(entry=>(!wanted||(entry.profileRef?.profileId||'').includes(wanted))&&(!reason||entry.reason===reason));
-        node('p','已加载 '+entries.length+' 条，本页筛选显示 '+shown.length+' 条；仅筛选已加载页面。'+(entries.length>=500?'已达本页500条技术上限；全库筛选仍待实现。':''),list);
+        const shown=queryMode?entries:entries.filter(entry=>(!wanted||(entry.profileRef?.profileId||'').includes(wanted))&&(!reason||entry.reason===reason));
+        node('p',queryMode?'全库查询：累计扫描 '+queryScanned+' 条；本批匹配 '+shown.length+' 条。'+(queryDirty?'条件或数据已变化，仍显示上次结果；请重新查询。':!queryLoaded?'尚未取得本批查询结果，不能据此判断全库是否有匹配。':cursor?'后面仍有数据，请点下一批继续；本批为空不表示全库无匹配。':'已遍历到查询末尾。'):
+            '已加载 '+entries.length+' 条，本页筛选显示 '+shown.length+' 条；仅筛选已加载页面。'+(entries.length>=500?'已达普通列表500条显示上限，可使用全库查询。':''),list);
         for(const entry of shown){
             const item=node('fieldset',undefined,list);item.dataset.backupId=entry.backupId;
             node('legend',(entry.createdAt||'时间未知')+' · '+entry.backupId,item);
@@ -58,13 +62,16 @@ function installImplicitManager(host, api, parent) {
     function finish(ticket){if(alive(ticket)){busy=false;controller=null;renderList();controls();}}
     async function load(append){
         const ticket=start();if(ticket===null)return;
+        if(queryMode){queryLoaded=false;if(!append)queryScanned=0;}
         release();showRecord(null);if(!append){entries=[];cursor=null;renderList();}say('正在读取隐式备份列表。');
         try{
-            const result=await api.listImplicit({limit:100,cursor:append?cursor:null});if(!alive(ticket))return;
+            const result=queryMode?await api.queryImplicit(Object.assign({limit:100,cursor:append?cursor:null},queryFilters),{signal:controller.signal}):
+                await api.listImplicit({limit:100,cursor:append?cursor:null});if(!alive(ticket))return;
             if(!result.ok){say('列表读取失败：'+describe(result));return;}
-            const known=new Set(entries.map(entry=>entry.backupId));
-            entries=entries.concat(result.value.entries.filter(entry=>!known.has(entry.backupId))).slice(0,500);cursor=result.value.nextCursor;
-            say('列表已读取；正文有效性请在详情中回读确认。');
+            if(queryMode){entries=result.value.entries;queryScanned=(append?queryScanned:0)+result.value.scannedCount;queryLoaded=true;}
+            else{const known=new Set(entries.map(entry=>entry.backupId));entries=entries.concat(result.value.entries.filter(entry=>!known.has(entry.backupId))).slice(0,500);}
+            cursor=result.value.nextCursor;
+            say((queryMode?'全库查询批次已读取；各批读取时核验，不是全库同一时刻的快照。':'列表已读取；')+'正文有效性请在详情中回读确认。');
         }catch(e){if(alive(ticket))say('列表读取失败：'+e.message);}finally{finish(ticket);}
     }
     async function inspect(id){
@@ -96,10 +103,10 @@ function installImplicitManager(host, api, parent) {
             if(!alive(ticket))return;
             if(!result.ok){const pending=api.inspectManualImplicit();say('隐式保存未确认完成：'+describe(result)+(result.details?.backupId?'；条目 '+result.details.backupId:'')+
                 (pending.ok&&pending.value.pending?'。待重试请求会保留至本模块卸载；放弃请求不会删除已写数据。':'。未建立可重试请求，请核对当前进度的可保存状态。'));return;}
-            const saved=result.value;entries=[saved].concat(entries.filter(entry=>entry.backupId!==saved.backupId)).slice(0,500);
+            const saved=result.value;if(queryMode)queryDirty=true;else entries=[saved].concat(entries.filter(entry=>entry.backupId!==saved.backupId)).slice(0,500);
             showRecord(saved);
             say((saved.status==='pending-attachment'?'正常存档主体已保存并回读验证；链附件待补，不能称为完整含链备份。':'完整正常存档已保存并回读验证。')+
-                '未修改原生槽位，尚未请求下载。'+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
+                '未修改原生槽位，尚未请求下载。'+(queryMode?'请重新查询以更新列表。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
         }catch(e){if(alive(ticket))say('隐式保存异常：'+e.message+'。请检查待重试请求和列表，不能据此认定没有写入。');}
         finally{finish(ticket);if(!disposed&&dialog?.open)controls();}
     }
@@ -117,9 +124,14 @@ function installImplicitManager(host, api, parent) {
             const result=api.abandonCurrentImplicit();say(result.ok?'已放弃内存中的重试请求；未删除任何已写数据，仍可刷新列表核对。':'无法放弃：'+describe(result));controls();
         });
         node('p','本次不绑定未经核验的角色ID；组合包只保存正常主体，链附件仍待补。关闭页面会请求取消，但已提交的数据不会撤回。',dialog);
-        const profileLabel=node('label','角色ID（仅筛选已加载条目）',dialog);filter=node('input',undefined,profileLabel);filter.type='search';filter.id='ab2-library-filter';filter.oninput=renderList;
-        const reasonLabel=node('label','原因（仅筛选已加载条目）',dialog);reasonFilter=node('select',undefined,reasonLabel);reasonFilter.id='ab2-library-reason';
-        node('option','全部原因',reasonFilter).value='';node('option','手动记录',reasonFilter).value='manual';reasonFilter.onchange=renderList;
+        function filtersChanged(){if(queryMode)queryDirty=true;renderList();}
+        const profileLabel=node('label','角色ID（子串；点击全库查询应用到全库）',dialog);filter=node('input',undefined,profileLabel);filter.type='search';filter.id='ab2-library-filter';filter.maxLength=36;filter.oninput=filtersChanged;
+        const reasonLabel=node('label','原因',dialog);reasonFilter=node('select',undefined,reasonLabel);reasonFilter.id='ab2-library-reason';
+        node('option','全部原因',reasonFilter).value='';node('option','手动记录',reasonFilter).value='manual';reasonFilter.onchange=filtersChanged;
+        queryButton=button('按条件查询全库',dialog,'ab2-library-query',()=>{
+            if(busy)return;queryMode=true;queryDirty=false;queryScanned=0;queryFilters={profileText:filter.value.trim(),reason:reasonFilter.value||null};void load(false);
+        });
+        normalButton=button('返回普通列表',dialog,'ab2-library-normal',()=>{if(busy)return;queryMode=false;queryDirty=false;queryFilters=null;queryScanned=0;void load(false);});
         refreshButton=button('刷新列表',dialog,'ab2-library-refresh',()=>{void load(false);});moreButton=button('下一页',dialog,'ab2-library-more',()=>{void load(true);});
         list=node('div',undefined,dialog);list.id='ab2-library-list';detail=node('pre',undefined,dialog);detail.id='ab2-library-detail';
         pinButton=button('固定此条目',dialog,'ab2-library-pin',()=>{void pin();});prepareButton=button('准备正常存档导出',dialog,'ab2-library-prepare',()=>{void prepare();});

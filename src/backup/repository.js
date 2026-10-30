@@ -124,6 +124,52 @@ function createBackupRepository(host, store, attachmentState) {
             return ok({entries:entries,nextCursor:page.nextCursor});
         }catch(e){return fail(e,'list-implicit');}
     }
+    async function query(request,options){
+        const signal=options?.signal;
+        try{
+            cancelled(signal);
+            const input=plain(request);
+            if(!input||Object.keys(input).some(key=>!['limit','cursor','profileText','reason'].includes(key))||
+                !Number.isInteger(input.limit)||input.limit<1||input.limit>100||typeof input.profileText!=='string'||
+                !/^[0-9a-f-]{0,36}$/i.test(input.profileText)||!['manual',null].includes(input.reason))issue('REQUEST_INVALID','Explicit limit, profile ID substring and reason required');
+            const filters={profileText:input.profileText.toLowerCase(),reason:input.reason},filterSha256=await hash(filters);
+            let after=null;
+            if(input.cursor!==undefined&&input.cursor!==null){
+                const cursor=input.cursor;
+                if(!cursor||Array.isArray(cursor)||Object.keys(cursor).some(key=>!['after','filterSha256'].includes(key))||
+                    !Array.isArray(cursor.after)||cursor.after.length!==2||typeof cursor.after[0]!=='string'||!uuidPattern.test(cursor.after[1])||
+                    typeof cursor.filterSha256!=='string'||!digestPattern.test(cursor.filterSha256))issue('REQUEST_INVALID','Invalid query cursor');
+                if(cursor.filterSha256!==filterSha256)issue('QUERY_CHANGED','Restart the query after changing filters');
+                after=cursor.after;
+            }
+            const entries=[];let scannedCount=0,next=null;
+            while(scannedCount<500){
+                cancelled(signal);
+                const page=await store.page({limit:Math.min(100,500-scannedCount),cursor:after,strictIndex:true},signal);
+                cancelled(signal);
+                for(let n=0;n<page.entries.length;n++){
+                    const item=page.entries[n],record=plain(item.record);scannedCount++;
+                    if(await hash(immutable(record))!==record.recordSha256)issue('HASH_MISMATCH','Query encountered corrupt backup metadata: '+record.backupId);
+                    if(!uuidPattern.test(record.backupId)||record.schemaVersion!==1||record.reason!=='manual'||typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt))||
+                        record.profileRef!==null&&(!record.profileRef||!uuidPattern.test(record.profileRef.profileId)))issue('QUERY_UNSUPPORTED_RECORD','Query encountered unsupported backup metadata');
+                    cancelled(signal);after=item.key;
+                    if((!filters.profileText||(record.profileRef?.profileId||'').includes(filters.profileText))&&(!filters.reason||record.reason===filters.reason)){
+                        entries.push({backupId:record.backupId,createdAt:record.createdAt,status:record.status,profileRef:record.profileRef,
+                            historyCount:record.historyCount,payloadBytes:record.payloadBytes,reason:record.reason,pinned:record.pinned,
+                            revision:record.revision,sourceBackend:record.sourceBackend,attachmentState:record.attachmentState,verification:'read-required'});
+                    }
+                    if(entries.length===input.limit){
+                        next=n+1<page.entries.length||page.nextCursor?{after:after,filterSha256:filterSha256}:null;
+                        return ok({entries:entries,nextCursor:next,scannedCount:scannedCount,filters:filters,exhausted:next===null});
+                    }
+                }
+                if(!page.nextCursor)return ok({entries:entries,nextCursor:null,scannedCount:scannedCount,filters:filters,exhausted:true});
+                after=page.nextCursor;
+            }
+            next={after:after,filterSha256:filterSha256};
+            return ok({entries:entries,nextCursor:next,scannedCount:scannedCount,filters:filters,exhausted:false});
+        }catch(e){return fail(e,'query-implicit');}
+    }
     async function pin(request,options){
         const signal=options?.signal;let backupId,committed=false;
         try{
@@ -151,5 +197,5 @@ function createBackupRepository(host, store, attachmentState) {
             return fail(e,'pin-implicit',backupId);
         }
     }
-    return Object.freeze({save:save,read:read,list:list,pin:pin});
+    return Object.freeze({save:save,read:read,list:list,query:query,pin:pin});
 }

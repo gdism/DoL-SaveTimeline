@@ -7,6 +7,9 @@ const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
 const exerciseLibrary = process.argv.includes('--library');
 const exerciseManual = process.argv.includes('--manual');
+const exerciseQuery = process.argv.includes('--query');
+const reuseGameInput = process.argv.includes('--reuse-game-input');
+const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
 const exerciseRepository = process.argv.includes('--repository') || exercisePin;
 const exerciseMods = process.argv.includes('--mods');
@@ -212,6 +215,20 @@ async function check(profile, html) {
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
         }
+        if(exerciseQuery && profile !== 'rewind-only') {
+            report.stage='owned-library-query';save();const exercise=require('../tests/browser-query.cjs');report.querySeed=[];
+            for(let batch=0;batch<21;batch++){report.querySeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+')'));save();}
+            report.queryChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('query')+')');save();
+            await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+            report.queryLayout=await client.evaluate('(()=>{const d=document.getElementById("ab2-library-dialog");return {width:d.getBoundingClientRect().width,client:d.clientWidth,scroll:d.scrollWidth};})()');
+            if(report.queryLayout.width>390||report.queryLayout.scroll>report.queryLayout.client+1)throw Error('Query UI overflows narrow viewport');
+            await client.evaluate('document.getElementById("ab2-library-query").scrollIntoView({block:"center"})');
+            const screenshot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+            fs.writeFileSync(path.join(folder,'query-narrow.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
+            await client.evaluate('AutoBackup2Backup.dispose()');
+            if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw Error('Query dispose retained UI');
+            report.queryDisposed=true;save();
+        }
         if(exerciseManual && profile !== 'rewind-only') {
             report.stage='owned-manual-current';save();
             const exercise=require('../tests/browser-manual.cjs');
@@ -408,8 +425,16 @@ async function check(profile, html) {
     }
 }
 (async()=>{
-    fs.copyFileSync(game,path.join(out,'game-source.html'),fs.constants.COPYFILE_EXCL);
-    const original=fs.readFileSync(path.join(out,'game-source.html'));
+    let input=path.join(out,'game-source.html');
+    if(reuseGameInput){
+        const actual=fs.realpathSync(game),relative=path.relative(fs.realpathSync(workspace),actual);
+        if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!fs.statSync(actual).isFile())throw Error('Reused game input must be an existing file inside this task workspace');
+        input=actual;record.gameInput={reused:true,workspaceRelativePath:relative};
+    }else{
+        fs.copyFileSync(game,input,fs.constants.COPYFILE_EXCL);
+        record.gameInput={reused:false,outputRelativePath:'game-source.html'};
+    }
+    const original=fs.readFileSync(input);
     record.gameSha256=digest(original);
     const text=original.toString('utf8');
     const re=/<script\b[^>]*>\s*window\.modDataValueZipList\s*=\s*(\[[\s\S]*?\])\s*;?\s*<\/script>/g;
@@ -420,9 +445,17 @@ async function check(profile, html) {
     const html=Buffer.from(text.replace(re,'<script>window.modDataValueZipList=[];</script>'));
     record.excludedEmbeddedMods=entries.length;
     record.servedHtmlSha256=digest(html);
-    fs.writeFileSync(path.join(out,'game-isolated.html'),html,{flag:'wx'});
+    const isolatedCandidate=path.join(path.dirname(input),'game-isolated.html');
+    if(reuseGameInput&&fs.existsSync(isolatedCandidate)){
+        const actual=fs.realpathSync(isolatedCandidate),relative=path.relative(fs.realpathSync(workspace),actual);
+        if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!fs.readFileSync(actual).equals(html))throw Error('Existing isolated input must match this task-owned transformation byte for byte');
+        record.servedGameInput={reused:true,workspaceRelativePath:relative};
+    }else{
+        fs.writeFileSync(path.join(out,'game-isolated.html'),html,{flag:'wx'});
+        record.servedGameInput={reused:false,outputRelativePath:'game-isolated.html'};
+    }
     save();
-    for(const profile of ['backup-only','rewind-only','combined'])await check(profile,html);
+    for(const profile of (backupProfilesOnly?['backup-only','combined']:['backup-only','rewind-only','combined']))await check(profile,html);
     record.status=record.cleanupUncertain?'partial':'passed';
 })().catch(error=>{
     record.status='failed';record.reason=error.message;
