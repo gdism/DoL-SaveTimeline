@@ -5,7 +5,8 @@ const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
-const exercisePin = process.argv.includes('--pin');
+const exerciseLibrary = process.argv.includes('--library');
+const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
 const exerciseRepository = process.argv.includes('--repository') || exercisePin;
 const exerciseMods = process.argv.includes('--mods');
 const exerciseArchive = process.argv.includes('--archive');
@@ -179,6 +180,36 @@ async function check(profile, html) {
             report.pinReloadLoaderId=await waitForNewDocument(client,previousDocument,45);
             await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.setImplicitPinned && typeof JSON._real_stringify==="function"',45);
             report.pinResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.pinChecks)+')');save();
+        }
+        if(exerciseLibrary && profile !== 'rewind-only') {
+            report.stage='owned-library-ui';save();
+            const exercise=require('../tests/browser-library.cjs');report.librarySeed=[];
+            for(let batch=0;batch<4;batch++){report.librarySeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+')'));save();}
+            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+            const firstEvent=downloadEvents.length;
+            report.libraryChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('page')+')');save();
+            if(downloadEvents.length!==firstEvent)throw new Error('Library downloaded before explicit click');
+            await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+            const layout=await client.evaluate('(()=>{const d=document.getElementById("ab2-library-dialog");return {width:d.getBoundingClientRect().width,client:d.clientWidth,scroll:d.scrollWidth,viewport:innerWidth};})()');
+            if(layout.width>390||layout.scroll>layout.client+1)throw new Error('Library narrow UI overflows');report.libraryLayout=layout;
+            await client.evaluate('document.getElementById("ab2-library-download").scrollIntoView({block:"center"})');
+            const screenshot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+            fs.writeFileSync(path.join(folder,'library-narrow.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
+            const point=await client.evaluate('(()=>{const b=document.getElementById("ab2-library-download"),r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(b.disabled||!b.contains(document.elementFromPoint(x,y)))throw Error("Library download obscured");return {x:x,y:y};})()');
+            await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+            await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+            const diskFile=path.join(downloadFolder,report.libraryChecks.filename);
+            for(let n=0;n<100&&!fs.existsSync(diskFile);n++)await pause(100);
+            if(!fs.existsSync(diskFile))throw new Error('Library .save not observed');
+            const disk=fs.readFileSync(diskFile);if(digest(disk)!==report.libraryChecks.sha256||disk.length!==report.libraryChecks.byteCount)throw new Error('Library .save bytes differ from verified payload');
+            const lz=require('../tests/private/lz.cjs'),native=JSON.parse(lz.decompressFromBase64(disk.toString('utf8')));
+            if(native.state.history.length!==2||native.state.history[1].variables.value!==2)throw new Error('Library native save body mismatch');
+            report.libraryDownload={sha256:digest(disk),bytes:disk.length,events:downloadEvents.slice(firstEvent),nativePayloadVerified:true};
+            report.libraryClose=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('downloaded')+')');
+            await client.evaluate('AutoBackup2Backup.dispose()');
+            if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
+            report.libraryDisposed=true;save();
         }
         if((exerciseMods || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
             report.stage='owned-loader-fixtures';save();
