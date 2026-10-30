@@ -1,9 +1,13 @@
 function createBackupServices(host, mode) {
-    let repository,disposed=false;
+    let repository,firstExportState,disposed=false;
     const exports=new Map(),controllers=new Set(),maxExports=4;
     function repo(){
         if(!repository)repository=createBackupRepository(host,createBackupStore(host),mode==='combined'?'required-unavailable':'absent');
         return repository;
+    }
+    function firstExport(){
+        if(!firstExportState)firstExportState=createFirstExportState(host,createFirstExportStore(host));
+        return firstExportState;
     }
     function unavailable(phase){return failure('MODULE_DISPOSED',phase);}
     async function controlled(phase,options,action){
@@ -73,6 +77,8 @@ function createBackupServices(host, mode) {
             finally{controllers.delete(controller);options?.signal?.removeEventListener('abort',forward);}
         },
         read:backupId=>disposed?Promise.resolve(unavailable('read-implicit')):repo().read(backupId),
+        readFirstExport:options=>controlled('read-first-export',options,signal=>firstExport().read({signal:signal})),
+        recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
         query:(request,options)=>controlled('query-implicit',options,signal=>repo().query(request,{signal:signal})),
         pin:(request,options)=>controlled('pin-implicit',options,signal=>repo().pin(request,{signal:signal})),

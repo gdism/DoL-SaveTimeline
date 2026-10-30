@@ -15,6 +15,8 @@ function createBackupModule(adapter, services, host, options) {
         inspectFirstExportUpgrade: function (context) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
+        readFirstExportRecord: function (options) { return services.readFirstExport(options); },
+        recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
         },

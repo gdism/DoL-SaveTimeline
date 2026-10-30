@@ -39,7 +39,9 @@ queryImplicit({limit,cursor?,profileText,reason}, {signal}?)支持角色ID子串
 
 prepareFullExport可显式提供continuity，将真实首载回答冻结为state/continuity.json并列入SHA/长度清单；省略/null不伪造已询问，坏记录明确失败，空包不能靠记录变有效。manifest明确当前仅为selected-content、fullClone:false。24项相关检查及三包构建通过，没有新包实际游戏验证。详见[首载状态随包导出](docs/M1-首载状态随包导出.md)；这不是配置克隆、导入恢复或完整B01。
 
-直接关闭首载询问也算已问过，下次不再弹；随包记录增加独立dismissed结果，与declined（暂不备份）区分。相关25项检查和三包构建通过；实际首载事件/持久化与下次启动判断仍未接通。
+直接关闭首载询问也算已问过，下次不再弹；随包记录增加独立dismissed结果，与declined（暂不备份）区分。原相关25项检查和三包构建通过；实际首载事件和下次启动判断仍未接通。
+
+新增readFirstExportRecord / recordFirstExportOutcome，显式读写备份模块自有AutoBackup2.BackupState库，按游戏命名空间隔离，首次事务写入后回读校验SHA，已有结果不覆盖；缺记录返回unrecorded，不直接推断首次。34项相关检查及三包构建通过，两个备份包真实IDB并发/中止/重载及已存记录显式ZIP导出通过，浏览器/服务已关闭。此API尚未接首载UI或现有导出界面的自动内容收集，不等于完整B01。详见[首载记录持久化](docs/M1-首载记录持久化.md)。
 
 准备失败或浏览器拦下载时，显示原因并等待手动重试；保留已问过、不重弹首载询问、不自动重试，规则已确认，首载失败状态/重试UI未接通。
 

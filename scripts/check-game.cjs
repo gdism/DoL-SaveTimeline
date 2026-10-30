@@ -8,6 +8,7 @@ const exerciseSlots = process.argv.includes('--slots');
 const exerciseLibrary = process.argv.includes('--library');
 const exerciseManual = process.argv.includes('--manual');
 const exerciseQuery = process.argv.includes('--query');
+const exerciseFirstExportState = process.argv.includes('--first-export-state');
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -214,6 +215,33 @@ async function check(profile, html) {
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
+        }
+        if(exerciseFirstExportState && profile !== 'rewind-only') {
+            report.stage='owned-first-export-state';save();
+            const exercise=require('../tests/browser-first-export-state.cjs');
+            const first=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
+            if(first?.status!=='passed')throw Error('First-export state checks failed');
+            const disk=Buffer.from(first.archiveBytes);delete first.archiveBytes;
+            fs.writeFileSync(path.join(folder,'state-export.zip'),disk,{flag:'wx'});
+            if(digest(disk)!==first.archiveSha256)throw Error('State ZIP bytes/hash mismatch');
+            const JSZip=require('../tests/jszip-fixture.cjs'),zip=await JSZip.loadAsync(disk,{checkCRC32:true});
+            const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+            if(manifest.continuity.state!=='included'||manifest.coverage.fullClone!==false)throw Error('Wrong state ZIP coverage');
+            const actual=Object.keys(zip.files).filter(name=>!zip.files[name].dir).sort();
+            if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw Error('Unexpected state ZIP content');
+            for(const entry of manifest.entries){
+                const bytes=await zip.file(entry.path).async('nodebuffer');
+                if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw Error('State ZIP entry checksum mismatch');
+            }
+            if(JSON.stringify(JSON.parse(await zip.file('state/continuity.json').async('string')))!==JSON.stringify(first.record))throw Error('State export changed the saved prompt outcome');
+            report.firstExportStart={...first,independentZipVerified:true};save();
+            const beforeReload=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            report.firstExportReloadLoaderId=await waitForNewDocument(client,beforeReload,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.readFirstExportRecord && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
+            report.firstExportResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(first)+')');
+            if(report.firstExportResume?.status!=='passed')throw Error('First-export state reload checks failed');
+            save();
         }
         if(exerciseQuery && profile !== 'rewind-only') {
             report.stage='owned-library-query';save();const exercise=require('../tests/browser-query.cjs');report.querySeed=[];
