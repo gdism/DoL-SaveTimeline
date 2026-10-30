@@ -5,7 +5,7 @@ function installImplicitManager(host, api, parent) {
     const openButton=node('button','隐式备份管理',settings);openButton.type='button';openButton.id='ab2-library-open';
     const style=node('style',undefined,settings);
     style.textContent='#ab2-library-dialog{font:inherit;color:#eee;background:#222;border:1px solid #888;max-width:96vw;width:48em;max-height:85vh;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box}#ab2-library-dialog *{box-sizing:border-box}#ab2-library-dialog button,#ab2-library-dialog input,#ab2-library-dialog select{font:inherit;max-width:100%}#ab2-library-dialog fieldset{min-width:0;margin:.5em 0}#ab2-library-dialog button{margin:.2em;white-space:normal}#ab2-library-dialog label{display:block}#ab2-library-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}#ab2-library-dialog::backdrop{background:#0009}';
-    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter;
+    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter,saveButton,retryButton,abandonButton,manualMessage;
     let entries=[],cursor=null,record=null,prepared=null,busy=false,disposed=false,generation=0,controller=null;
     function say(text){if(message)message.textContent=text;}
     function describe(result){return result.code+(result.details?.reason?'：'+result.details.reason:'');}
@@ -18,6 +18,14 @@ function installImplicitManager(host, api, parent) {
     function button(text,container,id,action){const item=node('button',text,container);item.type='button';item.id=id;item.onclick=action;return item;}
     function controls(){
         if(!dialog)return;
+        const manual=api.inspectManualImplicit(),state=manual.ok?manual.value:null;
+        const available=!!host.State?.history?.length&&typeof host.Engine?.isIdle==='function'&&host.Engine.isIdle()&&
+            !host.State.variables?.ironmanmode&&!host.State.variables?.replayScene&&!host.Story?.get?.(host.State.passage)?.tags?.includes('nosave');
+        saveButton.disabled=busy||!state||state.busy||state.pending||!available;
+        retryButton.disabled=busy||!state?.pending||state.busy;abandonButton.disabled=retryButton.disabled;
+        retryButton.hidden=!state?.pending;abandonButton.hidden=!state?.pending;
+        manualMessage.textContent=state?.pending?'当前请求 '+state.requestId+'；采集时间 '+state.capturedAt+'。'+(state.busy?'正在处理。':'重试复用这次已采集的数据，不会改成最新进度。'):
+            '保存点击时的完整原生历史，仅写本mod隐式库。'+(!available?'当前进度不可采集，请等待游戏空闲或切换至允许保存的状态。':'');
         refreshButton.disabled=busy;moreButton.disabled=busy||!cursor||entries.length>=500;
         pinButton.disabled=busy||!record;prepareButton.disabled=busy||!record;downloadButton.disabled=busy||!prepared;
         pinButton.textContent=record?.pinned?'取消固定':'固定此条目';
@@ -80,6 +88,21 @@ function installImplicitManager(host, api, parent) {
             if(!result.ok){say('导出准备失败：'+describe(result));return;}prepared=result.value;say('正常 .save 已准备，实际 '+prepared.byteCount+' 字节；请再点击下载，尚未请求落盘。');
         }catch(e){if(alive(ticket))say('导出准备失败：'+e.message);}finally{finish(ticket);}
     }
+    async function saveCurrent(retry){
+        const ticket=start();if(ticket===null)return;release();showRecord(null);say(retry?'正在重试上次已采集的进度。':'正在采集当前进度并写入隐式库。');
+        try{
+            const options={signal:controller.signal};
+            const result=await (retry?api.retryCurrentImplicit(options):api.saveCurrentImplicit({historyDepth:'all'},options));
+            if(!alive(ticket))return;
+            if(!result.ok){const pending=api.inspectManualImplicit();say('隐式保存未确认完成：'+describe(result)+(result.details?.backupId?'；条目 '+result.details.backupId:'')+
+                (pending.ok&&pending.value.pending?'。待重试请求会保留至本模块卸载；放弃请求不会删除已写数据。':'。未建立可重试请求，请核对当前进度的可保存状态。'));return;}
+            const saved=result.value;entries=[saved].concat(entries.filter(entry=>entry.backupId!==saved.backupId)).slice(0,500);
+            showRecord(saved);
+            say((saved.status==='pending-attachment'?'正常存档主体已保存并回读验证；链附件待补，不能称为完整含链备份。':'完整正常存档已保存并回读验证。')+
+                '未修改原生槽位，尚未请求下载。'+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
+        }catch(e){if(alive(ticket))say('隐式保存异常：'+e.message+'。请检查待重试请求和列表，不能据此认定没有写入。');}
+        finally{finish(ticket);if(!disposed&&dialog?.open)controls();}
+    }
     function open(){
         if(disposed||dialog?.open)return;
         dialog=node('dialog',undefined,doc.body);dialog.id='ab2-library-dialog';dialog.setAttribute('aria-labelledby','ab2-library-title');
@@ -87,6 +110,13 @@ function installImplicitManager(host, api, parent) {
         node('h2','隐式备份管理',dialog).id='ab2-library-title';
         button('关闭',dialog,'ab2-library-close',close);
         message=node('p','',dialog);message.id='ab2-library-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+        manualMessage=node('p','',dialog);manualMessage.id='ab2-library-manual-status';
+        saveButton=button('保存当前进度到隐式库',dialog,'ab2-library-save',()=>{void saveCurrent(false);});
+        retryButton=button('重试上次隐式保存',dialog,'ab2-library-retry',()=>{void saveCurrent(true);});
+        abandonButton=button('放弃重试请求（不删除已写数据）',dialog,'ab2-library-abandon',()=>{
+            const result=api.abandonCurrentImplicit();say(result.ok?'已放弃内存中的重试请求；未删除任何已写数据，仍可刷新列表核对。':'无法放弃：'+describe(result));controls();
+        });
+        node('p','本次不绑定未经核验的角色ID；组合包只保存正常主体，链附件仍待补。关闭页面会请求取消，但已提交的数据不会撤回。',dialog);
         const profileLabel=node('label','角色ID（仅筛选已加载条目）',dialog);filter=node('input',undefined,profileLabel);filter.type='search';filter.id='ab2-library-filter';filter.oninput=renderList;
         const reasonLabel=node('label','原因（仅筛选已加载条目）',dialog);reasonFilter=node('select',undefined,reasonLabel);reasonFilter.id='ab2-library-reason';
         node('option','全部原因',reasonFilter).value='';node('option','手动记录',reasonFilter).value='manual';reasonFilter.onchange=renderList;

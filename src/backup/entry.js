@@ -2,10 +2,11 @@ function createBackupModule(adapter, services, host) {
     let disposed = false;
     let ui;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
+    const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-current-export', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture'] });
+            return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-manual-implicit', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture', 'manual-current-implicit'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -25,6 +26,10 @@ function createBackupModule(adapter, services, host) {
         inspectMods: function () { return services.inspectMods(); },
         collectMods: function (request, options) { return services.collectMods(request, options); },
         storeNativeSave: function (request, options) { return services.save(request, options); },
+        saveCurrentImplicit: function (policy, options) { return manual ? manual.save(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED', 'manual-current')); },
+        retryCurrentImplicit: function (options) { return manual ? manual.retry(options) : Promise.resolve(failure('ENGINE_UNSUPPORTED', 'manual-current')); },
+        inspectManualImplicit: function () { return manual ? manual.status() : failure('ENGINE_UNSUPPORTED', 'manual-current'); },
+        abandonCurrentImplicit: function () { return manual ? manual.abandon() : failure('ENGINE_UNSUPPORTED', 'manual-current'); },
         listImplicit: function (query) { return services.list(query); },
         readImplicit: function (backupId) { return services.read(backupId); },
         setImplicitPinned: function (request, options) { return services.pin(request, options); },
@@ -34,7 +39,7 @@ function createBackupModule(adapter, services, host) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; current?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) ui = installBackupUI(host, api);
     return api;

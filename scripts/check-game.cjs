@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
 const exerciseSlots = process.argv.includes('--slots');
 const exerciseLibrary = process.argv.includes('--library');
+const exerciseManual = process.argv.includes('--manual');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
 const exerciseRepository = process.argv.includes('--repository') || exercisePin;
 const exerciseMods = process.argv.includes('--mods');
@@ -210,6 +211,41 @@ async function check(profile, html) {
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
+        }
+        if(exerciseManual && profile !== 'rewind-only') {
+            report.stage='owned-manual-current';save();
+            const exercise=require('../tests/browser-manual.cjs');
+            const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+            const firstEvent=downloadEvents.length;
+            report.manualChecks=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('saved')+','+JSON.stringify(profile)+')');save();
+            if(downloadEvents.length!==firstEvent)throw Error('Manual save downloaded without an explicit click');
+            await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+            report.manualLayout=await client.evaluate('(()=>{const d=document.getElementById("ab2-library-dialog");return {width:d.getBoundingClientRect().width,client:d.clientWidth,scroll:d.scrollWidth};})()');
+            if(report.manualLayout.width>390||report.manualLayout.scroll>report.manualLayout.client+1)throw Error('Manual UI overflows narrow viewport');
+            await client.evaluate('document.getElementById("ab2-library-save").scrollIntoView({block:"center"})');
+            const screenshot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+            fs.writeFileSync(path.join(folder,'manual-narrow.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});
+            await client.evaluate('document.getElementById("ab2-library-download").scrollIntoView({block:"center"})');
+            const point=await client.evaluate('(()=>{const b=document.getElementById("ab2-library-download"),r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(b.disabled||!b.contains(document.elementFromPoint(x,y)))throw Error("Manual download obscured");return {x:x,y:y};})()');
+            await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+            await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+            const diskFile=path.join(downloadFolder,report.manualChecks.filename);
+            for(let n=0;n<100&&!fs.existsSync(diskFile);n++)await pause(100);
+            if(!fs.existsSync(diskFile))throw Error('Manual native .save not observed');
+            const disk=fs.readFileSync(diskFile);
+            if(digest(disk)!==report.manualChecks.sha256||disk.length!==report.manualChecks.byteCount)throw Error('Manual download hash/bytes mismatch');
+            const lz=require('../tests/private/lz.cjs'),native=JSON.parse(lz.decompressFromBase64(disk.toString('utf8')));
+            if(native.state.history.length!==125||native.state.history[124].variables.value!==124)throw Error('Independent manual .save history mismatch');
+            report.manualDownload={sha256:digest(disk),bytes:disk.length,historyCount:125,nativePayloadVerified:true};save();
+            report.manualRetry=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('retry')+','+JSON.stringify(profile)+')');save();
+            const previousDocument=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});report.manualReloadLoaderId=await waitForNewDocument(client,previousDocument,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.saveCurrentImplicit && typeof JSON._real_stringify==="function"',45);
+            report.manualResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(profile)+','+JSON.stringify(report.manualRetry)+')');
+            await client.evaluate('AutoBackup2Backup.dispose()');
+            if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw Error('Manual dispose retained UI');
+            report.manualDisposed=true;save();
         }
         if((exerciseMods || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
             report.stage='owned-loader-fixtures';save();
