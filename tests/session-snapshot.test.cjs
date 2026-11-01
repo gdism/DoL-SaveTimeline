@@ -51,3 +51,25 @@ test('native moment pull accessors are rejected before capture reads them',()=>{
   return {full:snapshots.capture(),single:mc.capture(),reads};});
  assert.equal(r.full.code,'CODEC_UNSUPPORTED_TYPE');assert.equal(r.single.code,'CODEC_UNSUPPORTED_TYPE');assert.equal(r.reads,0);
 });
+
+test('audited real ClothesItem prototype survives independent snapshots without executing its constructor',()=>{
+ const e=setup();e.run('host.ClothesItem='+fs.readFileSync(path.join(root,'tests/private/clothes-item-actual.js'),'utf8')+';');
+ const r=run(e,function(){const item=Object.create(host.ClothesItem.prototype);Object.assign(item,{slot:'over_upper',name:'test',integrity:73,custom:undefined,nested:{a:1}});
+  host.State.variables.ab2Clothes=item;host.State.history[0].variables.ab2Clothes=item;
+  const saved=snapshots.capture();if(!saved.ok)return {saved};const decoded=snapshots.decode(saved.value.wire),copy=decoded.value.active.variables.ab2Clothes;
+  const proto=Object.getPrototypeOf(copy)===host.ClothesItem.prototype;item.nested.a=9;
+  let strictRejected=false;try{dataTools.nativeData(item);}catch(_){strictRejected=true;}
+  return {savedOk:true,decodedOk:decoded.ok,proto,keys:Object.keys(copy),independent:copy.nested.a===1,undefinedOwn:Object.hasOwn(copy,'custom')&&copy.custom===undefined,
+   noDefaults:!Object.hasOwn(copy,'integrity_max'),strictRejected};});
+ assert.equal(r.savedOk,true,JSON.stringify(r));assert.equal(r.decodedOk&&r.proto&&r.independent&&r.undefinedOwn&&r.noDefaults&&r.strictRejected,true);
+});
+test('unknown or altered game classes and extended prototypes remain rejected without executing accessors',()=>{
+ const e=setup();e.run('host.ClothesItem='+fs.readFileSync(path.join(root,'tests/private/clothes-item-actual.js'),'utf8')+';');
+ const r=run(e,function(){const item=Object.create(host.ClothesItem.prototype);item.slot='upper';host.State.variables.ab2Clothes=item;
+  const saved=snapshots.capture();let calls=0;Object.defineProperty(host.ClothesItem.prototype,'unsafe',{get(){calls++;return 3;},configurable:true});
+  const extended=snapshots.capture(),decodeExtended=snapshots.decode(saved.value.wire);delete host.ClothesItem.prototype.unsafe;
+  const original=host.ClothesItem;host.ClothesItem=class ClothesItem{};const altered=snapshots.decode(saved.value.wire);host.ClothesItem=original;
+  class Subclass extends original{}host.State.variables.ab2Clothes=Object.create(Subclass.prototype);const subclass=snapshots.capture();
+  return {savedOk:saved.ok,extended,decodeExtended,altered,subclass,calls};});
+ assert.equal(r.savedOk,true);for(const name of ['extended','decodeExtended','altered','subclass'])assert.equal(r[name].code,'CODEC_UNSUPPORTED_TYPE',name);assert.equal(r.calls,0);
+});

@@ -1,6 +1,6 @@
 // Complete internal protection state, distinct from a native .save and from one moment.
 function createSessionSnapshotCodec(host,limits){
-    const raw=createDataTools(host.JSON),typed=createDataTools(host.JSON,createKnownGameMethods()),moments=createMomentCodec(host),maxChars=limits?.maxChars??64*1024*1024;
+    const raw=createDataTools(host.JSON),typed=createDataTools(host.JSON,createKnownGameMethods(host)),moments=createMomentCodec(host),maxChars=limits?.maxChars??64*1024*1024;
     if(!Number.isSafeInteger(maxChars)||maxChars<64||maxChars>64*1024*1024)throw Error('Invalid complete-session parser limit');
     const format='ab2-native-session-v1';
     function problem(reason){const error=new Error(reason);error.code='SESSION_FORMAT_INVALID';throw error;}

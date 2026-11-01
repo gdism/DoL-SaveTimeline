@@ -27,6 +27,7 @@ const exerciseSessionSnapshot = process.argv.includes('--session-snapshot');
 const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec || exerciseSessionSnapshot;
 const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
 const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
+const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -112,7 +113,7 @@ async function check(profile, html) {
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
         const downloadEvents=[];
-        client=await connect(endpoint,exerciseRecoverySafety?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
+        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -153,6 +154,13 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseRestoreSemantics){
+            report.stage='restore-semantics';save();const exercise=require('../tests/browser-restore-semantics.cjs');
+            const bytes=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()));
+            if(digest(bytes)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('Restore semantics save identity changed');
+            report.restoreSemantics=await client.evaluate('('+exercise.toString()+')('+JSON.stringify(bytes.toString('utf8'))+','+JSON.stringify(process.argv.includes('--fresh-native'))+')');
+            if(report.restoreSemantics?.status!=='passed')throw Error('Restore semantics checks failed');save();
+        }
         if(exerciseRecoverySafety){
             report.stage='recovery-safety';save();const exercise=require('../tests/browser-recovery-safety.cjs');
             const bytes=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()));

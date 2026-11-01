@@ -1,5 +1,6 @@
 function resolveGameHost() {
     return {
+        get ClothesItem() { return typeof ClothesItem === 'undefined' ? window.ClothesItem : ClothesItem; },
         get State() { return typeof State === 'undefined' ? window.SugarCube && window.SugarCube.State : State; },
         get Engine() { return typeof Engine === 'undefined' ? window.SugarCube && window.SugarCube.Engine : Engine; },
         get Config() { return typeof Config === 'undefined' ? window.SugarCube && window.SugarCube.Config : Config; },

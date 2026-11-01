@@ -12,6 +12,8 @@
 
 三包新增prepareSafetyCopy/retrySafetyCopy/readSafetyCopy/inspectRecoveryJob/releaseSafetyPreparation，[安全副本持久化](docs/P2-安全副本持久化.md)通过27项检查和三包真实事务中止/坏损拒绝/重载验证，资源closed。独立Recovery库写入完整副本及待办、完整回读后CAS发布并再核验，释放内存准备不删除副本。来源失效/提交后取消保留已提交事实；实际应用前完整内容最终比较、持久修改待办、状态恢复和补偿尚未接通，不能称P2或G02完成。
 
+[原生恢复语义与ClothesItem有限适配](docs/P2-原生恢复语义与ClothesItem.md)通过30项及三包健康原生5帧状态探针：保留真实类原型，未知/篡改类仍拒绝，不执行构造器。完整历史+活动覆盖层/PRNG精确等值、重绘与继续一致且页面零错误；仅规范化Play Time墙钟文本。旧20帧样本原生已报缺变量，仍用于类型/保护观察，不能当健康恢复证明；实际保护后恢复与补偿仍待接通。
+
 ## 当前可用
 
 三个最小程序提供 inspectGame / status / dispose。备份模块另提供 captureNativeSave({historyDepth:'all'})，只返回包含完整原生历史的 .save 文本；调用方必须明确选择范围，目前不代替产品默认值。

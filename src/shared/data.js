@@ -73,13 +73,14 @@ function createDataTools(json, methods) {
                 return v.map((item, i) => visit(item, path + '[' + i + ']', depth + 1));
             }
             const proto = Object.getPrototypeOf(v);
-            if (proto !== Object.prototype && proto !== null) reject(path, 'unsupported object prototype');
+            const gameType=proto!==Object.prototype&&proto!==null?methods?.encodePrototype?.(proto):null;
+            if (proto !== Object.prototype && proto !== null && !gameType) reject(path, 'unsupported object prototype');
             const result = {};
             for (const key of Object.keys(v)) {
                 checkKey(key, path + '.' + key);
                 result[key] = visit(v[key], path + '.' + key, depth + 1);
             }
-            return proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;
+            return gameType?['(revive:ab2-game-object)',{type:gameType,properties:result}]:proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;
         }
         return visit(value, '$', 0);
     }
@@ -92,6 +93,11 @@ function createDataTools(json, methods) {
                 if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
                     if (v.length !== 2) reject(path, 'malformed revival marker');
                     if(v[0]==='(revive:ab2-literal-array)'&&methods?.literalArrays&&Array.isArray(v[1]))return v[1].map((item,i)=>visit(item,path+'['+i+']',depth+1));
+                    if(v[0]==='(revive:ab2-game-object)'&&methods?.decodePrototype){
+                        const payload=v[1],proto=payload&&methods.decodePrototype(payload.type);
+                        if(!payload||Object.keys(payload).length!==2||!Object.hasOwn(payload,'type')||!Object.hasOwn(payload,'properties')||!proto||!payload.properties||typeof payload.properties!=='object'||Array.isArray(payload.properties))reject(path,'unsupported internal game object');
+                        const result=Object.create(proto);for(const key of Object.keys(payload.properties)){checkKey(key,path+'.'+key);Object.defineProperty(result,key,{value:visit(payload.properties[key],path+'.'+key,depth+1),writable:true,enumerable:true,configurable:true});}return result;
+                    }
                     if(v[0]==='(revive:ab2-null-object)'&&methods?.nullObjects&&v[1]&&typeof v[1]==='object'&&!Array.isArray(v[1])){
                         const result=Object.create(null);for(const key of Object.keys(v[1])){checkKey(key,path+'.'+key);result[key]=visit(v[1][key],path+'.'+key,depth+1);}return result;
                     }

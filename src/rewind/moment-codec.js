@@ -1,6 +1,6 @@
 // Single native moment only. Explicit calls; no storage, game writes or lifecycle hooks.
 function createMomentCodec(host){
-    const data=createDataTools(host.JSON,createKnownGameMethods()),maxChars=32*1024*1024;
+    const data=createDataTools(host.JSON,createKnownGameMethods(host)),maxChars=32*1024*1024;
     function problem(reason){const error=new Error(reason);error.code='MOMENT_FORMAT_INVALID';throw error;}
     function validate(value){
         if(!value||Object.keys(value).length!==3||value.formatVersion!==1||!value.moment||!value.random)problem('Invalid moment envelope');
