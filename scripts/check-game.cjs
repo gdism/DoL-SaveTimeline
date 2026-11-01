@@ -32,6 +32,7 @@ const exerciseSessionRestore = process.argv.includes('--session-restore');
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const exerciseTimeline = process.argv.includes('--timeline');
 const exerciseTimelineRecorder = process.argv.includes('--timeline-recorder');
+const exerciseEntryReplay = process.argv.includes('--entry-replay');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -158,6 +159,11 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseEntryReplay){
+            report.stage='entry-replay-semantics';save();const probe=require('../tests/browser-entry-replay.cjs');
+            report.entryReplay=await client.evaluate('('+probe.toString()+')()');
+            if(report.entryReplay?.status!=='passed')throw Error('Native entry replay semantics failed');save();
+        }
         if(exerciseTimelineRecorder){
             report.stage='timeline-recorder';save();const exercise=require('../tests/browser-timeline-recorder.cjs');
             report.timelineRecorder=await client.evaluate('('+exercise.toString()+')()');
