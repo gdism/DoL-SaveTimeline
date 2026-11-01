@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     "src/shared/result.js",
     "src/shared/data.js",
+    "src/shared/operation-coordinator.js",
     "src/shared/bounded-lz.js",
     "src/shared/host.js",
     "src/adapters/game/native-save.js",

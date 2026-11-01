@@ -1,6 +1,7 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
     let ui,nativeCollection;
+    let operations;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -12,6 +13,7 @@ function createBackupModule(adapter, services, host, options) {
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
+        inspectCoordination: function(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations.ok?operations.value.inspect():operations;},
         inspectFirstExportUpgrade: function (context) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
@@ -49,7 +51,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; operations?.value?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;

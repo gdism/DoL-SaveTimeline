@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const common = ['src/shared/result.js', 'src/shared/data.js', 'src/shared/bounded-lz.js', 'src/shared/host.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js'];
+const common = ['src/shared/result.js', 'src/shared/data.js', 'src/shared/operation-coordinator.js', 'src/shared/bounded-lz.js', 'src/shared/host.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js'];
 function start(names, profile, withEngine = true) {
     const effects = [];
     const forbid = (name) => () => { effects.push(name); throw new Error(name); };

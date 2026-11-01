@@ -24,6 +24,7 @@ const exerciseCurrent = process.argv.includes('--current');
 const exerciseUI = process.argv.includes('--ui') || exerciseCurrent;
 const exerciseMomentCodec = process.argv.includes('--moment-codec');
 const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec;
+const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -150,6 +151,11 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseOperationCoordinator){
+            report.stage='operation-coordinator';save();const exercise=require('../tests/browser-operation-coordinator.cjs');
+            report.operationCoordinator=await client.evaluate('('+exercise.toString()+')()');
+            if(report.operationCoordinator?.status!=='passed')throw Error('Real operation coordination failed');save();
+        }
         if(exerciseCoreP1){
             const source=(process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})());
             const bytes=fs.readFileSync(source);if(digest(bytes)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('Reviewed real save identity changed');
