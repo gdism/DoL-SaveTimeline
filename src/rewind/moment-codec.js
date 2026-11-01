@@ -31,7 +31,7 @@ function createMomentCodec(host){
         try{
             const state=host.State,moment=state?.history?.[state.activeIndex];if(!moment)return failure('ENGINE_NOT_READY','capture-moment');
             const enabled=state.prng?.isEnabled?.();if(typeof enabled!=='boolean')return failure('ENGINE_UNSUPPORTED','capture-moment',{reason:'Native PRNG state unavailable'});
-            const result=encode(moment,{enabled:enabled,seed:enabled?state.prng.seed:null,pull:enabled?moment.pull:null});
+            const result=encode(moment,{enabled:enabled,seed:enabled?state.prng.seed:null,pull:enabled?Object.getOwnPropertyDescriptor(moment,'pull')?.value:null});
             if(result.ok){result.value.observedIndex=state.activeIndex;result.value.observedHistoryLength=state.history.length;}
             return result;
         }catch(error){return fail(error,'capture-moment');}

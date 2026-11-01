@@ -8,6 +8,8 @@
 
 三包可显式inspectCoordination，[最小协调与提交约定](docs/P1-最小协调与提交约定.md)的Web Locks路径已通过13项和三包真实验证；准备不持锁，最终核对/应用同步，不确定状态不自动清除。完整副本/恢复、IDB回退和多标签持久租约尚未实现，下一项P2必要保护。
 
+三包新增显式captureSessionSnapshot/decodeSessionSnapshot，[完整会话副本格式](docs/P2-完整会话副本格式.md)保留全历史/未来帧、活动位置及独立渲染后变量/当前随机数。28项和三包真实20帧/978006值验证通过；完整采集555.4—576ms，仅显式保护基础。安全副本落库/回读、实际恢复和补偿仍待做，不是普通.save或全量克隆。
+
 ## 当前可用
 
 三个最小程序提供 inspectGame / status / dispose。备份模块另提供 captureNativeSave({historyDepth:'all'})，只返回包含完整原生历史的 .save 文本；调用方必须明确选择范围，目前不代替产品默认值。

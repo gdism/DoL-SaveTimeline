@@ -23,7 +23,8 @@ const exerciseArchive = process.argv.includes('--archive');
 const exerciseCurrent = process.argv.includes('--current');
 const exerciseUI = process.argv.includes('--ui') || exerciseCurrent;
 const exerciseMomentCodec = process.argv.includes('--moment-codec');
-const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec;
+const exerciseSessionSnapshot = process.argv.includes('--session-snapshot');
+const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec || exerciseSessionSnapshot;
 const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
@@ -160,7 +161,7 @@ async function check(profile, html) {
             const source=(process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})());
             const bytes=fs.readFileSync(source);if(digest(bytes)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('Reviewed real save identity changed');
             report.stage='core-p1-observation';report.coreP1Input={path:source,sha256:digest(bytes),bytes:bytes.length};save();
-            const probe=require('../tests/browser-core-p1.cjs'),observed=await client.evaluate('('+probe.toString()+')('+JSON.stringify(bytes.toString('utf8'))+','+JSON.stringify(exerciseMomentCodec&&profile!=='backup-only')+')');
+            const probe=require('../tests/browser-core-p1.cjs'),observed=await client.evaluate('('+probe.toString()+')('+JSON.stringify(bytes.toString('utf8'))+','+JSON.stringify(exerciseMomentCodec&&profile!=='backup-only')+','+JSON.stringify(exerciseSessionSnapshot)+')');
             if(observed?.status!=='observed')throw Error('P1 observation did not complete');
             for(const key of Object.keys(observed.wires)){
                 const meta=observed.wires[key],chunks=[];

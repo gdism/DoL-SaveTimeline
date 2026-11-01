@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     "src/shared/result.js",
     "src/shared/data.js",
+    "src/adapters/game/known-methods.js",
+    "src/rewind/moment-codec.js",
+    "src/shared/session-snapshot.js",
     "src/shared/operation-coordinator.js",
     "src/shared/bounded-lz.js",
     "src/shared/host.js",
@@ -19,8 +22,8 @@ COMMON = [
 BACKUP = ["src/shared/bytes.js", "src/shared/zip-store.js", "src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/adapters/game/slots.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/continuity.js", "src/backup/first-export-store.js", "src/backup/first-export-state.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/current.js", "src/backup/manual.js", "src/backup/first-export-upgrade.js", "src/backup/selection.js", "src/backup/library-ui.js", "src/backup/ui.js", "src/backup/all-native.js", "src/backup/entry.js"]
 PROFILES = {
     "backup-only": BACKUP,
-    "rewind-only": ["src/adapters/game/known-methods.js", "src/rewind/moment-codec.js", "src/rewind/entry.js"],
-    "combined": BACKUP + ["src/adapters/game/known-methods.js", "src/rewind/moment-codec.js", "src/rewind/entry.js"],
+    "rewind-only": ["src/rewind/entry.js"],
+    "combined": BACKUP + ["src/rewind/entry.js"],
 }
 
 def sources(profile):

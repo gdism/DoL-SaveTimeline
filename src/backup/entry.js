@@ -2,6 +2,7 @@ function createBackupModule(adapter, services, host, options) {
     let disposed = false;
     let ui,nativeCollection;
     let operations;
+    const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -14,6 +15,8 @@ function createBackupModule(adapter, services, host, options) {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
         inspectCoordination: function(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations.ok?operations.value.inspect():operations;},
+        captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session');},
+        decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
         inspectFirstExportUpgrade: function (context) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },

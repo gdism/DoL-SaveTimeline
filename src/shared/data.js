@@ -40,25 +40,26 @@ function createDataTools(json, methods) {
                 if (d.get || d.set) reject(path + '.' + key, 'accessor property');
             }
             if (v instanceof Date) {
-                if (Object.keys(v).length || !Number.isFinite(v.getTime())) reject(path, 'invalid or extended Date');
-                return ['(revive:date)', v.toISOString()];
+                if (Object.getPrototypeOf(v)!==Date.prototype||Object.getOwnPropertyNames(v).length || !Number.isFinite(Date.prototype.getTime.call(v))) reject(path, 'invalid or extended Date');
+                return ['(revive:date)', Date.prototype.toISOString.call(v)];
             }
             if (v instanceof RegExp) {
-                if (Object.keys(v).length || v.lastIndex !== 0) reject(path, 'extended/stateful RegExp');
+                if (Object.getPrototypeOf(v)!==RegExp.prototype||Object.getOwnPropertyNames(v).some(key=>key!=='lastIndex') || v.lastIndex !== 0) reject(path, 'extended/stateful RegExp');
                 return ['(revive:eval)', v.toString()];
             }
             if (v instanceof Map) {
-                if (Object.keys(v).length) reject(path, 'extended Map');
+                if (Object.getPrototypeOf(v)!==Map.prototype||Object.getOwnPropertyNames(v).length) reject(path, 'extended Map');
                 return ['(revive:map)', Array.from(v, (pair, i) => [
                     visit(pair[0], path + '.mapKey[' + i + ']', depth + 1),
                     visit(pair[1], path + '.mapValue[' + i + ']', depth + 1)
                 ])];
             }
             if (v instanceof Set) {
-                if (Object.keys(v).length) reject(path, 'extended Set');
+                if (Object.getPrototypeOf(v)!==Set.prototype||Object.getOwnPropertyNames(v).length) reject(path, 'extended Set');
                 return ['(revive:set)', Array.from(v, (item, i) => visit(item, path + '.set[' + i + ']', depth + 1))];
             }
             if (Array.isArray(v)) {
+                if(Object.getPrototypeOf(v)!==Array.prototype)reject(path,'unsupported Array prototype');
                 const keys=Object.keys(v),dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
                 if(!dense){
                     if(!methods?.extendedArrays)reject(path,'sparse or extended array');
@@ -78,7 +79,7 @@ function createDataTools(json, methods) {
                 checkKey(key, path + '.' + key);
                 result[key] = visit(v[key], path + '.' + key, depth + 1);
             }
-            return result;
+            return proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;
         }
         return visit(value, '$', 0);
     }
@@ -91,6 +92,9 @@ function createDataTools(json, methods) {
                 if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
                     if (v.length !== 2) reject(path, 'malformed revival marker');
                     if(v[0]==='(revive:ab2-literal-array)'&&methods?.literalArrays&&Array.isArray(v[1]))return v[1].map((item,i)=>visit(item,path+'['+i+']',depth+1));
+                    if(v[0]==='(revive:ab2-null-object)'&&methods?.nullObjects&&v[1]&&typeof v[1]==='object'&&!Array.isArray(v[1])){
+                        const result=Object.create(null);for(const key of Object.keys(v[1])){checkKey(key,path+'.'+key);result[key]=visit(v[1][key],path+'.'+key,depth+1);}return result;
+                    }
                     if(v[0]==='(revive:ab2-array-props)'&&methods?.extendedArrays){
                         const payload=v[1];
                         if(!payload||Object.keys(payload).length!==2||!Number.isSafeInteger(payload.length)||payload.length<0||payload.length>1000000||!Array.isArray(payload.entries))reject(path,'invalid internal array');
