@@ -4,4 +4,5 @@ if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Backup') ||
 }
 const backupHost = resolveGameHost();
 window.AutoBackup2Backup = createBackupModule(createGameAdapter(backupHost),createBackupServices(backupHost,'combined'),backupHost);
-window.AutoBackup2Rewind = createRewindModule(createGameAdapter(resolveGameHost()));
+const rewindHost=resolveGameHost();
+window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost);

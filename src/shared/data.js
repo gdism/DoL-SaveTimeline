@@ -1,4 +1,4 @@
-function createDataTools(json) {
+function createDataTools(json, methods) {
     const parse = (json._real_parse || json.parse).bind(json);
     const stringify = (json._real_stringify || json.stringify).bind(json);
     const maxDepth = 128;
@@ -25,6 +25,12 @@ function createDataTools(json) {
                 return Object.is(v, -0) ? ['(revive:eval)', '-0'] : Number.isNaN(v) ? ['(revive:eval)', 'NaN'] :
                     v === Infinity ? ['(revive:eval)', 'Infinity'] :
                     v === -Infinity ? ['(revive:eval)', '-Infinity'] : v;
+            }
+            if (typeof v === 'function' && methods) {
+                const expression=methods.encode(v,path);
+                if(typeof expression!=='string')reject(path,'unsupported function');
+                if(seen.has(v))reject(path,'shared function reference; first seen at '+seen.get(v));
+                seen.set(v,path);return ['(revive:eval)',expression];
             }
             if (typeof v !== 'object') reject(path, 'unsupported ' + typeof v);
             if (seen.has(v)) reject(path, 'cyclic/shared reference; first seen at ' + seen.get(v));
@@ -53,8 +59,16 @@ function createDataTools(json) {
                 return ['(revive:set)', Array.from(v, (item, i) => visit(item, path + '.set[' + i + ']', depth + 1))];
             }
             if (Array.isArray(v)) {
-                if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) reject(path, 'literal revival marker array');
-                if (Object.keys(v).length !== v.length) reject(path, 'sparse or extended array');
+                const keys=Object.keys(v),dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
+                if(!dense){
+                    if(!methods?.extendedArrays)reject(path,'sparse or extended array');
+                    if(v.length>1000000)reject(path,'internal array length limit');
+                    return ['(revive:ab2-array-props)',{length:v.length,entries:keys.map(key=>{checkKey(key,path+'.'+key);return [key,visit(v[key],path+'.'+key,depth+1)];})}];
+                }
+                if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
+                    if(!methods?.literalArrays)reject(path,'literal revival marker array');
+                    return ['(revive:ab2-literal-array)',v.map((item,i)=>visit(item,path+'['+i+']',depth+1))];
+                }
                 return v.map((item, i) => visit(item, path + '[' + i + ']', depth + 1));
             }
             const proto = Object.getPrototypeOf(v);
@@ -76,6 +90,19 @@ function createDataTools(json) {
             if (Array.isArray(v)) {
                 if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
                     if (v.length !== 2) reject(path, 'malformed revival marker');
+                    if(v[0]==='(revive:ab2-literal-array)'&&methods?.literalArrays&&Array.isArray(v[1]))return v[1].map((item,i)=>visit(item,path+'['+i+']',depth+1));
+                    if(v[0]==='(revive:ab2-array-props)'&&methods?.extendedArrays){
+                        const payload=v[1];
+                        if(!payload||Object.keys(payload).length!==2||!Number.isSafeInteger(payload.length)||payload.length<0||payload.length>1000000||!Array.isArray(payload.entries))reject(path,'invalid internal array');
+                        const array=new Array(payload.length),keys=new Set();
+                        for(const pair of payload.entries){
+                            if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||pair[0]==='length'||keys.has(pair[0]))reject(path,'invalid internal array entry');
+                            const key=pair[0];checkKey(key,path+'.'+key);keys.add(key);
+                            if(/^(0|[1-9][0-9]*)$/.test(key)&&Number(key)<4294967295&&Number(key)>=payload.length)reject(path,'array index beyond declared length');
+                            Object.defineProperty(array,key,{value:visit(pair[1],path+'.'+key,depth+1),writable:true,enumerable:true,configurable:true});
+                        }
+                        return array;
+                    }
                     if (v[0] === '(revive:date)' && typeof v[1] === 'string') {
                         const date = new Date(v[1]);
                         if (!Number.isFinite(date.getTime())) reject(path, 'invalid Date');
@@ -101,6 +128,7 @@ function createDataTools(json) {
                             try { return new RegExp(v[1].slice(1, end), v[1].slice(end + 1)); }
                             catch (_) { reject(path, 'invalid RegExp'); }
                         }
+                        if(methods){const method=methods.decode(v[1],path);if(typeof method==='function')return method;}
                     }
                     reject(path, 'unsupported revival expression (not executed)');
                 }

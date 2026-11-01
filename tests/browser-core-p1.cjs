@@ -1,5 +1,5 @@
 // Observations from real game moments and a task-owned native save, no synthetic State.
-module.exports=async function probeCoreP1(realSave){
+module.exports=async function probeCoreP1(realSave,requireMomentCodec){
     const sc=window.SugarCube,State=sc.State,Engine=sc.Engine;
     const stringify=(JSON._real_stringify||JSON.stringify).bind(JSON);
     function inventory(value){
@@ -34,8 +34,46 @@ module.exports=async function probeCoreP1(realSave){
     try{
         try{const returned=sc.Save.deserialize(realSave);report.nativeImport={returnedType:typeof returned,returnedFalse:returned===false};report.imported=inspect();}
         catch(error){report.nativeImport={error:error.message,name:error.name};report.afterImportFailure=inspect();}
+        let captured;
+        if(requireMomentCodec){
+            const api=window.AutoBackup2Rewind;if(!api?.captureMoment)throw Error('Moment codec absent');
+            const original=State.history[State.activeIndex],marker=original.variables.options.maplebirch.DeadwoodReblooms.LongerCombat;
+            const array=original.variables.outfit[3].colors.under_uppercustom;
+            if(!Array.isArray(marker)||marker[0]!=='(revive:eval)'||marker[1]!=='(function Object() { [native code] })')throw Error('Real native-code marker runtime shape differs from fixture');
+            const before=JSON.stringify(original),start=performance.now();captured=api.captureMoment();const elapsed=performance.now()-start;
+            if(!captured.ok)throw Error('Real moment capture failed: '+stringify(captured));
+            const decoded=api.decodeMoment(captured.value.wire);if(!decoded.ok)throw Error('Real moment decode failed: '+stringify(decoded));
+            const decodedArray=decoded.value.moment.variables.outfit[3].colors.under_uppercustom;
+            if(!Array.isArray(decodedArray)||array.length!==decodedArray.length||stringify(Object.keys(array))!==stringify(Object.keys(decodedArray)))throw Error('Real sparse/extended array shape changed');
+            let compared=0;
+            function same(a,b,path){
+                compared++;
+                if(typeof a==='function'||typeof b==='function')return typeof a==='function'&&typeof b==='function'&&/\.(?:iModConfigs|iModVar|iModNpc)\.(?:get|set)$/.test(path);
+                if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return Object.is(a,b);
+                if(Object.getPrototypeOf(a)!==Object.getPrototypeOf(b))return false;
+                if(a instanceof Date)return a.getTime()===b.getTime();
+                if(a instanceof RegExp)return a.source===b.source&&a.flags===b.flags&&a.lastIndex===b.lastIndex;
+                if(a instanceof Set){const x=[...a],y=[...b];return x.length===y.length&&x.every((v,i)=>same(v,y[i],path+'.set['+i+']'));}
+                if(a instanceof Map){const x=[...a],y=[...b];return x.length===y.length&&x.every((v,i)=>same(v[0],y[i][0],path+'.key['+i+']')&&same(v[1],y[i][1],path+'.value['+i+']'));}
+                if(Array.isArray(a)&&a.length!==b.length)return false;
+                const keys=Object.keys(a);return stringify(keys)===stringify(Object.keys(b))&&keys.every(key=>same(a[key],b[key],path+'.'+key));
+            }
+            if(!same(original,decoded.value.moment,'$.moment'))throw Error('Real typed values, sparse arrays or named properties changed');
+            decoded.value.moment.variables.iModConfigs.set('ab2IndependentTest',7);
+            if(decoded.value.moment.variables.iModConfigs.get('ab2IndependentTest')!==7||before!==JSON.stringify(original))throw Error('Decoded helpers or independence failed');
+            if(decoded.value.random.seed!==State.prng.seed||decoded.value.random.pull!==original.pull)throw Error('Real random state changed');
+            let randomContinuation=null;
+            if(typeof PRNG==='function'){
+                const a=new PRNG(State.prng.seed,original.pull),b=new PRNG(decoded.value.random.seed,decoded.value.random.pull);
+                randomContinuation=Array.from({length:5},()=>a.random()===b.random()).every(Boolean);if(!randomContinuation)throw Error('Independent PRNG continuation mismatch');
+            }
+            report.momentCodec={passed:true,captureMs:elapsed,chars:captured.value.charCount,literalMarkerPreserved:true,typedValuesEqual:true,comparedValues:compared,
+                methodsWork:true,independent:true,randomSeedPullPreserved:true,randomContinuation:randomContinuation,functions:inventory(decoded.value.moment).types.function};
+            report.momentCodec.realArray={length:array.length,keys:Object.keys(array),preserved:true};
+        }
         report.eventsBeforeStep=report.events.length;
         try{Engine.play(State.passage);report.afterStep=inspect();}catch(error){report.stepError=error.message;}
+        if(captured){const old=window.AutoBackup2Rewind.decodeMoment(captured.value.wire);if(!old.ok||old.value.random.pull===State.history[State.activeIndex].pull)throw Error('Captured moment did not remain frozen across a native step');}
         report.eventsBeforeShow=report.events.length;
         try{Engine.show();report.afterShow=inspect();}catch(error){report.showError=error.message;}
         report.nativeStateWire=JSON.stringify(State.marshalForSave(State.history.length,true));
@@ -45,6 +83,7 @@ module.exports=async function probeCoreP1(realSave){
         if(report.captureCurrent?.ok)report.captureCurrent={ok:true,summary:report.captureCurrent.value.summary};
         report.savedEventWire=stringify(report.events);
         window.__ab2P1Private={nativeStateWire:report.nativeStateWire,savedEventWire:report.savedEventWire};
+        if(captured)window.__ab2P1Private.capturedMomentWire=captured.value.wire;
         report.wires={};
         for(const [key,text] of Object.entries(window.__ab2P1Private)){
             const bytes=new TextEncoder().encode(text),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');

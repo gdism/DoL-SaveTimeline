@@ -21,7 +21,7 @@ function start(names, profile, withEngine = true) {
         'StartConfig = {version:"0.5.12.13"}; LZString = {compressToBase64(){}};' +
         'Save = {slots:{get(){}}};', context
     );
-    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/continuity.js','src/backup/first-export-store.js','src/backup/first-export-state.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/first-export-upgrade.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js','src/backup/all-native.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
+    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/continuity.js','src/backup/first-export-store.js','src/backup/first-export-state.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/first-export-upgrade.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js','src/backup/all-native.js'] : [], names.includes('rewind')?['src/adapters/game/known-methods.js','src/rewind/moment-codec.js']:[], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
     const code = files.map(p => fs.readFileSync(path.join(root, p), 'utf8')).join('\n');
     vm.runInContext('(function(){ "use strict"; ' + code + '\n})()', context);
     return { context, effects, code };
@@ -44,6 +44,7 @@ for (const [profile, names] of [
             api.dispose();
             assert.equal(api.inspectGame().code, 'MODULE_DISPOSED');
             if (name === 'backup') assert.equal(api.inspectFirstExportUpgrade().code, 'MODULE_DISPOSED');
+            if (name === 'rewind') {assert.equal(api.captureMoment().code,'MODULE_DISPOSED');assert.equal(api.decodeMoment('{}').code,'MODULE_DISPOSED');}
             if (name === 'backup') {
                 assert.equal(typeof api.readFirstExportRecord, 'function');
                 assert.equal(typeof api.recordFirstExportOutcome, 'function');
