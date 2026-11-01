@@ -22,7 +22,7 @@ function createAllNativeCollector(host, api) {
             const saves=[],warnings=[];let chars=0;
             function retain(save){
                 if(typeof save.text!=='string')issue('SOURCE_READ_FAILED','Normal-save text missing');
-                if(save.text.length>8*1024*1024||chars+save.text.length>64*1024*1024||saves.length>=256)issue('ARCHIVE_LIMIT','Normal-save collection exceeds current archive capacity');
+                if(save.text.length>8*1024*1024||chars+save.text.length>64*1024*1024||saves.length>=4093)issue('ARCHIVE_LIMIT','Normal-save collection exceeds current archive capacity');
                 chars+=save.text.length;
                 if(save.slotRef)Object.freeze(save.slotRef);
                 if(save.profileRef)Object.freeze(save.profileRef);
@@ -47,7 +47,7 @@ function createAllNativeCollector(host, api) {
                     const key=slotKey(ref);if(known.has(key))issue('SOURCE_READ_FAILED','Duplicate native slot source');known.add(key);
                     native.push({slotRef:{backend:ref.backend,kind:ref.kind,id:ref.id},revision:item.revision});
                 }
-                function capacity(){if(native.length+implicit.length+Number(input.includeCurrent)>256)issue('ARCHIVE_LIMIT','All normal saves exceed the 256-save archive capacity; no truncated collection returned');}
+                function capacity(){if(native.length+implicit.length+Number(input.includeCurrent)>4093)issue('ARCHIVE_LIMIT','All normal saves exceed the 4093-save ZIP capacity; no truncated collection returned');}
                 capacity();
                 do{
                     check(signal);

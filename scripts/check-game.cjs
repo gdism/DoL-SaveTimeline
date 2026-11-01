@@ -9,7 +9,8 @@ const exerciseLibrary = process.argv.includes('--library');
 const exerciseManual = process.argv.includes('--manual');
 const exerciseQuery = process.argv.includes('--query');
 const exerciseFirstExportState = process.argv.includes('--first-export-state');
-const exerciseAllNative = process.argv.includes('--all-native');
+const exerciseAllNativeUI = process.argv.includes('--all-native-ui');
+const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI;
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -219,7 +220,8 @@ async function check(profile, html) {
         }
         if(exerciseAllNative && profile !== 'rewind-only') {
             report.stage='owned-all-native';save();const exercise=require('../tests/browser-all-native.cjs');report.allNativeSeed=[];
-            for(let batch=0;batch<6;batch++){report.allNativeSeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+','+JSON.stringify(profile)+')'));save();}
+            const total=exerciseAllNativeUI?511:105;
+            for(let batch=0;batch<Math.ceil(total/20);batch++){report.allNativeSeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+','+JSON.stringify(profile)+','+total+')'));save();}
             const result=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('collect')+',null,'+JSON.stringify(profile)+')');
             if(result?.status!=='passed')throw Error('All-native checks failed');
             const disk=Buffer.from(result.archiveBytes);delete result.archiveBytes;
@@ -227,7 +229,7 @@ async function check(profile, html) {
             if(digest(disk)!==result.archiveSha256)throw Error('All-native ZIP hash mismatch');
             const Parser=require('../tests/jszip-fixture.cjs'),zip=await Parser.loadAsync(disk,{checkCRC32:true});
             const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
-            if(manifest.completion!=='complete'||manifest.coverage.fullClone!==false||manifest.entries.length!==109)throw Error('All-native ZIP coverage mismatch');
+            if(manifest.completion!=='complete'||manifest.coverage.fullClone!==false||manifest.entries.length!==total+4)throw Error('All-native ZIP coverage mismatch');
             const actual=Object.keys(zip.files).filter(name=>!zip.files[name].dir).sort();
             if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw Error('All-native ZIP content mismatch');
             for(const entry of manifest.entries){
@@ -238,7 +240,46 @@ async function check(profile, html) {
                     if(native.state.history.length!==125||native.state.history[124].variables.value!==124)throw Error('All-native current lost full frozen history');
                 }else if(native.state.history.length!==2||native.state.history[1].variables.value!==2)throw Error('All-native normal body mismatch');
             }
-            report.allNativeChecks={...result,independentZipVerified:true,all109SaveHashes:true};save();
+            report.allNativeChecks={...result,independentZipVerified:true,allSaveHashes:true};save();
+            if(exerciseAllNativeUI){
+                const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder);
+                await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
+                report.allNativeUI=[];
+                for(const phase of ['ui-selected','ui-all']){
+                    const eventStart=downloadEvents.length;
+                    const prepared=await client.evaluate('('+exercise.toString()+')('+JSON.stringify(phase)+')');
+                    if(downloadEvents.length!==eventStart)throw Error('All-native UI downloaded before an explicit click');
+                    await client.evaluate('document.getElementById("ab2-backup-main").scrollIntoView({block:"center"})');
+                    report.allNativeHitObservations=report.allNativeHitObservations||[];
+                    report.allNativeHitObservations.push(await client.evaluate('(()=>{const b=document.getElementById("ab2-backup-main"),r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return {phase:'+JSON.stringify(phase)+',x,y,width:r.width,height:r.height,disabled:b.disabled,hitId:h?.id||null,hitTag:h?.tagName||null,barClass:document.getElementById("ui-bar").className,visibleHit:b.contains(h)};})()'));save();
+                    // Sidebar CSS may still be opening; observe this exact owned control before dispatch.
+                    await waitFor(client,'(()=>{const b=document.getElementById("ab2-backup-main"),r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return !b.disabled&&r.width>0&&r.height>0&&b.contains(document.elementFromPoint(x,y));})()',5);
+                    const point=await client.evaluate('(()=>{const b=document.getElementById("ab2-backup-main"),r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(b.disabled||!b.contains(document.elementFromPoint(x,y)))throw Error("Owned all-native download obscured");return {x,y};})()');
+                    await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+                    await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+                    let begun;
+                    for(let n=0;n<150;n++){begun=downloadEvents.slice(eventStart).find(event=>event.method==='Browser.downloadWillBegin');if(begun&&downloadEvents.some(event=>event.method==='Browser.downloadProgress'&&event.params.guid===begun.params.guid&&event.params.state==='completed'))break;await pause(100);}
+                    if(!begun||!downloadEvents.some(event=>event.method==='Browser.downloadProgress'&&event.params.guid===begun.params.guid&&event.params.state==='completed')||!/^[-0-9a-f]{36}\.zip$/.test(begun.params.suggestedFilename))throw Error('Owned all-native download not observed');
+                    const disk=fs.readFileSync(path.join(downloadFolder,begun.params.suggestedFilename)),parsed=await Parser.loadAsync(disk,{checkCRC32:true});
+                    const m=JSON.parse(await parsed.file('manifest.json').async('string')),expected=phase==='ui-all'?total+4:1;
+                    if(m.entries.length!==expected||m.coverage.fullClone!==false||m.completion!=='complete')throw Error('All-native UI ZIP selection mismatch');
+                    for(const entry of m.entries){
+                        const bytes=await parsed.file(entry.path).async('nodebuffer');
+                        if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw Error('All-native UI ZIP hash mismatch');
+                        const native=JSON.parse(require('../tests/private/lz.cjs').decompressFromBase64(bytes.toString('utf8')));
+                        if(entry.kind==='current-save'?(native.state.history.length!==125||native.state.history[124].variables.value!==124):(native.state.history.length!==2||native.state.history[1].variables.value!==2))throw Error('All-native UI normal body mismatch');
+                    }
+                    report.allNativeUI.push({phase,prepared,filename:begun.params.suggestedFilename,saves:expected,sha256:digest(disk),independentCRC:true,allHashes:true});save();
+                }
+                report.allNativeUIReceipt=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('ui-downloaded')+')');
+                await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+                report.allNativeUILayout=await client.evaluate('(()=>{const d=document.getElementById("ab2-backup-panel");return {width:d.getBoundingClientRect().width,client:d.clientWidth,scroll:d.scrollWidth};})()');
+                if(report.allNativeUILayout.width>390||report.allNativeUILayout.scroll>report.allNativeUILayout.client+1)throw Error('All-native UI overflows narrow viewport');
+                await client.evaluate('document.getElementById("ab2-backup-all-native").scrollIntoView({block:"center"})');
+                const screenshot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+                fs.writeFileSync(path.join(folder,'all-native-narrow.png'),Buffer.from(screenshot.data,'base64'),{flag:'wx'});save();
+            }
+            report.allNativeDisposed=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('dispose')+')');save();
         }
         if(exerciseFirstExportState && profile !== 'rewind-only') {
             report.stage='owned-first-export-state';save();

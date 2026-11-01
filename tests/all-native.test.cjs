@@ -51,10 +51,15 @@ test('revisions/hash changes during body reads or new sources before final scan 
     assert.equal(r.changedBody.code,'SOURCE_CHANGED');assert.equal(r.changedSet.code,'SOURCE_CHANGED');
 });
 test('count and text limits reject oversized complete collections instead of returning a truncated prefix',async()=>{
-    const e=setup(511),count=await e.run(`(async()=>({result:await collector.collect({includeCurrent:false}),reads}))()`);
+    const e=setup(4094),count=await e.run(`(async()=>({result:await collector.collect({includeCurrent:false}),reads}))()`);
     assert.equal(count.result.code,'ARCHIVE_LIMIT');assert.equal(count.reads,0);assert.equal(count.result.value,undefined);
     const s=setup(9),chars=await s.run(`(async()=>{slots=[];fault.large='x'.repeat(8*1024*1024);return await collector.collect({includeCurrent:false});})()`);
     assert.equal(chars.code,'ARCHIVE_LIMIT');assert.equal(chars.value,undefined);
+});
+
+test('more than 500 small implicit saves are collected without a UI-page or former 256-save ceiling',async()=>{
+    const e=setup(511),r=await e.run('collector.collect({includeCurrent:true})');
+    assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.saves.length,513);assert.equal(r.value.counts.implicit,511);
 });
 test('pending chain attachments remain explicitly native-only; returned source references are detached',async()=>{
     const e=setup(),r=await e.run(`(async()=>{library[0].status='pending-attachment';const result=await collector.collect({includeCurrent:false});

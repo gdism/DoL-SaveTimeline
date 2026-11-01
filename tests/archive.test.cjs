@@ -311,3 +311,19 @@ test('explicit metadata/null remains explicit, and disposal while reading automa
     });
     assert.equal(r.explicit.ok,true,JSON.stringify(r.explicit));assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.urls,0);
 });
+
+test('511 small normal saves fit one independently verified ZIP; count overflow remains an explicit error',async()=>{
+    const e=setup(),r=await run(e,async function(){
+        request.mods=null;request.saves=Array.from({length:511},()=>({kind:'implicit',text:text,backupId:host.crypto.randomUUID(),nativeOnly:true}));
+        const built=await builder.build(request);request.saves=Array.from({length:4094},()=>({kind:'current',text:text}));
+        return {built,overflow:await builder.build(request)};
+    });
+    assert.equal(r.built.ok,true,JSON.stringify(r.built));assert.equal(r.overflow.code,'ARCHIVE_LIMIT');
+    const zip=await JSZip.loadAsync(new Uint8Array(r.built.value.bytes),{checkCRC32:true});
+    const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+    assert.equal(manifest.entries.length,511);assert.equal(manifest.coverage.fullClone,false);
+    for(const entry of manifest.entries){
+        const bytes=await zip.file(entry.path).async('uint8array');assert.equal(bytes.length,entry.bytes);
+        assert.equal(createHash('sha256').update(bytes).digest('hex'),entry.sha256);
+    }
+});

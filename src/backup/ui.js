@@ -2,7 +2,7 @@ function installBackupUI(host, api) {
     const doc = host.document;
     if (!doc?.createElement) return { dispose: function () {} };
     const model = createBackupSelection(), cleanup = [];
-    let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary;
+    let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager;
     let inventory = [], notices = [];
     function element(tag, text, parent) {
@@ -46,7 +46,7 @@ function installBackupUI(host, api) {
         const currentGroup = element('div', undefined, list);
         if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
-        const baseline = checkbox('首份基线（尚未建立，创建时点待确认）', list); baseline.disabled = true;
+        element('p', '首载全量导出采用首次询问流程，入口尚未接通；不作为本次可选内容。', list);
         groups.info = list;
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
         for (const item of model.items()) {
@@ -66,12 +66,16 @@ function installBackupUI(host, api) {
         applyState(all, model.state());
         const selected = model.snapshot();
         const knownBytes = selected.reduce((total, item) => total + (item.byteCount || 0), 0);
-        summary.textContent = '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（估算，未含清单、mod 与 ZIP 开销）。';
-        main.disabled = busy || !selected.length;
+        const counts = prepared?.nativeCounts;
+        summary.textContent = counts ? '已准备 ' + (counts.current + counts.slots + counts.implicit) + ' 份正常存档：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit +
+            '；ZIP 实际 ' + prepared.byteCount + ' 字节。原勾选保持不变，修改选择会取消这个已准备包。' :
+            '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（估算，未含清单、mod 与 ZIP 开销）。';
+        main.disabled = busy || (!prepared && !selected.length);
         main.textContent = prepared ? '下载 ZIP' : '备份';
-        main.title = !selected.length ? '请展开高级内容并选择可导出主体' : prepared ? '点击请求浏览器下载准备好的 ZIP' : '准备本次所选内容的 ZIP';
+        main.title = prepared ? '点击请求浏览器下载准备好的 ZIP' : !selected.length ? '请展开高级内容并选择可导出主体' : '准备本次所选内容的 ZIP';
         refresh.disabled = busy; more.disabled = busy || !cursor; cancel.hidden = !busy;
         advanced.disabled = false; partial.disabled = busy;
+        allNative.disabled = busy;
         for (const details of list.querySelectorAll('details')) details.open = expanded.has(details.dataset.group);
         const restoreFocus = Array.from(list.querySelectorAll('input')).find(node =>
             focusKey ? node.dataset.key === focusKey : focusGroup ? node.dataset.group === focusGroup : false);
@@ -130,18 +134,26 @@ function installBackupUI(host, api) {
                 available: available, reason: item.status, revision: item.backupId + ':' + item.status, byteCount: item.payloadBytes });
         }
     }
-    async function prepare(usePartial) {
+    async function prepare(usePartial, collectAll) {
         if (busy || disposed) return;
-        const selected = model.snapshot(); if (!selected.length) return;
-        if (selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 256) {
-            say('本次超过技术上限：最多选择 256 份存档。请缩小范围。'); return;
+        const selected = model.snapshot(); if (!collectAll && !selected.length) return;
+        if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
+            say('本次超过技术上限：最多选择 4093 份正常存档，且仍受总字节限制。请缩小范围。'); return;
         }
         busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
         if (!usePartial) { retryRequest = null; partial.hidden = true; }
         release(); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
-            let request;
-            if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
+            let request, collected;
+            if (collectAll) {
+                const result = await api.collectAllNativeSaves({ includeCurrent: true }, { signal: signal, onProgress: progress => {
+                    if (!signal.aborted && token === generation) say('正在收集全部正常存档：' + progress.completed + ' / ' + progress.total + '；完成后会复核来源变化。');
+                } });
+                if (signal.aborted || disposed || token !== generation) return;
+                if (!result.ok) { say('全部正常存档收集失败，未准备截断包：' + describe(result)); return; }
+                collected = result;
+                request = { requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
+            } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
             else {
                 const saves = [], missingItems = []; let textChars = 0;
                 function retainSave(save) {
@@ -192,10 +204,13 @@ function installBackupUI(host, api) {
                 }
                 return;
             }
-            prepared = result.value; retryRequest = null; partial.hidden = true;
-            say((prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
+            const counts = collected?.value.counts;
+            prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
+            const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
+            say((counts ? '全部正常存档已准备：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :
+                prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
-                (result.warnings?.length ? '警告：' + result.warnings.map(warning => warning.code).join('；') : ''));
+                (warningCodes.length ? '警告：' + warningCodes.join('；') : ''));
         } catch (error) { if (!signal.aborted) say('准备失败：' + error.message); }
         finally { if (token === generation && !disposed) { busy = false; controller = null; render(); } }
     }
@@ -218,8 +233,10 @@ function installBackupUI(host, api) {
         element('p', '请为本次备份选择内容。默认勾选和跨次记忆策略待确认；本界面不写入选择设置。', panel);
         all = checkbox('全选可用内容', panel); all.id = 'ab2-backup-all'; all.onchange = () => { model.chooseAll(all.checked); changed(); };
         refresh = button('刷新来源', panel, 'ab2-backup-refresh', () => { void refreshSources(false); });
+        allNative = button('备份全部正常存档', panel, 'ab2-backup-all-native', () => { void prepare(false, true); });
+        element('p', '此入口收集当前进度、全部游戏槽位和全部隐式正常主体，完成后仍需点击下载；不含 mod、设置、日志及回溯链。按项选择仍使用上方“备份”。', panel);
         more = button('更多隐式备份', panel, 'ab2-backup-more', () => { void refreshSources(true); });
-        list = element('div', undefined, panel); summary = element('p', undefined, root);
+        list = element('div', undefined, panel); summary = element('p', undefined, root); summary.id = 'ab2-backup-summary';
         message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
         cancel = button('取消准备', root, 'ab2-backup-cancel', stop);
         partial = button('导出当前可取得内容（缺件包）', root, 'ab2-backup-partial', () => { void prepare(true); }); partial.hidden = true;

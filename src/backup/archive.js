@@ -16,7 +16,8 @@ function createFullArchive(host) {
         const input=data.nativeData(request);
         if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
-        if(!Array.isArray(input.saves)||input.saves.length>256||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
+        if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
+        if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
         let total=0;const selected=new Set();
         for(const save of input.saves){
             if(!save||Object.keys(save).some(k=>!['kind','text','slotRef','backupId','nativeOnly','sourceRevision','profileRef'].includes(k))||
