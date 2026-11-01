@@ -22,6 +22,7 @@ const exerciseMods = process.argv.includes('--mods');
 const exerciseArchive = process.argv.includes('--archive');
 const exerciseCurrent = process.argv.includes('--current');
 const exerciseUI = process.argv.includes('--ui') || exerciseCurrent;
+const exerciseCoreP1 = process.argv.includes('--core-p1');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -148,6 +149,21 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseCoreP1){
+            const source=(process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})());
+            const bytes=fs.readFileSync(source);if(digest(bytes)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('Reviewed real save identity changed');
+            report.stage='core-p1-observation';report.coreP1Input={path:source,sha256:digest(bytes),bytes:bytes.length};save();
+            const probe=require('../tests/browser-core-p1.cjs'),observed=await client.evaluate('('+probe.toString()+')('+JSON.stringify(bytes.toString('utf8'))+')');
+            if(observed?.status!=='observed')throw Error('P1 observation did not complete');
+            for(const key of ['nativeStateWire','savedEventWire']){
+                const meta=observed.wires[key],chunks=[];
+                for(let offset=0;offset<meta.chars;offset+=120000)chunks.push(await client.evaluate('window.__ab2P1Private['+JSON.stringify(key)+'].slice('+offset+','+(offset+120000)+')'));
+                const bytes=Buffer.from(chunks.join(''),'utf8');if(bytes.length!==meta.bytes||digest(bytes)!==meta.sha256)throw Error('Private P1 evidence chunk checksum mismatch');
+                fs.writeFileSync(path.join(folder,key+'.json'),bytes,{flag:'wx'});
+            }
+            await client.evaluate('delete window.__ab2P1Private');
+            report.coreP1=observed;save();
+        }
         if((exerciseSlots || exerciseArchive || exerciseUI || exerciseAllNative) && profile !== 'rewind-only') {
             report.stage='owned-slot-fixtures';save();
             const exercise=require('../tests/browser-slots.cjs');
