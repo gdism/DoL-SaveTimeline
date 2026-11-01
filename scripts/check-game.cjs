@@ -12,7 +12,8 @@ const exerciseFirstExportState = process.argv.includes('--first-export-state');
 const exerciseAllNativeUI = process.argv.includes('--all-native-ui');
 const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI;
 const exerciseDelete = process.argv.includes('--delete-single');
-const exerciseDeleteBatch = process.argv.includes('--delete-batch');
+const exerciseDeleteBatchUI = process.argv.includes('--delete-batch-ui');
+const exerciseDeleteBatch = process.argv.includes('--delete-batch') || exerciseDeleteBatchUI;
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -224,11 +225,23 @@ async function check(profile, html) {
             report.stage='owned-batch-delete';save();const exercise=require('../tests/browser-delete-batch.cjs');
             report.batchDeleteStart=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
             if(report.batchDeleteStart?.status!=='passed')throw Error('Owned batch deletion checks failed');save();
+            if(exerciseDeleteBatchUI){
+                const uiExercise=require('../tests/browser-delete-batch-ui.cjs');
+                report.batchDeleteUI=await client.evaluate('('+uiExercise.toString()+')('+JSON.stringify('start')+','+JSON.stringify(report.batchDeleteStart)+')');
+                if(report.batchDeleteUI?.status!=='passed')throw Error('Owned batch deletion UI checks failed');save();
+                await client.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+                report.batchDeleteLayout=await client.evaluate('(()=>{const d=document.getElementById("ab2-library-dialog");d.scrollTop=0;return {width:innerWidth,client:d.clientWidth,scroll:d.scrollWidth,confirmation:!document.getElementById("ab2-library-batch-confirm").hidden};})()');
+                if(report.batchDeleteLayout.scroll>report.batchDeleteLayout.client+1||!report.batchDeleteLayout.confirmation)throw Error('Batch deletion narrow layout overflow');
+                const shot=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(folder,'batch-delete-narrow.png'),Buffer.from(shot.data,'base64'),{flag:'wx'});
+                report.batchDeleteUIFinish=await client.evaluate('('+uiExercise.toString()+')('+JSON.stringify('finish')+')');
+                if(report.batchDeleteUIFinish?.status!=='passed')throw Error('Batch UI final keep failed');save();
+            }
             const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
             await client.send('Page.reload',{ignoreCache:true});
             report.batchDeleteReloadLoaderId=await waitForNewDocument(client,previous,45);
             await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.deleteImplicitBatch && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
-            report.batchDeleteResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.batchDeleteStart)+')');
+            const resume=Object.assign({},report.batchDeleteStart,exerciseDeleteBatchUI?{remaining:report.batchDeleteUI.remaining}:{});
+            report.batchDeleteResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(resume)+')');
             if(report.batchDeleteResume?.status!=='passed')throw Error('Owned batch deletion reload checks failed');save();
         }
         if(exerciseDelete && profile !== 'rewind-only') {
