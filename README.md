@@ -8,7 +8,9 @@
 
 三包可显式inspectCoordination，[最小协调与提交约定](docs/P1-最小协调与提交约定.md)的Web Locks路径已通过13项和三包真实验证；准备不持锁，最终核对/应用同步，不确定状态不自动清除。完整副本/恢复、IDB回退和多标签持久租约尚未实现，下一项P2必要保护。
 
-三包新增显式captureSessionSnapshot/decodeSessionSnapshot，[完整会话副本格式](docs/P2-完整会话副本格式.md)保留全历史/未来帧、活动位置及独立渲染后变量/当前随机数。28项和三包真实20帧/978006值验证通过；完整采集555.4—576ms，仅显式保护基础。安全副本落库/回读、实际恢复和补偿仍待做，不是普通.save或全量克隆。
+三包新增显式captureSessionSnapshot/decodeSessionSnapshot，[完整会话副本格式](docs/P2-完整会话副本格式.md)保留全历史/未来帧、活动位置及独立渲染后变量/当前随机数。28项和三包真实20帧/978006值验证通过；完整采集555.4—576ms，仅显式保护基础。完整安全副本持久化另有分项，实际恢复和补偿仍待做，不是普通.save或全量克隆。
+
+三包新增prepareSafetyCopy/retrySafetyCopy/readSafetyCopy/inspectRecoveryJob/releaseSafetyPreparation，[安全副本持久化](docs/P2-安全副本持久化.md)通过27项检查和三包真实事务中止/坏损拒绝/重载验证，资源closed。独立Recovery库写入完整副本及待办、完整回读后CAS发布并再核验，释放内存准备不删除副本。来源失效/提交后取消保留已提交事实；实际应用前完整内容最终比较、持久修改待办、状态恢复和补偿尚未接通，不能称P2或G02完成。
 
 ## 当前可用
 

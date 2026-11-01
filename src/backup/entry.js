@@ -1,8 +1,10 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
     let ui,nativeCollection;
-    let operations;
+    let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
+    function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations;}
+    function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'backup',snapshotCodec,session);return recoveryService;}
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -14,9 +16,14 @@ function createBackupModule(adapter, services, host, options) {
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
-        inspectCoordination: function(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations.ok?operations.value.inspect():operations;},
+        inspectCoordination: function(){const s=session();return s.ok?s.value.inspect():s;},
         captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session');},
         decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
+        prepareSafetyCopy: function(options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','prepare-safety-copy')):recovery().prepare(options);},
+        retrySafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','retry-safety-copy')):recovery().retry(operationId,options);},
+        readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
+        inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
+        releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
         inspectFirstExportUpgrade: function (context) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
@@ -54,7 +61,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; operations?.value?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;

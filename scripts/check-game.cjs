@@ -26,6 +26,7 @@ const exerciseMomentCodec = process.argv.includes('--moment-codec');
 const exerciseSessionSnapshot = process.argv.includes('--session-snapshot');
 const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec || exerciseSessionSnapshot;
 const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
+const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -111,7 +112,7 @@ async function check(profile, html) {
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
         const downloadEvents=[];
-        client=await connect(endpoint,15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
+        client=await connect(endpoint,exerciseRecoverySafety?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -152,6 +153,18 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseRecoverySafety){
+            report.stage='recovery-safety';save();const exercise=require('../tests/browser-recovery-safety.cjs');
+            const bytes=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()));
+            if(digest(bytes)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('Recovery real save identity changed');
+            report.recoverySafety=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(bytes.toString('utf8'))+')');
+            if(report.recoverySafety?.status!=='passed')throw Error('Recovery safety copy checks failed');save();
+            const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});
+            report.recoveryReloadLoaderId=await waitForNewDocument(client,previous,45);
+            await waitFor(client,'document.readyState==="complete" && !!(window.AutoBackup2Rewind||window.AutoBackup2Backup)?.readSafetyCopy && typeof JSON._real_stringify==="function"',45);
+            report.recoverySafetyResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.recoverySafety)+')');
+            if(report.recoverySafetyResume?.status!=='passed')throw Error('Recovery safety copy reload failed');save();
+        }
         if(exerciseOperationCoordinator){
             report.stage='operation-coordinator';save();const exercise=require('../tests/browser-operation-coordinator.cjs');
             report.operationCoordinator=await client.evaluate('('+exercise.toString()+')()');

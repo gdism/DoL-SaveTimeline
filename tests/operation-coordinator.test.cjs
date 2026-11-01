@@ -48,3 +48,8 @@ test('async mutation and lock failure after application preserve uncertainty; ow
   const result=await a.apply(a.prepare('restore-current').value.ticket,'s',()=> 's',()=> 'applied');return {result,next:a.prepare('restore-current')};});
  assert.equal(x.result.code,'RECOVERY_PENDING');assert.equal(x.next.code,'RECOVERY_PENDING');
 });
+test('cancelling an owned preparation revokes that ticket without invalidating a peer',async()=>{
+ const e=setup(),r=await e.run(async function(){const x=a.prepare('restore-current'),y=b.prepare('restore-current'),foreign=a.cancel(y.value.ticket),own=a.cancel(x.value.ticket);
+  return {foreign,own,revoked:a.check(x.value.ticket),peer:b.check(y.value.ticket)};});
+ assert.equal(r.foreign.code,'OPERATION_INVALID');assert.equal(r.own.ok,true);assert.equal(r.revoked.code,'OPERATION_INVALID');assert.equal(r.peer.ok,true);
+});

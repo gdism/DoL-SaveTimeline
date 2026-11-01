@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const common = ['src/shared/result.js', 'src/shared/data.js', 'src/adapters/game/known-methods.js','src/rewind/moment-codec.js','src/shared/session-snapshot.js','src/shared/operation-coordinator.js', 'src/shared/bounded-lz.js', 'src/shared/host.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js'];
+const common = ['src/shared/result.js', 'src/shared/data.js', 'src/adapters/game/known-methods.js','src/rewind/moment-codec.js','src/shared/session-snapshot.js','src/shared/operation-coordinator.js','src/shared/bytes.js','src/shared/recovery-store.js','src/shared/recovery-repository.js','src/shared/recovery-service.js', 'src/shared/bounded-lz.js', 'src/shared/host.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js'];
 function start(names, profile, withEngine = true) {
     const effects = [];
     const forbid = (name) => () => { effects.push(name); throw new Error(name); };
@@ -21,7 +21,7 @@ function start(names, profile, withEngine = true) {
         'StartConfig = {version:"0.5.12.13"}; LZString = {compressToBase64(){}};' +
         'Save = {slots:{get(){}}};', context
     );
-    const files = common.concat(names.includes('backup') ? ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/continuity.js','src/backup/first-export-store.js','src/backup/first-export-state.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/first-export-upgrade.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js','src/backup/all-native.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
+    const files = common.concat(names.includes('backup') ? ['src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/adapters/game/slots.js','src/backup/idb-store.js','src/backup/repository.js','src/backup/continuity.js','src/backup/first-export-store.js','src/backup/first-export-state.js','src/backup/archive.js','src/backup/services.js','src/backup/current.js','src/backup/manual.js','src/backup/first-export-upgrade.js','src/backup/selection.js','src/backup/library-ui.js','src/backup/ui.js','src/backup/all-native.js'] : [], names.map(n => 'src/' + n + '/entry.js'), ['src/profiles/' + profile + '.js']);
     const code = files.map(p => fs.readFileSync(path.join(root, p), 'utf8')).join('\n');
     vm.runInContext('(function(){ "use strict"; ' + code + '\n})()', context);
     return { context, effects, code };
