@@ -104,5 +104,5 @@ function createFullArchive(host) {
             return ok({bytes:output.bytes,sha256:output.sha256,byteCount:output.byteCount,filename:input.requestId+'.zip',manifest:manifest,manifestSha256:manifestSha256},warnings);
         }catch(e){return failure(typeof e.code==='string'?e.code:'ARCHIVE_BUILD_FAILED','build-archive',{reason:e.message});}
     }
-    return Object.freeze({build:build});
+    return Object.freeze({build:build,freeze:freeze});
 }

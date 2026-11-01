@@ -6,7 +6,7 @@ const {engine,run,root}=require('./engine.cjs');
 function setup(){
     const e=engine();
     Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestTextDecoder:TextDecoder,TestAbortController:AbortController,TestBlob:Blob,JSZip,yieldTask:cb=>setImmediate(cb)});
-    for(const file of ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/backup/continuity.js','src/backup/archive.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    for(const file of ['src/shared/bytes.js','src/shared/zip-store.js','src/adapters/game/native-validation.js','src/adapters/loader/mods.js','src/backup/continuity.js','src/backup/first-export-state.js','src/backup/archive.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
     e.run(`Object.assign(host,{crypto:testCrypto,TextEncoder:TestTextEncoder,TextDecoder:TestTextDecoder,setTimeout:yieldTask,AbortController:TestAbortController,Blob:TestBlob});
       var names=['Z-mod','A-mod'],readers={};
       host.modUtils={version:'2.101.1',getModListNameNoAlias:()=>names.slice(),getModAndFromInfo:n=>({from:'IndexDB',mod:{name:n,version:'1'}}),getModZip:n=>readers[n]};
@@ -17,7 +17,7 @@ function setup(){
         {kind:'current',text:text,sourceRevision:'a'.repeat(64)},
         {kind:'slot',text:text,slotRef:{backend:'idb',kind:'manual',id:'1'}},
         {kind:'implicit',text:text,backupId:host.crypto.randomUUID(),nativeOnly:true}
-      ],mods:{packages:true,names:'all'},missingPolicy:'stop'};
+      ],mods:{packages:true,names:'all'},missingPolicy:'stop',continuity:null};
       var builder=createFullArchive(host);
     `);
     return e;
@@ -250,4 +250,64 @@ test('prompt evidence cannot by itself turn an empty or entirely failed selectio
         return {empty,failed:await builder.build(request)};
     });
     assert.equal(r.empty.code,'EMPTY_SELECTION');assert.equal(r.failed.code,'EMPTY_SELECTION');
+});
+
+function automaticState(e){
+    e.run(`var rows=new Map(),stateFault={},stateReads=0,blobs=new Map();
+        function createFirstExportStore(){return {
+            async read(id){stateReads++;stateFault.onRead?.();return rows.get(id);},
+            async insert(row){if(rows.has(row.gameId))return {created:false,row:rows.get(row.gameId)};
+                rows.set(row.gameId,row);return {created:true,row};}
+        };}
+        host.document={};host.URL={createObjectURL:blob=>{const id='blob:'+host.crypto.randomUUID();blobs.set(id,blob);return id;},revokeObjectURL:id=>blobs.delete(id)};
+        var services=createBackupServices(host,'backup-only');delete request.continuity;
+    `);
+}
+
+test('common export automatically includes verified stored outcome and freezes sources before the state read',async()=>{
+    const e=setup();promptRecord(e);e.run('var outcome=request.continuity;');automaticState(e);
+    const r=await run(e,async function(){
+        const saved=await services.recordFirstExport(outcome);
+        stateFault.onRead=()=>{request.saves[0].text='broken';request.mods=null;};
+        const prepared=await services.prepareFull(request);
+        if(!prepared.ok)return {saved,prepared};
+        const bytes=new Uint8Array(await [...blobs.values()][0].arrayBuffer());services.dispose();
+        return {saved,prepared,bytes,remaining:blobs.size};
+    });
+    assert.equal(r.saved.ok,true);assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.remaining,0);
+    const zip=await JSZip.loadAsync(new Uint8Array(r.bytes),{checkCRC32:true});
+    const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+    const recordText=await zip.file('state/continuity.json').async('string');
+    assert.equal(JSON.parse(recordText).firstExport.answer,'declined');
+    assert.equal(createHash('sha256').update(recordText).digest('hex'),r.saved.value.revision);
+    assert.equal(manifest.entries.length,7);assert.equal(manifest.selection.mods.names,'all');
+    assert.equal(manifest.continuity.state,'included');assert.equal(manifest.coverage.fullClone,false);
+});
+
+test('automatic export with no record explicitly stays not-provided and never invents an answer',async()=>{
+    const e=setup();automaticState(e);
+    const r=await run(e,async function(){const prepared=await services.prepareFull(request);services.dispose();return {prepared,count:rows.size,reads:stateReads};});
+    assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.count,0);assert.equal(r.reads,1);
+    assert.equal(r.prepared.value.manifest.continuity.state,'not-provided');
+});
+
+test('bad stored evidence blocks even explicit-partial without creating a URL or overwriting the record',async()=>{
+    const e=setup();promptRecord(e);e.run('var outcome=request.continuity;');automaticState(e);
+    const r=await run(e,async function(){
+        await services.recordFirstExport(outcome);rows.get(Config.saves.id).text+=' ';
+        request.missingPolicy='explicit-partial';const result=await services.prepareFull(request);
+        return {result,urls:blobs.size,count:rows.size};
+    });
+    assert.equal(r.result.code,'HASH_MISMATCH');assert.equal(r.urls,0);assert.equal(r.count,1);
+});
+
+test('explicit metadata/null remains explicit, and disposal while reading automatic evidence publishes no URL',async()=>{
+    const e=setup();automaticState(e);
+    const r=await run(e,async function(){
+        request.continuity=null;stateFault.onRead=()=>{throw Error('Explicit request must not scan stored records');};
+        const explicit=await services.prepareFull(request);if(explicit.ok)services.release(explicit.value.handle);
+        delete request.continuity;stateFault.onRead=()=>services.dispose();const cancelled=await services.prepareFull(request);
+        return {explicit,cancelled,urls:blobs.size};
+    });
+    assert.equal(r.explicit.ok,true,JSON.stringify(r.explicit));assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.urls,0);
 });

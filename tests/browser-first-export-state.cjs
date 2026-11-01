@@ -61,12 +61,12 @@ module.exports=async function exerciseFirstExportState(phase,previous){
     ensure(badRead.code==='HASH_MISMATCH'&&badWrite.code==='HASH_MISMATCH','Corrupted state became unrecorded or was overwritten');
     await raw((row,table)=>table.put(original));
     ensure((await api.readFirstExportRecord()).value.revision===read.value.revision,'Owned state fixture was not restored');
-    // Exercise the actual public export service with the verified portable DTO.
+    // Existing callers omit continuity: the common service must include stored evidence itself.
     const originalUrl=URL.createObjectURL;let blob,prepared,archiveBytes;
     try{
         URL.createObjectURL=function(value){blob=value;return originalUrl.call(this,value);};
-        prepared=await api.prepareFullExport({requestId:crypto.randomUUID(),saves:[],mods:{packages:false,names:'all'},missingPolicy:'stop',continuity:read.value.record});
-        ensure(prepared.ok&&blob,'Verified persistent record could not enter the existing ZIP pipeline');
+        prepared=await api.prepareFullExport({requestId:crypto.randomUUID(),saves:[],mods:{packages:false,names:'all'},missingPolicy:'stop'});
+        ensure(prepared.ok&&blob&&prepared.value.manifest.continuity.state==='included','Stored prompt record was omitted by default');
         archiveBytes=Array.from(new Uint8Array(await blob.arrayBuffer()));
     }finally{
         URL.createObjectURL=originalUrl;

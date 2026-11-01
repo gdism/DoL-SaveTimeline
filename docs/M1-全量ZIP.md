@@ -8,6 +8,8 @@ prepareFullExport(request, options)异步准备，随后由真实用户点击调
 
 请求必须显式包含requestId（完整UUID）、saves、mods（选项或null）、missingPolicy（stop或explicit-partial）。没有默认替用户勾选内容。saves为已经独立冻结的正常存档文本，不能传活动State/history引用；本构建器不冒充跨源原子采集。
 
+2026-11-01：共同服务入口在首次await前冻结请求；省略continuity时自动读取已验证的持久化首载结果并随包携带，缺记录明确未提供，读取失败明确停止。纯构建器仍不自行读库，显式record/null继续保留原开发接口。现有界面无需自行传记录，启动不因此备份或创建回答；验证见[首载记录持久化](M1-首载记录持久化.md)。
+
 每个save的kind为current、slot或implicit；slot必须有后端化slotRef，implicit必须有backupId及nativeOnly:true，明确本次只导出正常存档主体。可带来源revision/profileRef。未知或基线/设置/日志/链等尚未实现字段明确拒绝，不静默省略后报完成。2026-10-31新增可选`continuity`，携带实际已回答的首载询问记录；不自动创建回答，不包含模组设置，详见[首载状态随包导出](M1-首载状态随包导出.md)。
 
 mods为{packages, names, expectedRevision?}，选择本体总会包含实际加载顺序清单。未选mod本体的正常清单仍保留名称/版本/来源；没有自动安装/排序或联网补包。请求freeze后改变调用方对象，不影响本次已选内容。

@@ -85,7 +85,15 @@ function createBackupServices(host, mode) {
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
-            const built=await createFullArchive(host).build(request,{signal:signal,onProgress:options?.onProgress});
+            if(signal.aborted)return failure('CANCELLED','prepare-full-export');
+            // Preserve the frozen request guarantee before reading any persistent state.
+            const archive=createFullArchive(host),input=archive.freeze(request);
+            if(!Object.hasOwn(input,'continuity')){
+                const state=await firstExport().read({signal:signal});
+                if(!state.ok)return state;
+                input.continuity=state.value.record;
+            }
+            const built=await archive.build(input,{signal:signal,onProgress:options?.onProgress});
             if(!built.ok)return built;
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
             const result=retain(built.value.bytes,{filename:built.value.filename,sha256:built.value.sha256,byteCount:built.value.byteCount,completion:built.value.manifest.completion},'application/zip');
