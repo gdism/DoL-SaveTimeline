@@ -41,6 +41,7 @@ function createBackupModule(adapter, services, host, options) {
         queryImplicit: function (request, options) { return services.query(request, options); },
         readImplicit: function (backupId) { return services.read(backupId); },
         setImplicitPinned: function (request, options) { return services.pin(request, options); },
+        deleteImplicit: function (request, options) { return services.remove(request, options); },
         prepareNativeExport: function (backupId) { return services.prepare(backupId); },
         requestNativeDownload: function (handle) { return services.download(handle); },
         releaseNativeExport: function (handle) { return services.release(handle); },

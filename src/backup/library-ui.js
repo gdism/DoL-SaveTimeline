@@ -5,9 +5,10 @@ function installImplicitManager(host, api, parent) {
     const openButton=node('button','隐式备份管理',settings);openButton.type='button';openButton.id='ab2-library-open';
     const style=node('style',undefined,settings);
     style.textContent='#ab2-library-dialog{font:inherit;color:#eee;background:#222;border:1px solid #888;max-width:96vw;width:48em;max-height:85vh;overflow:auto;overflow-wrap:anywhere;box-sizing:border-box}#ab2-library-dialog *{box-sizing:border-box}#ab2-library-dialog button,#ab2-library-dialog input,#ab2-library-dialog select{font:inherit;max-width:100%}#ab2-library-dialog fieldset{min-width:0;margin:.5em 0}#ab2-library-dialog button{margin:.2em;white-space:normal}#ab2-library-dialog label{display:block}#ab2-library-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere}#ab2-library-dialog::backdrop{background:#0009}';
-    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter,saveButton,retryButton,abandonButton,manualMessage,queryButton,normalButton;
+    let dialog,message,list,detail,refreshButton,moreButton,pinButton,prepareButton,downloadButton,filter,reasonFilter,saveButton,retryButton,abandonButton,manualMessage,queryButton,normalButton,deleteButton,confirmDeleteButton,keepButton,deleteDetail;
     let entries=[],cursor=null,record=null,prepared=null,busy=false,disposed=false,generation=0,controller=null;
     let queryMode=false,queryDirty=false,queryFilters=null,queryScanned=0,queryLoaded=false;
+    let deleteIntent=null;
     function say(text){if(message)message.textContent=text;}
     function describe(result){return result.code+(result.details?.reason?'：'+result.details.reason:'');}
     const statusText=value=>({ready:'正常主体已验证','pending-attachment':'正常主体已验证，链附件待补',staged:'暂存，尚未发布',invalid:'元数据校验失败'}[value]||'未知状态');
@@ -15,7 +16,8 @@ function installImplicitManager(host, api, parent) {
     const reasonText=value=>value==='manual'?'手动备份':'未知原因';
     function release(){if(prepared)api.releaseNativeExport(prepared.handle);prepared=null;}
     function alive(ticket){return !disposed&&dialog?.open&&ticket===generation;}
-    function close(){++generation;controller?.abort();controller=null;busy=false;release();record=null;entries=[];cursor=null;queryMode=false;queryDirty=false;queryFilters=null;queryScanned=0;queryLoaded=false;dialog?.close();dialog?.remove();dialog=null;openButton.focus();}
+    function close(){++generation;controller?.abort();controller=null;busy=false;release();record=null;deleteIntent=null;entries=[];cursor=null;queryMode=false;queryDirty=false;queryFilters=null;queryScanned=0;queryLoaded=false;dialog?.close();dialog?.remove();dialog=null;openButton.focus();}
+    function clearDelete(){deleteIntent=null;if(deleteDetail)deleteDetail.textContent='';if(confirmDeleteButton)confirmDeleteButton.hidden=true;if(keepButton)keepButton.hidden=true;}
     function button(text,container,id,action){const item=node('button',text,container);item.type='button';item.id=id;item.onclick=action;return item;}
     function controls(){
         if(!dialog)return;
@@ -32,6 +34,8 @@ function installImplicitManager(host, api, parent) {
         moreButton.textContent=queryMode?'下一批':'下一页';
         pinButton.disabled=busy||!record;prepareButton.disabled=busy||!record;downloadButton.disabled=busy||!prepared;
         pinButton.textContent=record?.pinned?'取消固定':'固定此条目';
+        deleteButton.disabled=busy||!record||record.pinned;
+        confirmDeleteButton.disabled=busy||!deleteIntent;keepButton.disabled=busy;
     }
     function renderList(){
         if(!list)return;list.replaceChildren();
@@ -49,7 +53,7 @@ function installImplicitManager(host, api, parent) {
         controls();
     }
     function showRecord(value){
-        record=value;detail.textContent=value?[
+        clearDelete();record=value;detail.textContent=value?[
             '详情：正常存档主体已回读并通过格式/哈希检查',value.backupId,
             '时间：'+value.createdAt,'角色：'+(value.profileRef?.profileId||'未绑定'),'原因：'+reasonText(value.reason),
             '大小：'+value.payloadBytes+' 字节；历史：'+value.historyCount+' 帧；版本：'+value.revision,
@@ -81,7 +85,7 @@ function installImplicitManager(host, api, parent) {
         }catch(e){if(alive(ticket))say('条目回读失败：'+e.message);}finally{finish(ticket);}
     }
     async function pin(){
-        if(!record)return;const ticket=start();if(ticket===null)return;release();
+        if(!record)return;const ticket=start();if(ticket===null)return;clearDelete();release();
         try{const result=await api.setImplicitPinned({backupId:record.backupId,expectedRevision:record.revision,pinned:!record.pinned},{signal:controller.signal});if(!alive(ticket))return;
             if(!result.ok){showRecord(null);say('固定状态更新失败，请重新读取详情：'+describe(result));return;}
             showRecord(result.value);entries=entries.map(entry=>entry.backupId===record.backupId?Object.assign({},entry,{pinned:record.pinned,revision:record.revision}):entry);
@@ -89,11 +93,28 @@ function installImplicitManager(host, api, parent) {
         }catch(e){if(alive(ticket)){showRecord(null);say('固定状态更新失败：'+e.message);}}finally{finish(ticket);}
     }
     async function prepare(){
-        if(!record)return;const ticket=start();if(ticket===null)return;release();say('正在重新验证并准备正常存档。');
+        if(!record)return;const ticket=start();if(ticket===null)return;clearDelete();release();say('正在重新验证并准备正常存档。');
         try{const result=await api.prepareNativeExport(record.backupId);
             if(!alive(ticket)){if(result.ok)api.releaseNativeExport(result.value.handle);return;}
             if(!result.ok){say('导出准备失败：'+describe(result));return;}prepared=result.value;say('正常 .save 已准备，实际 '+prepared.byteCount+' 字节；请再点击下载，尚未请求落盘。');
         }catch(e){if(alive(ticket))say('导出准备失败：'+e.message);}finally{finish(ticket);}
+    }
+    function askDelete(){
+        if(busy||!record||record.pinned)return;
+        deleteIntent=Object.freeze({backupId:record.backupId,expectedRevision:record.revision,requestId:record.requestId,expectedRecordSha256:record.recordSha256});
+        deleteDetail.textContent='确认删除这份隐式备份？此操作不能撤回。\n'+record.backupId+'\n时间：'+record.createdAt+'；大小：'+record.payloadBytes+' 字节；条目版本：'+record.revision;
+        confirmDeleteButton.hidden=false;keepButton.hidden=false;controls();confirmDeleteButton.focus();
+    }
+    async function remove(){
+        if(!deleteIntent)return;const input=deleteIntent,ticket=start();if(ticket===null)return;clearDelete();release();say('正在核对条目版本并删除。');
+        try{
+            const result=await api.deleteImplicit(input,{signal:controller.signal});if(!alive(ticket))return;
+            if(!result.ok){showRecord(null);say('删除未确认完成，请重新读取列表/详情：'+describe(result)+(result.details?.committed?'；事务已经提交，但回读未确认，不能据此认为没有删除。':''));return;}
+            entries=entries.filter(entry=>entry.backupId!==input.backupId);if(queryMode)queryDirty=true;showRecord(null);
+            say('条目已删除并回读确认。'+(result.value.payloadRemoved?'无其他引用的正常主体已回收。':'正常主体仍有其他或不确定引用，已保留。')+
+                (queryMode?'请重新查询更新全库结果。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
+        }catch(error){if(alive(ticket)){showRecord(null);say('删除异常，请刷新核对实际结果：'+error.message);}}
+        finally{finish(ticket);}
     }
     async function saveCurrent(retry){
         const ticket=start();if(ticket===null)return;release();showRecord(null);say(retry?'正在重试上次已采集的进度。':'正在采集当前进度并写入隐式库。');
@@ -138,7 +159,11 @@ function installImplicitManager(host, api, parent) {
         downloadButton=button('下载正常 .save',dialog,'ab2-library-download',()=>{
             if(!prepared)return;const result=api.requestNativeDownload(prepared.handle);say(result.ok?'已请求浏览器下载 '+result.value.filename+'；请在下载列表确认落盘。':'下载请求失败：'+describe(result));
         });
-        node('p','恢复、删除和自动保留尚未实现；本页不修改原生槽位。',dialog);
+        deleteButton=button('删除此条目',dialog,'ab2-library-delete',askDelete);
+        deleteDetail=node('pre','',dialog);deleteDetail.id='ab2-library-delete-detail';
+        confirmDeleteButton=button('确认删除',dialog,'ab2-library-delete-confirm',()=>{void remove();});
+        keepButton=button('保留此条目',dialog,'ab2-library-delete-keep',()=>{clearDelete();say('已保留此条目，未发出删除请求。');controls();});
+        node('p','单项删除处理未固定的手动正常主体；固定条目可先取消固定。恢复、完整链删除、批量删除和自动保留尚未实现；本页不修改原生槽位。',dialog);
         dialog.oncancel=event=>{event.preventDefault();close();};dialog.onclose=()=>{if(dialog&&!dialog.open)close();};dialog.showModal();showRecord(null);void load(false);
     }
     openButton.onclick=open;

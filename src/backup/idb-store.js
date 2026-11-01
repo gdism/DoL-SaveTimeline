@@ -54,6 +54,7 @@ function createBackupStore(host) {
             t.then(t.tx.objectStore('requests').get(snapshot.record.requestId),request=>{
                 if(request){
                     if(request.fingerprint!==snapshot.record.requestFingerprint)throw problem('WRITE_CONFLICT','Request already used for different backup content');
+                    if(Object.hasOwn(request,'deletionReceipt'))throw problem('BACKUP_DELETED','This request belongs to an explicitly deleted backup');
                     readIn(t,request.backupId,existing=>{
                         if(!existing)throw problem('RECOVERY_PENDING','Request points to missing backup');
                         t.done(existing);
@@ -117,5 +118,40 @@ function createBackupStore(host) {
             }));else scan();
         });
     }
-    return Object.freeze({stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord});
+    function references(t,payloadId,exclude,done){
+        let count=0,uncertain=false;const request=t.tx.objectStore('backups').openCursor();
+        request.onsuccess=()=>{try{
+            const cursor=request.result;if(!cursor){done(count,uncertain);return;}
+            const record=cursor.value;
+            if(!record||typeof record.payloadId!=='string')uncertain=true;
+            else if(record.backupId!==exclude&&record.payloadId===payloadId)count++;
+            cursor.continue();
+        }catch(error){t.fail(error);}};
+    }
+    function remove(expected,receipt,signal){
+        return transaction(['backups','payloads','requests'],'readwrite',signal,t=>readIn(t,expected.record.backupId,current=>{
+            const stringify=(host.JSON._real_stringify||host.JSON.stringify).bind(host.JSON);
+            if(!current||stringify(current.record)!==stringify(expected.record)||stringify(current.payload)!==stringify(expected.payload))throw problem('WRITE_CONFLICT','Backup changed before deletion');
+            t.then(t.tx.objectStore('requests').get(receipt.requestId),request=>{
+                if(!request||request.backupId!==receipt.backupId||request.fingerprint!==receipt.requestFingerprint||Object.hasOwn(request,'deletionReceipt'))throw problem('WRITE_CONFLICT','Backup request mapping changed');
+                references(t,receipt.payloadId,receipt.backupId,(count,uncertain)=>{
+                    t.tx.objectStore('backups').delete(receipt.backupId);
+                    if(count===0&&!uncertain)t.tx.objectStore('payloads').delete(receipt.payloadId);
+                    t.tx.objectStore('requests').put(Object.assign({},request,{deletionReceipt:receipt}));
+                    t.done({deleted:true});
+                });
+            });
+        }));
+    }
+    function inspectRemoval(requestId){
+        return transaction(['backups','payloads','requests'],'readonly',null,t=>{
+            t.then(t.tx.objectStore('requests').get(requestId),request=>{
+                if(!request?.deletionReceipt){t.done({request:request});return;}
+                const receipt=request.deletionReceipt;
+                t.then(t.tx.objectStore('backups').get(receipt.backupId),record=>t.then(t.tx.objectStore('payloads').get(receipt.payloadId),payload=>
+                    references(t,receipt.payloadId,null,(count,uncertain)=>t.done({request:request,record:record,payload:payload,references:count,uncertainReferences:uncertain}))));
+            });
+        });
+    }
+    return Object.freeze({stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
 }

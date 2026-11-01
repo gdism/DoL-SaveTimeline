@@ -11,6 +11,7 @@ const exerciseQuery = process.argv.includes('--query');
 const exerciseFirstExportState = process.argv.includes('--first-export-state');
 const exerciseAllNativeUI = process.argv.includes('--all-native-ui');
 const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI;
+const exerciseDelete = process.argv.includes('--delete-single');
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -217,6 +218,17 @@ async function check(profile, html) {
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
+        }
+        if(exerciseDelete && profile !== 'rewind-only') {
+            report.stage='owned-single-delete';save();const exercise=require('../tests/browser-delete.cjs');
+            report.deleteStart=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
+            if(report.deleteStart?.status!=='passed')throw Error('Owned single deletion checks failed');save();
+            const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            report.deleteReloadLoaderId=await waitForNewDocument(client,previous,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.deleteImplicit && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
+            report.deleteResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.deleteStart)+')');
+            if(report.deleteResume?.status!=='passed')throw Error('Owned single deletion reload checks failed');save();
         }
         if(exerciseAllNative && profile !== 'rewind-only') {
             report.stage='owned-all-native';save();const exercise=require('../tests/browser-all-native.cjs');report.allNativeSeed=[];

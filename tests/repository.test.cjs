@@ -305,3 +305,79 @@ test('staged or corrupt entries cannot be pinned and combined state stays pendin
     });
     assert.equal(r.blocked.code,'RECOVERY_PENDING');assert.equal(r.pinned.value.status,'pending-attachment');assert.equal(r.corrupt.code,'HASH_MISMATCH');
 });
+
+function deleteSetup(){
+    const e=pinSetup();
+    e.run(`var deletions=new Map(),removeCalls=0,oldStage=driver.stage;
+        driver.stage=async function(snapshot,signal){if(deletions.has(snapshot.record.requestId))throw Object.assign(Error('deleted'),{code:'BACKUP_DELETED'});return oldStage(snapshot,signal);};
+        driver.remove=async function(expected,receipt,signal){
+            fault.beforeDelete?.();if(signal?.aborted)throw Object.assign(Error('cancelled'),{code:'CANCELLED'});
+            const current=records.get(expected.record.backupId);
+            if(!current||dataTools.stringify(current.record)!==dataTools.stringify(expected.record)||dataTools.stringify(current.payload)!==dataTools.stringify(expected.payload))throw Object.assign(Error('changed'),{code:'WRITE_CONFLICT'});
+            records.delete(expected.record.backupId);deletions.set(receipt.requestId,copy(receipt));removeCalls++;fault.afterDelete?.();
+        };
+        driver.inspectRemoval=async function(requestId){
+            const receipt=copy(deletions.get(requestId));if(!receipt)return {};
+            if(fault.badReceipt)receipt.deletedAt+='bad';
+            const others=[...records.values()].filter(value=>value.record.payloadId===receipt.payloadId);
+            return {request:{requestId:receipt.requestId,backupId:receipt.backupId,fingerprint:receipt.requestFingerprint,deletionReceipt:receipt},
+                record:records.get(receipt.backupId)?.record,payload:others[0]?.payload,references:others.length,uncertainReferences:false};
+        };
+        function deletionInput(record){return {backupId:record.backupId,expectedRevision:record.revision,requestId:record.requestId,expectedRecordSha256:record.recordSha256};}
+    `);
+    return e;
+}
+test('verified single deletion removes the entry, is idempotent and cannot be resurrected by its original save request',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),request=deletionInput(saved.value),removed=await repo.remove(request),retry=await repo.remove(request),resave=await repo.save(input);
+        return {removed,retry,resave,count:records.size,removeCalls};
+    });
+    assert.equal(r.removed.ok,true,JSON.stringify(r.removed));assert.equal(r.removed.value.payloadRemoved,true);
+    assert.equal(r.retry.ok,true);assert.equal(r.retry.value.alreadyDeleted,true);assert.equal(r.resave.code,'BACKUP_DELETED');assert.equal(r.count,0);assert.equal(r.removeCalls,1);
+});
+test('deletion rejects stale/pinned/corrupt/unknown protected metadata instead of deleting the wrong source',async()=>{
+    for(const kind of ['badInput','stale','staleHash','pinned','corrupt','protected']){
+        const e=deleteSetup();e.context.deleteKind=kind;
+        const r=await run(e,async function(){
+            const saved=await repo.save(input),request=deletionInput(saved.value),row=records.get(saved.value.backupId);
+            if(deleteKind==='badInput')request.expectedRecordSha256=[request.expectedRecordSha256];
+            if(deleteKind==='stale')request.expectedRevision++;
+            if(deleteKind==='pinned')await repo.pin({backupId:saved.value.backupId,expectedRevision:1,pinned:true});
+            if(deleteKind==='pinned'){request.expectedRevision=2;request.expectedRecordSha256=records.get(saved.value.backupId).record.recordSha256;}
+            if(deleteKind==='corrupt')row.payload.text+='bad';
+            if(deleteKind==='protected'||deleteKind==='staleHash'){
+                if(deleteKind==='protected')row.record.baselineId='future';else row.record.captureRevision='d'.repeat(64);
+                row.record.recordSha256=await createByteTools(host).sha256(new TestTextEncoder().encode(dataTools.stringify(Object.fromEntries(Object.entries(row.record).filter(([key])=>!['status','verifiedAt','revision','recordSha256'].includes(key))))));
+                if(deleteKind==='protected')request.expectedRecordSha256=row.record.recordSha256;
+            }
+            const result=await repo.remove(request);return {result,remaining:records.size};
+        });
+        assert.equal(r.result.ok,false,kind);assert.equal(r.remaining,1);
+        assert.equal(r.result.code,{badInput:'REQUEST_INVALID',stale:'WRITE_CONFLICT',staleHash:'WRITE_CONFLICT',pinned:'BACKUP_PINNED',corrupt:'SAVE_FORMAT_INVALID',protected:'DELETE_UNSUPPORTED'}[kind]);
+    }
+});
+test('atomic compare, pre-cancel and late cancel preserve real deletion truth',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),request=deletionInput(saved.value),pre=new TestAbortController();pre.abort();
+        const cancelled=await repo.remove(request,{signal:pre.signal});
+        fault.beforeDelete=()=>records.get(saved.value.backupId).record.revision++;const changed=await repo.remove(request);fault.beforeDelete=null;
+        records.get(saved.value.backupId).record.revision--;const late=new TestAbortController();fault.afterDelete=()=>late.abort();
+        const removed=await repo.remove(request,{signal:late.signal});return {cancelled,changed,removed};
+    });
+    assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.changed.code,'WRITE_CONFLICT');assert.equal(r.removed.ok,true);
+    assert.equal(r.removed.warnings.some(w=>w.code==='CANCEL_AFTER_COMMIT'),true);
+});
+test('deletion postcommit corruption is recovery pending and a shared payload stays available to another backup',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),other=await repo.save({...input,requestId:host.crypto.randomUUID()});
+        const first=records.get(saved.value.backupId),second=records.get(other.value.backupId);second.record.payloadId=first.record.payloadId;second.payload=copy(first.payload);
+        const retained=await repo.remove(deletionInput(saved.value));
+        fault.afterDelete=()=>{fault.badReceipt=true;};
+        const bad=await repo.remove(deletionInput(other.value));return {retained,bad,count:records.size};
+    });
+    assert.equal(r.retained.ok,true,JSON.stringify(r.retained));assert.equal(r.retained.value.payloadRemoved,false);assert.equal(r.retained.warnings.some(w=>w.code==='PAYLOAD_RETAINED'),true);
+    // Changing the other record without re-signing must refuse before deletion.
+    assert.equal(r.bad.code,'HASH_MISMATCH');assert.equal(r.count,1);
+    const s=deleteSetup(),post=await run(s,async function(){const saved=await repo.save(input);fault.afterDelete=()=>{fault.badReceipt=true;};return await repo.remove(deletionInput(saved.value));});
+    assert.equal(post.code,'RECOVERY_PENDING');assert.equal(post.details.committed,true);
+});
