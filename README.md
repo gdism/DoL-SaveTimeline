@@ -32,6 +32,8 @@ prepareFullExport / requestExportDownload / releaseExport可将本次明确选�
 
 queryImplicit({limit,cursor?,profileText,reason}, {signal}?)支持角色ID子串/原因的全库只读查询；每批最多扫描500条、返回100条，空批次有游标时仍须继续。界面显式查询、按批替换显示，可越过普通列表500条上限；条件变化要求重查。元数据损坏或缺索引项明确失败，不读取正文或说成全库无匹配。主体回归83项通过，索引补充后相关12项及两个备份包511条真实IDB场景通过；手动共有UI回归通过。查询不是跨批同一时刻快照，正文仍须详情核验。
 
+collectAllNativeSaves({includeCurrent:boolean}, options?)显式收集全部正常存档，遍历两槽位后端和全库游标、逐份校验并结束复核来源，当前进度在首次await前冻结；不依赖已显示页、坏源不跳过，超256份/64Mi字符明确失败不截断。47项相关检查及三包构建通过，两个备份包各109份真实正常.save/125帧当前到ZIP独立核验通过。不是跨库原子快照或全量克隆，面板入口继续接入。见[全部正常存档采集](docs/M1-全部正常存档采集.md)。
+
 运行 node --test tests/*.test.cjs。
 构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
 

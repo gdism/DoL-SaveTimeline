@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui;
+    let ui,nativeCollection;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -17,6 +17,7 @@ function createBackupModule(adapter, services, host, options) {
         },
         readFirstExportRecord: function (options) { return services.readFirstExport(options); },
         recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
+        collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
         },
@@ -46,8 +47,8 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
-    if (host) ui = installBackupUI(host, api);
+    if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;
 }

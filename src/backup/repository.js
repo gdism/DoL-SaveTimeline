@@ -155,6 +155,7 @@ function createBackupRepository(host, store, attachmentState) {
                     cancelled(signal);after=item.key;
                     if((!filters.profileText||(record.profileRef?.profileId||'').includes(filters.profileText))&&(!filters.reason||record.reason===filters.reason)){
                         entries.push({backupId:record.backupId,createdAt:record.createdAt,status:record.status,profileRef:record.profileRef,
+                            recordSha256:record.recordSha256,payloadSha256:record.payloadSha256,
                             historyCount:record.historyCount,payloadBytes:record.payloadBytes,reason:record.reason,pinned:record.pinned,
                             revision:record.revision,sourceBackend:record.sourceBackend,attachmentState:record.attachmentState,verification:'read-required'});
                     }

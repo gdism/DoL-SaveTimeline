@@ -8,7 +8,7 @@ function setup(){
       async function sign(record){record.recordSha256=await byteTools.sha256(byteTools.bytes(JSON._real_stringify(Object.fromEntries(Object.entries(record).filter(([key])=>!['status','verifiedAt','revision','recordSha256'].includes(key))))));}
       async function seed(count,indices){for(let n=0;n<count;n++){
         const record={backupId:host.crypto.randomUUID(),schemaVersion:1,createdAt:new Date(Date.UTC(2026,9,30,0,0,n)).toISOString(),reason:'manual',profileRef:indices.includes(n)?{profileId:profileId}:null,
-          status:'ready',historyCount:2,payloadBytes:100,pinned:false,revision:1,sourceBackend:'current',attachmentState:'absent'};
+          status:'ready',historyCount:2,payloadBytes:100,payloadSha256:'b'.repeat(64),pinned:false,revision:1,sourceBackend:'current',attachmentState:'absent'};
         await sign(record);records.unshift(record);
       }}
       var store={async page(query,signal){calls.push(query);if(fault.cancel)fault.cancel.abort();
@@ -29,6 +29,7 @@ test('unloaded oldest match is reachable past 500 scanned records; empty first b
     assert.equal(r.first.ok,true);assert.equal(r.first.value.scannedCount,500);assert.equal(r.first.value.entries.length,0);
     assert.equal(r.first.value.exhausted,false);assert.ok(r.first.value.nextCursor);
     assert.equal(r.second.value.scannedCount,5);assert.equal(r.second.value.entries.length,1);assert.equal(r.second.value.exhausted,true);
+    assert.equal(r.second.value.entries[0].payloadSha256,'b'.repeat(64));assert.match(r.second.value.entries[0].recordSha256,/^[0-9a-f]{64}$/);
     assert.equal(r.bodyReads,0);assert.equal(r.calls,6);
 });
 test('filtered one-item pages continue after the last consumed key, with no duplicate or skipped matches',async()=>{

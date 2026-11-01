@@ -9,6 +9,7 @@ const exerciseLibrary = process.argv.includes('--library');
 const exerciseManual = process.argv.includes('--manual');
 const exerciseQuery = process.argv.includes('--query');
 const exerciseFirstExportState = process.argv.includes('--first-export-state');
+const exerciseAllNative = process.argv.includes('--all-native');
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -143,7 +144,7 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
-        if((exerciseSlots || exerciseArchive || exerciseUI) && profile !== 'rewind-only') {
+        if((exerciseSlots || exerciseArchive || exerciseUI || exerciseAllNative) && profile !== 'rewind-only') {
             report.stage='owned-slot-fixtures';save();
             const exercise=require('../tests/browser-slots.cjs');
             report.slotChecks=await client.evaluate('('+exercise.toString()+')()');
@@ -215,6 +216,29 @@ async function check(profile, html) {
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
+        }
+        if(exerciseAllNative && profile !== 'rewind-only') {
+            report.stage='owned-all-native';save();const exercise=require('../tests/browser-all-native.cjs');report.allNativeSeed=[];
+            for(let batch=0;batch<6;batch++){report.allNativeSeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+','+JSON.stringify(profile)+')'));save();}
+            const result=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('collect')+',null,'+JSON.stringify(profile)+')');
+            if(result?.status!=='passed')throw Error('All-native checks failed');
+            const disk=Buffer.from(result.archiveBytes);delete result.archiveBytes;
+            fs.writeFileSync(path.join(folder,'all-native.zip'),disk,{flag:'wx'});
+            if(digest(disk)!==result.archiveSha256)throw Error('All-native ZIP hash mismatch');
+            const Parser=require('../tests/jszip-fixture.cjs'),zip=await Parser.loadAsync(disk,{checkCRC32:true});
+            const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+            if(manifest.completion!=='complete'||manifest.coverage.fullClone!==false||manifest.entries.length!==109)throw Error('All-native ZIP coverage mismatch');
+            const actual=Object.keys(zip.files).filter(name=>!zip.files[name].dir).sort();
+            if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw Error('All-native ZIP content mismatch');
+            for(const entry of manifest.entries){
+                const bytes=await zip.file(entry.path).async('nodebuffer');
+                if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw Error('All-native entry hash mismatch');
+                const native=JSON.parse(require('../tests/private/lz.cjs').decompressFromBase64(bytes.toString('utf8')));
+                if(entry.kind==='current-save'){
+                    if(native.state.history.length!==125||native.state.history[124].variables.value!==124)throw Error('All-native current lost full frozen history');
+                }else if(native.state.history.length!==2||native.state.history[1].variables.value!==2)throw Error('All-native normal body mismatch');
+            }
+            report.allNativeChecks={...result,independentZipVerified:true,all109SaveHashes:true};save();
         }
         if(exerciseFirstExportState && profile !== 'rewind-only') {
             report.stage='owned-first-export-state';save();
