@@ -217,23 +217,29 @@ function createBackupRepository(host, store, attachmentState) {
         }else if(raw.references||raw.uncertainReferences)issue('RECOVERY_PENDING','Referenced payload missing after deletion');
         return {backupId:input.backupId,deleted:true,payloadRemoved:!retained,sharedOrUncertainPayloadRetained:retained,receipt:receipt};
     }
+    function freezeRemoval(request){
+        const input=plain(request);
+        if(!input||Object.keys(input).length!==4||Object.keys(input).some(key=>!['backupId','expectedRevision','requestId','expectedRecordSha256'].includes(key))||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1||typeof input.expectedRecordSha256!=='string'||!digestPattern.test(input.expectedRecordSha256))issue('REQUEST_INVALID','Explicit backup ID, source request ID, revision and record SHA-256 required');
+        uuid(input.backupId);uuid(input.requestId);return input;
+    }
+    async function removalSource(input,signal){
+        cancelled(signal);const snapshot=await store.read(input.backupId);cancelled(signal);
+        if(!snapshot)return {alreadyDeleted:true,value:await verifyRemoval(await store.inspectRemoval(input.requestId),input)};
+        const verified=await validate(snapshot),record=verified.record;
+        if(record.backupId!==input.backupId||record.requestId!==input.requestId||record.revision!==input.expectedRevision||record.recordSha256!==input.expectedRecordSha256)issue('WRITE_CONFLICT','Refresh details before deleting this backup');
+        if(record.status==='staged')issue('RECOVERY_PENDING','Unpublished backup cannot be deleted here');
+        if(record.pinned)issue('BACKUP_PINNED','Unpin this backup explicitly before deleting it');
+        const known=['backupId','schemaVersion','requestId','requestFingerprint','createdAt','reason','profileRef','payloadId','nativeFormatVersion','payloadSha256','payloadBytes','historyCount','activeIndex','sourceBackend','pinned','captureRevision','attachmentState','status','verifiedAt','revision','recordSha256','sourceSlotRef'];
+        if(Object.keys(record).some(key=>!known.includes(key)))issue('DELETE_UNSUPPORTED','Backup has protection or attachment fields not supported by this delete path');
+        return {alreadyDeleted:false,verified:verified};
+    }
     async function remove(request,options){
         const signal=options?.signal;let backupId,committed=false;
         try{
-            const input=plain(request);
-            if(!input||Object.keys(input).length!==4||Object.keys(input).some(key=>!['backupId','expectedRevision','requestId','expectedRecordSha256'].includes(key))||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1||typeof input.expectedRecordSha256!=='string'||!digestPattern.test(input.expectedRecordSha256))issue('REQUEST_INVALID','Explicit backup ID, source request ID, revision and record SHA-256 required');
-            backupId=uuid(input.backupId);uuid(input.requestId);cancelled(signal);
-            const snapshot=await store.read(backupId);cancelled(signal);
-            if(!snapshot){
-                const verified=await verifyRemoval(await store.inspectRemoval(input.requestId),input);
-                return ok(Object.assign({alreadyDeleted:true},verified));
-            }
-            const verified=await validate(snapshot),record=verified.record;
-            if(record.backupId!==backupId||record.requestId!==input.requestId||record.revision!==input.expectedRevision||record.recordSha256!==input.expectedRecordSha256)issue('WRITE_CONFLICT','Refresh details before deleting this backup');
-            if(record.status==='staged')issue('RECOVERY_PENDING','Unpublished backup cannot be deleted here');
-            if(record.pinned)issue('BACKUP_PINNED','Unpin this backup explicitly before deleting it');
-            const known=['backupId','schemaVersion','requestId','requestFingerprint','createdAt','reason','profileRef','payloadId','nativeFormatVersion','payloadSha256','payloadBytes','historyCount','activeIndex','sourceBackend','pinned','captureRevision','attachmentState','status','verifiedAt','revision','recordSha256','sourceSlotRef'];
-            if(Object.keys(record).some(key=>!known.includes(key)))issue('DELETE_UNSUPPORTED','Backup has protection or attachment fields not supported by this delete path');
+            const input=freezeRemoval(request);backupId=input.backupId;
+            const source=await removalSource(input,signal);
+            if(source.alreadyDeleted)return ok(Object.assign({alreadyDeleted:true},source.value));
+            const verified=source.verified,record=verified.record;
             const receipt={schemaVersion:1,backupId:backupId,requestId:record.requestId,expectedRevision:record.revision,recordSha256:record.recordSha256,
                 payloadId:record.payloadId,payloadSha256:record.payloadSha256,requestFingerprint:record.requestFingerprint,deletedAt:new Date().toISOString()};
             receipt.receiptSha256=await hash(receipt);cancelled(signal);
@@ -248,5 +254,31 @@ function createBackupRepository(host, store, attachmentState) {
             return fail(error,'delete-implicit',backupId);
         }
     }
-    return Object.freeze({save:save,read:read,list:list,query:query,pin:pin,remove:remove});
+    async function removeBatch(request,options){
+        const signal=options?.signal;let summary;
+        try{
+            const input=plain(request);
+            if(!input||Object.keys(input).length!==1||!Array.isArray(input.items)||input.items.length<1||input.items.length>100)issue('REQUEST_INVALID','Explicit batch of 1 to 100 deletion intents required');
+            const items=input.items.map(freezeRemoval),ids=new Set(),requests=new Set();
+            for(const item of items){if(ids.has(item.backupId)||requests.has(item.requestId))issue('REQUEST_INVALID','Duplicate backup or save request in deletion batch');ids.add(item.backupId);requests.add(item.requestId);}
+            summary={total:items.length,verifiedDeleted:0,failed:0,committedUnverified:0,unattempted:items.length,
+                outcomes:items.map(item=>({backupId:item.backupId,status:'unattempted',result:null}))};
+            for(let i=0;i<items.length;i++){
+                try{await removalSource(items[i],signal);cancelled(signal);}
+                catch(error){return failure(error.code==='CANCELLED'?'CANCELLED':'BATCH_DELETE_REJECTED','delete-implicit-batch',{stage:'preflight',index:i,cause:error.code||error.name,reason:error.message,summary:summary});}
+            }
+            for(let i=0;i<items.length;i++){
+                if(signal?.aborted)return failure('CANCELLED','delete-implicit-batch',{stage:'execute',summary:summary});
+                const result=await remove(items[i],{signal:signal}),row=summary.outcomes[i];row.result=result;summary.unattempted--;
+                if(result.ok){row.status='deleted';summary.verifiedDeleted++;}
+                else{
+                    row.status=result.details?.committed?'committed-unverified':'failed';
+                    if(result.details?.committed)summary.committedUnverified++;else summary.failed++;
+                    return failure('BATCH_DELETE_INCOMPLETE','delete-implicit-batch',{stage:'execute',index:i,cause:result.code,summary:summary});
+                }
+            }
+            return ok(summary,signal?.aborted?[{code:'CANCEL_AFTER_COMMIT',reason:'All batch entries already deleted and verified'}]:[]);
+        }catch(error){return failure(typeof error.code==='string'?error.code:'BACKUP_STORAGE_FAILED','delete-implicit-batch',{reason:error.message,summary:summary});}
+    }
+    return Object.freeze({save:save,read:read,list:list,query:query,pin:pin,remove:remove,removeBatch:removeBatch});
 }

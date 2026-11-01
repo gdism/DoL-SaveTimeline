@@ -12,6 +12,7 @@ const exerciseFirstExportState = process.argv.includes('--first-export-state');
 const exerciseAllNativeUI = process.argv.includes('--all-native-ui');
 const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI;
 const exerciseDelete = process.argv.includes('--delete-single');
+const exerciseDeleteBatch = process.argv.includes('--delete-batch');
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -218,6 +219,17 @@ async function check(profile, html) {
             await client.evaluate('AutoBackup2Backup.dispose()');
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui")&&!document.getElementById("ab2-library-dialog")'))throw new Error('Library dispose retained UI');
             report.libraryDisposed=true;save();
+        }
+        if(exerciseDeleteBatch && profile !== 'rewind-only') {
+            report.stage='owned-batch-delete';save();const exercise=require('../tests/browser-delete-batch.cjs');
+            report.batchDeleteStart=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
+            if(report.batchDeleteStart?.status!=='passed')throw Error('Owned batch deletion checks failed');save();
+            const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;
+            await client.send('Page.reload',{ignoreCache:true});
+            report.batchDeleteReloadLoaderId=await waitForNewDocument(client,previous,45);
+            await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Backup?.deleteImplicitBatch && !!window.SugarCube?.State && typeof JSON._real_stringify==="function"',45);
+            report.batchDeleteResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.batchDeleteStart)+')');
+            if(report.batchDeleteResume?.status!=='passed')throw Error('Owned batch deletion reload checks failed');save();
         }
         if(exerciseDelete && profile !== 'rewind-only') {
             report.stage='owned-single-delete';save();const exercise=require('../tests/browser-delete.cjs');

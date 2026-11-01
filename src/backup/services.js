@@ -83,6 +83,7 @@ function createBackupServices(host, mode) {
         query:(request,options)=>controlled('query-implicit',options,signal=>repo().query(request,{signal:signal})),
         pin:(request,options)=>controlled('pin-implicit',options,signal=>repo().pin(request,{signal:signal})),
         remove:(request,options)=>controlled('delete-implicit',options,signal=>repo().remove(request,{signal:signal})),
+        removeBatch:(request,options)=>controlled('delete-implicit-batch',options,signal=>repo().removeBatch(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{

@@ -381,3 +381,70 @@ test('deletion postcommit corruption is recovery pending and a shared payload st
     const s=deleteSetup(),post=await run(s,async function(){const saved=await repo.save(input);fault.afterDelete=()=>{fault.badReceipt=true;};return await repo.remove(deletionInput(saved.value));});
     assert.equal(post.code,'RECOVERY_PENDING');assert.equal(post.details.committed,true);
 });
+
+test('batch deletion freezes explicit intents and verifies all entries including idempotent repeats',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const items=[];for(let i=0;i<3;i++)items.push(deletionInput((await repo.save({...input,requestId:host.crypto.randomUUID()})).value));
+        const batch={items:items},original=copy(batch),pending=repo.removeBatch(batch);batch.items[1].expectedRevision=999;batch.items.pop();
+        const result=await pending,repeat=await repo.removeBatch(original);return {result,repeat,removeCalls,count:records.size};
+    });
+    assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.result.value.total,3);assert.equal(r.result.value.verifiedDeleted,3);
+    assert.equal(r.repeat.ok,true);assert.equal(r.repeat.value.outcomes.every(row=>row.result.value.alreadyDeleted),true);assert.equal(r.removeCalls,3);assert.equal(r.count,0);
+});
+
+test('batch deletion rejects duplicate, oversized and malformed requests before reading storage',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const saved=await repo.save(input),intent=deletionInput(saved.value);let reads=0;const original=driver.read;driver.read=async id=>{reads++;return original(id);};
+        const duplicate=await repo.removeBatch({items:[copy(intent),copy(intent)]}),oversized=await repo.removeBatch({items:Array.from({length:101},()=>copy(intent))}),empty=await repo.removeBatch({items:[]}),extra=await repo.removeBatch({items:[intent],all:true}),shared=await repo.removeBatch({items:[intent,intent]});
+        return {duplicate,oversized,empty,extra,shared,reads,removeCalls};
+    });
+    for(const key of ['duplicate','oversized','empty','extra'])assert.equal(r[key].code,'REQUEST_INVALID',key);
+    assert.equal(r.shared.code,'CODEC_UNSUPPORTED_TYPE');
+    assert.equal(r.reads,0);assert.equal(r.removeCalls,0);
+});
+
+test('batch preflight rejects a later pinned or corrupt source before deleting any entry',async()=>{
+    for(const kind of ['pin','corrupt']){
+        const e=deleteSetup();e.context.batchKind=kind;
+        const r=await run(e,async function(){
+            const first=await repo.save(input),second=await repo.save({...input,requestId:host.crypto.randomUUID()});let latter=second.value;
+            if(batchKind==='pin')latter=(await repo.pin({backupId:latter.backupId,expectedRevision:1,pinned:true})).value;
+            else records.get(latter.backupId).payload.text+='bad';
+            const result=await repo.removeBatch({items:[deletionInput(first.value),deletionInput(latter)]});return {result,removeCalls,count:records.size};
+        });
+        assert.equal(r.result.code,'BATCH_DELETE_REJECTED');assert.equal(r.result.details.index,1);assert.equal(r.result.details.summary.unattempted,2);assert.equal(r.removeCalls,0);assert.equal(r.count,2);
+    }
+});
+
+test('batch deletion stops on a concurrent later change and reports verified partial results',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const items=[];for(let i=0;i<3;i++)items.push(deletionInput((await repo.save({...input,requestId:host.crypto.randomUUID()})).value));
+        fault.afterDelete=()=>{if(removeCalls===1)records.get(items[1].backupId).record.revision++;};
+        const result=await repo.removeBatch({items:items});return {result,removeCalls,count:records.size};
+    });
+    assert.equal(r.result.code,'BATCH_DELETE_INCOMPLETE');assert.equal(r.result.details.cause,'WRITE_CONFLICT');
+    const s=r.result.details.summary;assert.equal(s.verifiedDeleted,1);assert.equal(s.failed,1);assert.equal(s.unattempted,1);assert.equal(s.outcomes.map(row=>row.status).join(','),'deleted,failed,unattempted');assert.equal(r.count,2);
+});
+
+test('batch cancellation preserves committed truth and leaves remaining intents unattempted',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const items=[];for(let i=0;i<3;i++)items.push(deletionInput((await repo.save({...input,requestId:host.crypto.randomUUID()})).value));
+        const pre=new TestAbortController();pre.abort();const cancelled=await repo.removeBatch({items:items},{signal:pre.signal});
+        const mid=new TestAbortController();fault.afterDelete=()=>mid.abort();const result=await repo.removeBatch({items:items},{signal:mid.signal});
+        fault.afterDelete=null;const last=new TestAbortController();fault.afterDelete=()=>{if(removeCalls===3)last.abort();};
+        const rest=await repo.removeBatch({items:items.slice(1)},{signal:last.signal});return {cancelled,result,rest,removeCalls};
+    });
+    assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.cancelled.details.summary.unattempted,3);
+    assert.equal(r.result.code,'CANCELLED');assert.equal(r.result.details.summary.verifiedDeleted,1);assert.equal(r.result.details.summary.unattempted,2);
+    assert.equal(r.result.details.summary.outcomes[0].result.warnings.some(w=>w.code==='CANCEL_AFTER_COMMIT'),true);
+    assert.equal(r.rest.ok,true);assert.equal(r.rest.warnings[0].code,'CANCEL_AFTER_COMMIT');assert.equal(r.removeCalls,3);
+});
+
+test('batch postcommit verification failure reports uncertainty and never advances to the next deletion',async()=>{
+    const e=deleteSetup(),r=await run(e,async function(){
+        const first=await repo.save(input),second=await repo.save({...input,requestId:host.crypto.randomUUID()});fault.afterDelete=()=>{fault.badReceipt=true;};
+        const result=await repo.removeBatch({items:[deletionInput(first.value),deletionInput(second.value)]});return {result,removeCalls,count:records.size};
+    });
+    assert.equal(r.result.code,'BATCH_DELETE_INCOMPLETE');const s=r.result.details.summary;
+    assert.equal(s.committedUnverified,1);assert.equal(s.verifiedDeleted,0);assert.equal(s.unattempted,1);assert.equal(s.outcomes[0].status,'committed-unverified');assert.equal(r.removeCalls,1);assert.equal(r.count,1);
+});
