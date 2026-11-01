@@ -28,6 +28,7 @@ const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec
 const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
 const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
+const exerciseSessionRestore = process.argv.includes('--session-restore');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -113,7 +114,7 @@ async function check(profile, html) {
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
         const downloadEvents=[];
-        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
+        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics||exerciseSessionRestore)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -154,6 +155,16 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseSessionRestore){
+            report.stage='session-restore';save();const exercise=require('../tests/browser-session-restore.cjs'),mode=process.argv.includes('--receipt-failure')?'receipt':'flow';
+            report.sessionRestore=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(mode)+')');
+            if(report.sessionRestore?.status!=='passed')throw Error('Protected session restoration failed');save();
+            const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});
+            report.restoreReloadLoaderId=await waitForNewDocument(client,previous,45);
+            await waitFor(client,'document.readyState==="complete" && !!(window.AutoBackup2Rewind||window.AutoBackup2Backup)?.prepareSessionRestore && typeof JSON._real_stringify==="function"',45);
+            report.sessionRestoreResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.sessionRestore)+','+JSON.stringify(mode)+')');
+            if(report.sessionRestoreResume?.status!=='passed')throw Error('Persistent recovery guard failed after reload');save();
+        }
         if(exerciseRestoreSemantics){
             report.stage='restore-semantics';save();const exercise=require('../tests/browser-restore-semantics.cjs');
             const bytes=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()));

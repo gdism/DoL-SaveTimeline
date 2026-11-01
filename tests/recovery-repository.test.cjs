@@ -9,7 +9,7 @@ function setup(){const e=engine();Object.assign(e.context,{testCrypto:webcrypto,
  var driver={stage:async(c,j,signal)=>{if(signal?.aborted)throw Object.assign(Error('cancel'),{code:'CANCELLED'});if(fault.quota)throw Object.assign(Error('quota'),{name:'QuotaExceededError'});
  if(copies.has(c.operationId)){if(copies.get(c.operationId).recordSha256!==c.recordSha256||copies.get(c.operationId).wire!==c.wire)throw Object.assign(Error('conflict'),{code:'WRITE_CONFLICT'});return {existing:true};}
  copies.set(c.operationId,copy(c));jobs.set(c.operationId,copy(j));writes++;fault.afterStage?.();return {existing:false};},
- read:async id=>{const c=copy(copies.get(id)),j=copy(jobs.get(id));if(fault.corruptRead&&c)c.wire+=' ';return {copy:c,job:j};},job:async id=>copy(jobs.get(id)),
+ read:async id=>{const c=copy(copies.get(id)),j=copy(jobs.get(id));if(fault.corruptRead&&c)c.wire+=' ';return {copy:c,job:j};},job:async id=>{if(fault.badJobRead)throw Error('job read failed');return copy(jobs.get(id));},listJobs:async()=>[...jobs.values()].map(copy),
  publish:async(expected,next)=>{if(fault.failPublish)throw Error('publish failure');if(dataTools.stringify(jobs.get(next.operationId))!==dataTools.stringify(expected.job))throw Object.assign(Error('conflict'),{code:'WRITE_CONFLICT'});jobs.set(next.operationId,copy(next));fault.afterPublish?.();}};
  var repo=createRecoveryRepository(host,driver,snapshots,'rewind');
  var request={operationId:host.crypto.randomUUID(),source:{ownerId:host.crypto.randomUUID(),sourceInstanceId:host.crypto.randomUUID(),generation:1,revision:0,namespace:host.Config.saves.id,gameVersion:'fixed',engineVersion:'fixed',identity:'observed-source-unbound'},capturedAt:'2026-11-02T00:00:00.000Z',wire:snapshots.capture().value.wire};`);
@@ -40,4 +40,17 @@ test('corrupt job receipts are rejected and staged requests can be explicitly co
  const e=setup(),r=await run(e,async function(){fault.failPublish=true;const staged=await repo.save(request);fault.failPublish=false;const resumed=await repo.save(request);
   jobs.get(request.operationId).revision=9;const corrupt=await repo.read(request.operationId),diagnostic=await repo.inspect(request.operationId);return {staged,resumed,corrupt,diagnostic,writes};});
  assert.equal(r.staged.code,'RECOVERY_PENDING');assert.equal(r.resumed.ok,true);assert.equal(r.resumed.value.existing,true);assert.equal(r.corrupt.ok,false);assert.equal(r.diagnostic.ok,false);assert.equal(r.writes,1);
+});
+
+test('durable application arms against a verified copy and publishes a bound result receipt without changing copy bytes',async()=>{
+ for(const outcome of ['applied','refused','compensated','pending']){const e=setup();e.context.outcome=outcome;const r=await run(e,async function(){await repo.save(request);const original=copies.get(request.operationId).wire,target='b'.repeat(64),armed=await repo.arm(request.operationId,target),pending=await repo.pending(request.source.namespace);
+  const result=await repo.settle(request.operationId,target,outcome,{code:'TEST_FAILURE',reason:'controlled test'}),read=await repo.read(request.operationId),after=await repo.pending(request.source.namespace),reuse=await repo.arm(request.operationId,target);
+  return {armed,pending,result,read,after,reuse,unchanged:original===copies.get(request.operationId).wire};});
+  assert.equal(r.armed.ok,true,JSON.stringify(r.armed));assert.equal(r.pending.value.pending.length,1);assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.result.value.receiptVerified,true);assert.equal(r.read.value.usable,true);assert.equal(r.unchanged,true);assert.equal(r.after.value.pending.length,outcome==='pending'?1:0);assert.equal(r.reuse.code,'OPERATION_INVALID');
+ }
+});
+test('application request binding, corrupt receipts and an unverified arm cannot pretend that no modification is pending',async()=>{
+ const e=setup(),r=await run(e,async function(){await repo.save(request);const target='b'.repeat(64);fault.badJobRead=true;const armed=await repo.arm(request.operationId,target);fault.badJobRead=false;
+  const pending=await repo.pending(request.source.namespace),foreign=await repo.settle(request.operationId,'c'.repeat(64),'applied');jobs.get(request.operationId).application.targetSha256='d'.repeat(64);const corrupt=await repo.pending(request.source.namespace);return {armed,pending,foreign,corrupt};});
+ assert.equal(r.armed.code,'RECOVERY_PENDING');assert.equal(r.armed.details.committed,true);assert.equal(r.pending.value.pending.length,1);assert.equal(r.foreign.code,'WRITE_CONFLICT');assert.equal(r.corrupt.code,'HASH_MISMATCH');
 });

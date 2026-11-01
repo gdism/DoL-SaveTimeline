@@ -61,8 +61,9 @@ function acquireOperationSession(host,moduleName){
                 });}
                 catch(error){if(attempted&&!uncertain){fresh();revision++;uncertain={operationId:ticket.operationId,reason:error.message,owner:owner};}return failure(attempted?'RECOVERY_PENDING':options?.signal?.aborted?'CANCELLED':'OPERATION_LOCK_FAILED','apply-operation',{operationId:ticket?.operationId,applicationAttempted:attempted,reason:error.message});}
             }
+            function markUncertain(ticket,reason){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||uncertain&&uncertain.operationId!==ticket.operationId)return failure('OPERATION_INVALID','mark-recovery-pending');entry.done=true;uncertain={operationId:ticket.operationId,reason:String(reason||'Recovery outcome unverified'),owner:owner};return failure('RECOVERY_PENDING','mark-recovery-pending',{operationId:ticket.operationId});}
             function cancel(ticket){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||entry.done)return failure('OPERATION_INVALID','cancel-operation');entry.done=true;return ok({cancelled:true,operationId:ticket.operationId});}
-            return Object.freeze({inspect:inspect,prepare:prepare,check:check,apply:apply,cancel:cancel,dispose:function(){disposed=true;owners.delete(owner);if(!owners.size)host.jQuery?.(doc).off('.ab2Operation');}});
+            return Object.freeze({inspect:inspect,prepare:prepare,check:check,apply:apply,cancel:cancel,markUncertain:markUncertain,dispose:function(){disposed=true;owners.delete(owner);if(!owners.size)host.jQuery?.(doc).off('.ab2Operation');}});
         }
         manager=Object.freeze({version:1,acquire:acquire});Object.defineProperty(doc,key,{value:manager,configurable:true});
     }

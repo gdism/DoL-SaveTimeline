@@ -53,3 +53,9 @@ test('cancelling an owned preparation revokes that ticket without invalidating a
   return {foreign,own,revoked:a.check(x.value.ticket),peer:b.check(y.value.ticket)};});
  assert.equal(r.foreign.code,'OPERATION_INVALID');assert.equal(r.own.ok,true);assert.equal(r.revoked.code,'OPERATION_INVALID');assert.equal(r.peer.ok,true);
 });
+
+test('only an owned operation can retain uncertainty after its synchronous work or receipt failure',async()=>{
+ const e=setup(),r=await e.run(async function(){const ticket=a.prepare('restore-current').value.ticket;const foreign=b.markUncertain(ticket,'foreign');await a.apply(ticket,'s',()=> 's',()=>true);
+  const pending=a.markUncertain(ticket,'receipt failed'),blocked=b.prepare('restore-current');return {foreign,pending,blocked};});
+ assert.equal(r.foreign.code,'OPERATION_INVALID');assert.equal(r.pending.code,'RECOVERY_PENDING');assert.equal(r.blocked.code,'RECOVERY_PENDING');
+});

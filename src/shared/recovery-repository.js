@@ -12,10 +12,24 @@ function createRecoveryRepository(host,store,snapshotCodec,moduleName){
     }
     function iso(value){if(typeof value!=='string'||!Number.isFinite(Date.parse(value))||new Date(value).toISOString()!==value)issue('SCHEMA_UNSUPPORTED','Canonical recovery timestamp required');return value;}
     function metadata(copy){return Object.fromEntries(Object.entries(copy).filter(([key])=>!['wire','recordSha256'].includes(key)));}
+    const applicationPhases=['application-armed','application-applied','application-refused','application-compensated','recovery-pending'];
     async function validateJob(job){
         if(!job)issue('RECOVERY_PENDING','Recovery job missing');
-        const v=clone(job),fields=['schemaVersion','module','operationId','copySha256','copyRecordSha256','phase','revision','createdAt','jobSha256'];
-        if(!keys(v,fields)||v.schemaVersion!==1||v.module!==moduleName||!['safety-staged','safety-ready'].includes(v.phase)||v.revision!==(v.phase==='safety-staged'?1:2)||typeof v.copySha256!=='string'||!digest.test(v.copySha256)||typeof v.copyRecordSha256!=='string'||!digest.test(v.copyRecordSha256))issue('SCHEMA_UNSUPPORTED','Invalid recovery job');
+        const v=clone(job),application=applicationPhases.includes(v.phase),fields=['schemaVersion','module','operationId','copySha256','copyRecordSha256','phase','revision','createdAt','jobSha256'];
+        if(application)fields.push('application');
+        if(!keys(v,fields)||v.schemaVersion!==1||v.module!==moduleName||!['safety-staged','safety-ready',...applicationPhases].includes(v.phase)||v.revision!==(v.phase==='safety-staged'?1:v.phase==='safety-ready'?2:v.phase==='application-armed'?3:4)||typeof v.copySha256!=='string'||!digest.test(v.copySha256)||typeof v.copyRecordSha256!=='string'||!digest.test(v.copyRecordSha256))issue('SCHEMA_UNSUPPORTED','Invalid recovery job');
+        if(application){
+            const a=v.application;
+            if(!keys(a,['namespace','targetSha256','armedAt','completedAt','resultSha256','failure'])||typeof a.namespace!=='string'||!a.namespace||a.namespace.length>128||typeof a.targetSha256!=='string'||!digest.test(a.targetSha256))issue('SCHEMA_UNSUPPORTED','Invalid recovery application');
+            iso(a.armedAt);
+            if(v.phase==='application-armed'){if(a.completedAt!==null||a.resultSha256!==null||a.failure!==null)issue('SCHEMA_UNSUPPORTED','Armed application cannot claim a result');}
+            else {
+                iso(a.completedAt);
+                if(a.resultSha256!==null&&(typeof a.resultSha256!=='string'||!digest.test(a.resultSha256)))issue('SCHEMA_UNSUPPORTED','Invalid application result');
+                if(a.failure!==null&&(!keys(a.failure,['code','reason'])||typeof a.failure.code!=='string'||!/^[A-Z0-9_]{1,80}$/.test(a.failure.code)||typeof a.failure.reason!=='string'||a.failure.reason.length>1000))issue('SCHEMA_UNSUPPORTED','Invalid application failure');
+                if(v.phase==='application-applied'&&(a.resultSha256!==a.targetSha256||a.failure!==null)||v.phase==='application-compensated'&&(!a.failure||a.resultSha256!==v.copySha256)||['application-refused','recovery-pending'].includes(v.phase)&&(!a.failure||a.resultSha256!==null))issue('SCHEMA_UNSUPPORTED','Application outcome binding mismatch');
+            }
+        }
         id(v.operationId);iso(v.createdAt);const {jobSha256,...body}=v;if(typeof jobSha256!=='string'||await hash(body)!==jobSha256)issue('HASH_MISMATCH','Recovery job checksum mismatch');return v;
     }
     async function validate(bundle){
@@ -28,7 +42,8 @@ function createRecoveryRepository(host,store,snapshotCodec,moduleName){
         if(decoded.value.environment.namespace!==copy.source.namespace||decoded.value.environment.gameVersion!==copy.source.gameVersion||decoded.value.environment.engineVersion!==copy.source.engineVersion)issue('WRITE_CONFLICT','Recovery copy source versions differ');
         const job=await validateJob(bundle.job);
         if(job.operationId!==copy.operationId||job.copySha256!==copy.payloadSha256||job.copyRecordSha256!==copy.recordSha256||job.createdAt!==copy.capturedAt)issue('WRITE_CONFLICT','Recovery job/copy binding mismatch');
-        return {copy:copy,job:job,usable:job.phase==='safety-ready',decoded:decoded.value};
+        if(job.application&&job.application.namespace!==copy.source.namespace)issue('WRITE_CONFLICT','Application namespace differs from its protection copy');
+        return {copy:copy,job:job,usable:job.phase!=='safety-staged',decoded:decoded.value};
     }
     function fail(error,phase,operationId,committed){return failure(committed?'RECOVERY_PENDING':error.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof error.code==='string'?error.code:'RECOVERY_STORAGE_FAILED',phase,{operationId:operationId||null,committed:!!committed,cause:error.code||error.name,reason:error.message});}
     async function save(request,options){
@@ -47,6 +62,7 @@ function createRecoveryRepository(host,store,snapshotCodec,moduleName){
             const staged=await store.stage(copy,job,signal);committed=true;
             let verified=await validate(await store.read(operationId));
             if(verified.copy.recordSha256!==copy.recordSha256||verified.copy.wire!==wire)issue('WRITE_CONFLICT','Recovery copy changed after write');
+            if(applicationPhases.includes(verified.job.phase))issue('OPERATION_INVALID','A used recovery operation cannot be prepared again');
             if(!verified.usable){
                 const {jobSha256,...body}=verified.job;job=Object.assign({},body,{phase:'safety-ready',revision:2});job.jobSha256=await hash(job);
                 await store.publish({copy:verified.copy,job:verified.job},job);verified=await validate(await store.read(operationId));
@@ -57,5 +73,34 @@ function createRecoveryRepository(host,store,snapshotCodec,moduleName){
     }
     async function read(operationId){try{id(operationId);const verified=await validate(await store.read(operationId));return ok(verified,verified.usable?[]:[{code:'RECOVERY_PENDING',reason:'Copy body verified but not published'}]);}catch(error){return fail(error,'read-recovery-copy',operationId,false);}}
     async function inspect(operationId){try{id(operationId);const job=await validateJob(await store.job(operationId));return ok({job:job,payloadRead:false});}catch(error){return fail(error,'inspect-recovery-job',operationId,false);}}
-    return Object.freeze({save:save,read:read,inspect:inspect});
+    async function arm(operationId,targetSha256){
+        let committed=false;
+        try{
+            id(operationId);if(typeof targetSha256!=='string'||!digest.test(targetSha256))issue('REQUEST_INVALID','Verified target SHA required');
+            const current=await validate(await store.read(operationId));if(current.job.phase!=='safety-ready')issue('OPERATION_INVALID','Recovery operation not ready for application');
+            const {jobSha256,...body}=current.job,next=Object.assign({},body,{phase:'application-armed',revision:3,application:{namespace:current.copy.source.namespace,targetSha256:targetSha256,armedAt:new Date().toISOString(),completedAt:null,resultSha256:null,failure:null}});
+            next.jobSha256=await hash(next);await store.publish({copy:current.copy,job:current.job},next);committed=true;
+            const verified=await validateJob(await store.job(operationId));if(verified.jobSha256!==next.jobSha256)issue('WRITE_CONFLICT','Application arm readback changed');
+            return ok({job:verified,copy:current.copy,decoded:current.decoded});
+        }catch(error){return fail(error,'arm-recovery-application',operationId,committed);}
+    }
+    async function settle(operationId,targetSha256,outcome,problem){
+        let committed=false;
+        try{
+            id(operationId);if(!['applied','refused','compensated','pending'].includes(outcome))issue('REQUEST_INVALID','Explicit recovery outcome required');
+            const current=await validate(await store.read(operationId)),job=current.job;
+            if(job.phase!=='application-armed'||job.application.targetSha256!==targetSha256)issue('WRITE_CONFLICT','Application outcome belongs to another request');
+            const {jobSha256,...body}=job,next=Object.assign({},body,{phase:outcome==='pending'?'recovery-pending':'application-'+outcome,revision:4,
+                application:Object.assign({},job.application,{completedAt:new Date().toISOString(),resultSha256:outcome==='applied'?targetSha256:outcome==='compensated'?job.copySha256:null,
+                    failure:outcome==='applied'?null:{code:problem?.code||'APPLICATION_FAILED',reason:String(problem?.reason||'Recovery application did not complete').slice(0,1000).replace(/\(revive:/g,'[revival:').replace(/@@revive@@/g,'[revival]')}})});
+            next.jobSha256=await hash(next);await validateJob(next);await store.publish({copy:current.copy,job:job},next);committed=true;
+            const verified=await validateJob(await store.job(operationId));if(verified.jobSha256!==next.jobSha256)issue('WRITE_CONFLICT','Application outcome readback changed');
+            return ok({job:verified,receiptVerified:true});
+        }catch(error){return fail(error,'settle-recovery-application',operationId,committed);}
+    }
+    async function pending(namespace){
+        try{const rows=await store.listJobs(),pending=[];for(const row of rows){const job=await validateJob(row);if(['application-armed','recovery-pending'].includes(job.phase)&&job.application.namespace===namespace)pending.push({operationId:job.operationId,phase:job.phase,module:moduleName,jobSha256:job.jobSha256});}return ok({pending:pending,payloadRead:false});}
+        catch(error){return fail(error,'inspect-pending-recovery',null,false);}
+    }
+    return Object.freeze({save:save,read:read,inspect:inspect,arm:arm,settle:settle,pending:pending});
 }

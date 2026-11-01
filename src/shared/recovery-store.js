@@ -40,5 +40,8 @@ function createRecoveryStore(host,moduleName){
         if(!current.copy||!current.job||current.copy.wire!==expected.copy.wire||stringify(header(current.copy))!==stringify(header(expected.copy))||stringify(current.job)!==stringify(expected.job))throw error('WRITE_CONFLICT','Recovery data changed before publication');
         t.tx.objectStore('jobs').put(nextJob);t.done({published:true});
     }));}
-    return Object.freeze({name:name,read:read,job:job,stage:stage,publish:publish});
+    function listJobs(){return transaction('readonly',null,t=>{
+        const rows=[],request=t.tx.objectStore('jobs').openCursor();request.onsuccess=()=>{try{const cursor=request.result;if(!cursor){t.done(rows);return;}rows.push(cursor.value);cursor.continue();}catch(error){t.fail(error);}};
+    });}
+    return Object.freeze({name:name,read:read,job:job,stage:stage,publish:publish,listJobs:listJobs});
 }
