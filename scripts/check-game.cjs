@@ -29,6 +29,7 @@ const exerciseOperationCoordinator = process.argv.includes('--operation-coordina
 const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const exerciseSessionRestore = process.argv.includes('--session-restore');
+const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -114,7 +115,7 @@ async function check(profile, html) {
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
         const downloadEvents=[];
-        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics||exerciseSessionRestore)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
+        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics||exerciseSessionRestore||exerciseMomentDelta)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -155,6 +156,11 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseMomentDelta){
+            report.stage='moment-delta';save();const exercise=require('../tests/browser-moment-delta.cjs');
+            report.momentDelta=await client.evaluate('('+exercise.toString()+')()');
+            if(report.momentDelta?.status!=='passed')throw Error('Real moment delta checks failed');save();
+        }
         if(exerciseSessionRestore){
             report.stage='session-restore';save();const exercise=require('../tests/browser-session-restore.cjs'),mode=process.argv.includes('--receipt-failure')?'receipt':'flow';
             report.sessionRestore=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(mode)+')');

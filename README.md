@@ -16,6 +16,8 @@
 
 [受保护完整会话恢复](docs/P2-受保护完整会话恢复.md)新增prepareSessionRestore/applySessionRestore/inspectPendingRecovery，41项检查和最终三包实际恢复/继续/受新副本保护的撤回、K2变化拒绝、早期/末尾失败补偿、补偿及真实回执中止的不确定保留/重载与组合peer阻断通过。仅内部完整会话开发API，当前限审计版本/QC=1；普通.save/ZIP/槽位及玩家UI仍未整合，外部回调副作用不属State补偿。下一P3持久锚点+差分与每步记录，不等待整个M1/M2。
 
+[单步差分纯能力](docs/P3-单步差分纯能力.md)新增回溯模块createMomentDelta/applyMomentDelta，19项与三包实际13检查点/12差分全部中间结果逐字节重建通过。保留类型和属性插入顺序，纯处理不改当前状态、不打开库；有限健康样本capture约5.2—12.9ms、create约28.4—54ms，仅观察，不是持续性能验收。TimelineDB、自动记录、K3及分支/E09仍未实现。
+
 ## 当前可用
 
 三个最小程序提供 inspectGame / status / dispose。备份模块另提供 captureNativeSave({historyDepth:'all'})，只返回包含完整原生历史的 .save 文本；调用方必须明确选择范围，目前不代替产品默认值。

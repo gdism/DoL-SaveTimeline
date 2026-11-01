@@ -1,6 +1,7 @@
 function createRewindModule(adapter,host) {
     let disposed = false;
     const momentCodec=host?createMomentCodec(host):null;
+    const deltaCodec=host?createMomentDeltaCodec(host):null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
@@ -8,13 +9,15 @@ function createRewindModule(adapter,host) {
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p1-moment-codec', implemented: ['capability-inspection','explicit-single-moment-codec'] });
+            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-delta-codec', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
         captureMoment: function(){return disposed?failure('MODULE_DISPOSED','capture-moment'):momentCodec?momentCodec.capture():failure('ENGINE_UNSUPPORTED','capture-moment');},
         decodeMoment: function(wire){return disposed?failure('MODULE_DISPOSED','decode-moment'):momentCodec?momentCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-moment');},
+        createMomentDelta: function(baseWire,targetWire){return disposed?failure('MODULE_DISPOSED','create-moment-delta'):deltaCodec?deltaCodec.create(baseWire,targetWire):failure('ENGINE_UNSUPPORTED','create-moment-delta');},
+        applyMomentDelta: function(baseWire,deltaWire){return disposed?failure('MODULE_DISPOSED','apply-moment-delta'):deltaCodec?deltaCodec.apply(baseWire,deltaWire):failure('ENGINE_UNSUPPORTED','apply-moment-delta');},
         inspectCoordination: function(){const s=session();return s.ok?s.value.inspect():s;},
         captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session');},
         decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
