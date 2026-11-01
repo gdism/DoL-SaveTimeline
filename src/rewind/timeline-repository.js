@@ -1,0 +1,150 @@
+// Stage immutable data, verify its captured result, then publish the durable head.
+function createTimelineRepository(host,store){
+    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),maxChars=32*1024*1024;
+    const withoutHash=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='recordSha256'));
+    function cancelled(options){if(options?.signal?.aborted)schema.issue('Timeline operation cancelled','CANCELLED');if(options?.live&&!options.live())schema.issue('Timeline writer no longer active','OPERATION_INVALID');}
+    function fail(error,phase,nodeId,committed,published){return failure(error.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof error.code==='string'?error.code:'TIMELINE_STORAGE_FAILED',phase,{nodeId:nodeId||null,committed:!!committed,publicationCommitted:!!published,verified:false,reason:error.message});}
+    function capCheck(context,cap){
+        if(context.branch.writerId!==cap.writerId||context.writer.writerId!==cap.writerId||context.writer.ownerId!==cap.ownerId||context.writer.leaseSha256!==cap.leaseSha256||context.branch.status!=='open'||context.writer.status!=='active')schema.issue('Timeline writer capability is not current','WRITE_CONFLICT');
+    }
+    async function context(input,current){
+        if(!input?.profile||!input.branch||!input.writer)schema.issue('Timeline source metadata incomplete','RECOVERY_PENDING');
+        const profile=await schema.check('profile',input.profile),branch=await schema.check('branch',input.branch),writer=await schema.check('writer',input.writer);schema.context(profile,branch,writer,!!current);return {profile:profile,branch:branch,writer:writer};
+    }
+    async function bundle(input,body,requireVerified){
+        if(!input?.node||!input.job)schema.issue('Timeline node/header receipt missing','NODE_UNAVAILABLE');
+        const ctx=await context(input,false),node=await schema.check('node',input.node),job=await schema.check('job',input.job);schema.bindNode(node,job,ctx.profile,ctx.branch,ctx.writer);
+        if(requireVerified&&job.phase!=='verified')schema.issue('Timeline node committed but not published','NODE_NOT_VERIFIED');
+        const result=Object.assign(ctx,{node:node,job:job});
+        if(body){
+            const payload=input.payload;if(!payload||Object.keys(payload).length!==4||payload.nodeId!==node.nodeId||payload.payloadSha256!==node.payloadSha256||payload.payloadBytes!==node.payloadBytes||typeof payload.wire!=='string'||payload.wire.length>maxChars)schema.issue('Timeline payload record missing or malformed','HASH_MISMATCH');
+            const encoded=bytes.bytes(payload.wire);if(encoded.length!==node.payloadBytes||await bytes.sha256(encoded)!==node.payloadSha256)schema.issue('Timeline payload checksum mismatch','HASH_MISMATCH');result.payload=payload;
+        }
+        return result;
+    }
+    async function readSource(ids,options){return context(await store.readSource(ids,options?.signal),true);}
+    async function load(nodeId,body,requireVerified,options){schema.id(nodeId);return bundle(await store.readNode(nodeId,body,options?.signal),body,requireVerified);}
+    async function initialize(request,capability,options){
+        let committed=false;
+        try{
+            const frozen=schema.clone(request),cap=schema.clone(capability);cancelled(options);
+            const profile=await schema.seal(frozen.profile),branch=await schema.seal(frozen.branch),writer=await schema.seal(frozen.writer),records=await context({profile:profile,branch:branch,writer:writer},true);capCheck(records,cap);
+            if(branch.parentBranchId!==null||branch.forkNodeId!==null||branch.headNodeId!==null||branch.headSeq!==0||branch.pendingNodeId!==null||branch.revision!==0||writer.epoch!==1||writer.revision!==1||profile.createdAt!==branch.createdAt||profile.createdAt!==writer.createdAt||new Set([profile.profileId,branch.branchId,writer.writerId]).size!==3)schema.issue('New sources must begin as independent unbound roots');
+            cancelled(options);const staged=await store.initialize(records,cap,options?.signal,options?.live);committed=true;
+            const verified=await readSource({profileId:profile.profileId,branchId:branch.branchId,writerId:writer.writerId},options);if(verified.profile.recordSha256!==profile.recordSha256||verified.branch.recordSha256!==branch.recordSha256||verified.writer.recordSha256!==writer.recordSha256)schema.issue('Timeline initialization readback changed','WRITE_CONFLICT');
+            return ok({context:verified,committed:true,verified:true,existing:staged.existing});
+        }catch(error){return fail(error,'initialize-timeline-source',null,committed,false);}
+    }
+    function freezeRequest(request){
+        const names=['nodeId','profileId','branchId','writerId','parentNodeId','seq','capturedAt','source','capture','forceAnchor','momentWire','baseWire'],descriptors=Object.getOwnPropertyDescriptors(request||{});
+        if(Object.keys(descriptors).length!==names.length||Object.keys(descriptors).some(key=>!names.includes(key))||Object.values(descriptors).some(d=>d.get||d.set))schema.issue('Explicit frozen timeline capture required','REQUEST_INVALID');
+        const {momentWire,baseWire,...metadata}=request,copy=schema.clone(metadata);
+        if(typeof momentWire!=='string'||momentWire.length>maxChars||!(baseWire===null||typeof baseWire==='string'&&baseWire.length<=maxChars)||typeof copy.forceAnchor!=='boolean')schema.issue('Frozen complete moment strings required','REQUEST_INVALID');
+        return Object.assign(copy,{momentWire:momentWire,baseWire:baseWire});
+    }
+    async function prepare(request,capability,options){
+        try{
+            const frozen=freezeRequest(request),cap=schema.clone(capability);cancelled(options);
+            const decoded=moments.decode(frozen.momentWire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);
+            const ctx=await readSource(frozen,options);capCheck(ctx,cap);if(!schema.sameSource(frozen.source,ctx.writer.source))schema.issue('Capture belongs to another source epoch','SOURCE_CHANGED');
+            const kind=frozen.parentNodeId===null||frozen.forceAnchor?'anchor':'delta',parent=frozen.parentNodeId===null?null:await load(frozen.parentNodeId,kind==='delta',true,options);
+            if(parent){if(typeof frozen.baseWire!=='string'||await schema.hash(frozen.baseWire)!==parent.node.resultSha256)schema.issue('Frozen parent result does not match its durable identity','DEPENDENCY_INVALID');}
+            else if(frozen.baseWire!==null)schema.issue('Root anchor cannot have a hidden base','DEPENDENCY_INVALID');
+            let wire=frozen.momentWire;
+            if(kind==='delta'){const encoded=deltas.create(frozen.baseWire,frozen.momentWire);if(!encoded.ok)schema.issue(encoded.details?.reason||encoded.code,encoded.code);wire=encoded.value.wire;}
+            const encoded=bytes.bytes(wire),payloadSha256=await bytes.sha256(encoded),resultSha256=await schema.hash(frozen.momentWire);
+            const node=await schema.seal({schemaVersion:1,nodeId:frozen.nodeId,profileId:frozen.profileId,branchId:frozen.branchId,writerId:frozen.writerId,parentNodeId:frozen.parentNodeId,seq:frozen.seq,kind:kind,
+                anchorNodeId:kind==='anchor'?frozen.nodeId:parent.node.anchorNodeId,depth:kind==='anchor'?0:parent.node.depth+1,baseResultSha256:parent?parent.node.resultSha256:null,resultSha256:resultSha256,
+                payloadFormat:kind==='anchor'?'ab2-typed-moment-v1':deltas.format,payloadSha256:payloadSha256,payloadBytes:encoded.length,capturedAt:frozen.capturedAt,source:frozen.source,capture:frozen.capture});
+            await schema.check('node',node);if(parent)schema.parent(node,parent.node,ctx.branch);
+            const payload={nodeId:node.nodeId,wire:wire,payloadSha256:payloadSha256,payloadBytes:encoded.length},job=await schema.seal({schemaVersion:1,nodeId:node.nodeId,nodeRecordSha256:node.recordSha256,payloadSha256:payloadSha256,resultSha256:resultSha256,phase:'committed-unverified',revision:1,createdAt:node.capturedAt,verifiedAt:null});
+            await schema.check('job',job);cancelled(options);return ok({node:node,payload:payload,job:job,parent:parent?{node:parent.node,job:parent.job,...(parent.payload?{payload:parent.payload}:{})}:null,baseWire:frozen.baseWire,resultWire:frozen.momentWire});
+        }catch(error){return fail(error,'prepare-timeline-node',request?.nodeId,false,false);}
+    }
+    async function verifyCaptured(value,prepared){
+        if(value.node.recordSha256!==prepared.node.recordSha256||value.payload.wire!==prepared.payload.wire)schema.issue('Stored timeline capture differs from the frozen request','WRITE_CONFLICT');
+        let wire=value.payload.wire;
+        if(value.node.kind==='delta'){
+            if(await schema.hash(prepared.baseWire)!==value.node.baseResultSha256)schema.issue('Captured base checksum changed','DEPENDENCY_INVALID');
+            const result=deltas.apply(prepared.baseWire,wire);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;
+        }
+        const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);
+        if(wire!==prepared.resultWire||await schema.hash(wire)!==value.node.resultSha256)schema.issue('Stored timeline delta did not reconstruct its exact captured result','HASH_MISMATCH');
+    }
+    function receipt(value,existing){return {nodeId:value.node.nodeId,profileId:value.node.profileId,branchId:value.node.branchId,writerId:value.node.writerId,seq:value.node.seq,kind:value.node.kind,
+        anchorNodeId:value.node.anchorNodeId,depth:value.node.depth,resultSha256:value.node.resultSha256,payloadSha256:value.node.payloadSha256,payloadBytes:value.node.payloadBytes,
+        committed:true,verified:true,dependencyClosureVerifiedAtCommit:true,existing:!!existing,durableHeadNodeId:value.branch.headNodeId,headRevision:value.branch.headRevision,identity:'observed-source-unbound'};}
+    async function commit(prepared,capability,options){
+        let committed=false,published=false;
+        try{
+            const cap=schema.clone(capability);cancelled(options);const expected=await readSource(prepared.node,options);capCheck(expected,cap);
+            const pendingBranch=await schema.seal(Object.assign(withoutHash(expected.branch),{pendingNodeId:prepared.node.nodeId,revision:expected.branch.revision+1}));await schema.check('branch',pendingBranch);
+            cancelled(options);const staged=await store.stage(expected,prepared.node,prepared.payload,prepared.job,pendingBranch,prepared.parent,cap,options?.signal,options?.live);committed=true;
+            // Once the body commits, read it even if cancellation/disposal arrived; report real committed facts.
+            let verified=await load(prepared.node.nodeId,true,false,null);published=verified.job.phase==='verified';
+            if(verified.node.kind==='delta'){
+                const parent=await reconstruct(verified.node.parentNodeId,{signal:options?.signal,live:options?.live,traceLimit:0});
+                if(!parent.ok)schema.issue('Stored parent dependency closure unavailable: '+parent.details?.reason,parent.code);
+                if(parent.value.wire!==prepared.baseWire||parent.value.resultSha256!==verified.node.baseResultSha256)schema.issue('Stored parent closure differs from the frozen capture base','DEPENDENCY_INVALID');
+            }
+            await verifyCaptured(verified,prepared);
+            if(!published){
+                cancelled(options);const nextBranch=await schema.seal(Object.assign(withoutHash(verified.branch),{pendingNodeId:null,headNodeId:verified.node.nodeId,headSeq:verified.node.seq,headResultSha256:verified.node.resultSha256,headRevision:verified.branch.headRevision+1,revision:verified.branch.revision+1}));
+                const nextJob=await schema.seal(Object.assign(withoutHash(verified.job),{phase:'verified',revision:2,verifiedAt:new Date().toISOString()}));await schema.check('branch',nextBranch);await schema.check('job',nextJob);
+                cancelled(options);await store.publish({profile:verified.profile,branch:verified.branch,writer:verified.writer},verified,nextBranch,nextJob,prepared.parent,cap,options?.signal,options?.live);published=true;
+                verified=await load(prepared.node.nodeId,true,true,null);await verifyCaptured(verified,prepared);
+            }
+            return ok(receipt(verified,staged.existing),options?.signal?.aborted?[{code:'CANCEL_AFTER_PUBLISH',reason:'Timeline node already published and independently verified'}]:[]);
+        }catch(error){return fail(error,'commit-timeline-node',prepared?.node?.nodeId,committed,published);}
+    }
+    async function inspect(nodeId,options){try{const value=await load(nodeId,false,false,options);return ok({node:value.node,job:value.job,committed:true,verifiedAtCommit:value.job.phase==='verified',payloadRead:false,identity:'observed-source-unbound'});}catch(error){return fail(error,'inspect-timeline-node',nodeId,false,false);}}
+    async function reconstruct(nodeId,options){
+        let reads=0;const trace=[],traceLimit=options?.traceLimit??1000;
+        try{
+            if(!Number.isSafeInteger(traceLimit)||traceLimit<0||traceLimit>10000)schema.issue('Invalid diagnostic trace limit','REQUEST_INVALID');
+            cancelled(options);const target=await load(nodeId,false,true,options),wanted=target.node;reads++;
+            if(wanted.source.namespace!==host.Config?.saves?.id||wanted.source.gameVersion!==(host.StartConfig?.version||null)||wanted.source.engineVersion!==(host.engineVersion||null))schema.issue('Timeline codec environment differs','ENVIRONMENT_MISMATCH');
+            const anchor=await load(wanted.anchorNodeId,false,true,options);reads++;
+            if(anchor.node.kind!=='anchor'||anchor.node.profileId!==wanted.profileId)schema.issue('Declared independent anchor invalid','DEPENDENCY_INVALID');
+            const segments=[{branch:target.branch,toSeq:wanted.seq,lastNodeId:wanted.nodeId}],seen=new Set();let current=target;
+            while(current.branch.branchId!==anchor.node.branchId){
+                cancelled(options);if(seen.has(current.branch.branchId)||!current.branch.parentBranchId||!current.branch.forkNodeId)schema.issue('Branch ancestor cycle or missing fork','DEPENDENCY_INVALID');seen.add(current.branch.branchId);
+                const fork=await load(current.branch.forkNodeId,false,true,options);reads++;
+                if(fork.node.profileId!==wanted.profileId||fork.node.branchId!==current.branch.parentBranchId)schema.issue('Fork belongs to another profile/branch','DEPENDENCY_INVALID');
+                segments.push({branch:fork.branch,toSeq:fork.node.seq,lastNodeId:fork.node.nodeId});current=fork;
+            }
+            segments.reverse();if(segments[0].toSeq<anchor.node.seq)schema.issue('Anchor follows the selected target','DEPENDENCY_INVALID');
+            let value=await load(anchor.node.nodeId,true,true,options);reads++;
+            if(value.node.recordSha256!==anchor.node.recordSha256)schema.issue('Anchor changed during reconstruction','WRITE_CONFLICT');
+            let wire=value.payload.wire,previous=value.node,bodyReads=1;const first=moments.decode(wire);if(!first.ok)schema.issue(first.details?.reason||first.code,first.code);
+            if(await schema.hash(wire)!==previous.resultSha256)schema.issue('Anchor result checksum mismatch','HASH_MISMATCH');
+            function observe(node,via){if(trace.length<traceLimit)trace.push({nodeId:node.nodeId,kind:node.kind,seq:node.seq,via:via,storage:store.storage,resultSha256:node.resultSha256});}
+            observe(previous,'node-id');
+            for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
+                const segment=segments[segmentIndex],from=segmentIndex===0?previous.seq+1:1;
+                for(let seq=from;seq<=segment.toSeq;seq++){
+                    cancelled(options);value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);reads++;bodyReads++;
+                    if(value.node.branchId!==segment.branch.branchId||value.node.seq!==seq||value.node.kind!=='delta'||value.node.anchorNodeId!==wanted.anchorNodeId)schema.issue('Indexed delta interval or anchor differs','DEPENDENCY_INVALID');
+                    schema.parent(value.node,previous,value.branch);
+                    const applied=deltas.apply(wire,value.payload.wire);if(!applied.ok)schema.issue(applied.details?.reason||applied.code,applied.code);
+                    wire=applied.value.wire;if(await schema.hash(wire)!==value.node.resultSha256)schema.issue('Delta result checksum mismatch','HASH_MISMATCH');previous=value.node;observe(previous,'branch-seq-index');
+                }
+                if(previous.nodeId!==segment.lastNodeId)schema.issue('Indexed branch interval ended at another node','DEPENDENCY_INVALID');
+            }
+            if(previous.nodeId!==wanted.nodeId||previous.recordSha256!==wanted.recordSha256||await schema.hash(wire)!==wanted.resultSha256)schema.issue('Target changed during reconstruction','WRITE_CONFLICT');
+            const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);cancelled(options);
+            return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,metadataAndBodyReads:reads,bodyReads:bodyReads,trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:false,identity:'observed-source-unbound'});
+        }catch(error){const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{metadataAndBodyReads:reads,trace:trace,cacheUsed:false});return result;}
+    }
+    async function close(ids,capability,options){
+        let committed=false;
+        try{
+            const cap=schema.clone(capability),expected=await readSource(ids,options);
+            if(expected.branch.status==='closed'&&expected.writer.status==='closed'&&expected.writer.ownerId===cap.ownerId&&expected.writer.leaseSha256===cap.leaseSha256)return ok({closed:true,existing:true});
+            capCheck(expected,cap);const branch=await schema.seal(Object.assign(withoutHash(expected.branch),{status:'closed',revision:expected.branch.revision+1})),writer=await schema.seal(Object.assign(withoutHash(expected.writer),{status:'closed',revision:expected.writer.revision+1}));
+            await store.close(expected,branch,writer,cap,options?.signal);committed=true;const verified=await readSource(ids,null);
+            if(verified.branch.recordSha256!==branch.recordSha256||verified.writer.recordSha256!==writer.recordSha256)schema.issue('Writer close readback changed','WRITE_CONFLICT');return ok({closed:true,committed:true,pendingNodeId:verified.branch.pendingNodeId});
+        }catch(error){return fail(error,'close-timeline-writer',null,committed,false);}
+    }
+    return Object.freeze({initialize:initialize,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource});
+}

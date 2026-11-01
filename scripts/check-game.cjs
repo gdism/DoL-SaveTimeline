@@ -30,6 +30,7 @@ const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const exerciseSessionRestore = process.argv.includes('--session-restore');
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
+const exerciseTimeline = process.argv.includes('--timeline');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -115,7 +116,7 @@ async function check(profile, html) {
         if(pages.length!==1)throw new Error('Owned target not unique');
         report.targetId=pages[0].id;
         const downloadEvents=[];
-        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics||exerciseSessionRestore||exerciseMomentDelta)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
+        client=await connect(endpoint,(exerciseRecoverySafety||exerciseRestoreSemantics||exerciseSessionRestore||exerciseMomentDelta||exerciseTimeline)?60000:15000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},pages[0].id);
         await client.send('Page.enable');
         report.stage='game-ready';save();
         await waitFor(client,"document.readyState==='complete' && !!window.SugarCube?.State && !!window.modUtils",45);
@@ -156,6 +157,42 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseTimeline){
+            report.stage='timeline';save();const exercise=require('../tests/browser-timeline.cjs');
+            report.timeline=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
+            if(report.timeline?.status!=='passed')throw Error('Explicit persistent timeline checks failed');save();
+            if(report.timeline.restartRequired){
+                report.stage='timeline-process-restart';report.timelineRestart={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
+                try{await client.send('Browser.close');}catch(_){}client.close();client=null;
+                let closed=await exitObserved(browser,3000);if(!closed){browser.kill();closed=await exitObserved(browser,3000);}
+                report.timelineRestart.oldProcessClosed=closed;let endpointGone=false;
+                for(let i=0;i<30;i++){try{await targets(endpoint,600);}catch(_){endpointGone=true;break;}await pause(100);}
+                report.timelineRestart.oldEndpointGone=endpointGone;save();
+                if(!closed||!endpointGone){record.cleanupUncertain=true;throw Error('Owned old process/endpoint closure unverified; restart refused');}
+                // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
+                if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report.timelineRestart.oldMarkerPreserved=true;}
+                browser=spawn(browserFile,[
+                    '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
+                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+                    '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
+                ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});
+                for(let i=0;i<100&&!fs.existsSync(active)&&!spawnError;i++)await pause(100);
+                if(spawnError||!fs.existsSync(active))throw spawnError||Error('Owned browser restart failed');
+                const restartPort=fs.readFileSync(active,'utf8').split('\n')[0];if(!/^\d+$/.test(restartPort))throw Error('New owned endpoint invalid');
+                endpoint='http://127.0.0.1:'+restartPort;let restartedPages=[];
+                for(let i=0;i<50;i++){restartedPages=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);if(restartedPages.length===1)break;await pause(100);}
+                if(restartedPages.length!==1)throw Error('Owned restarted target not unique');
+                report.timelineRestart.newProcessPid=browser.pid;report.timelineRestart.newTargetId=restartedPages[0].id;
+                client=await connect(endpoint,60000,()=>{},restartedPages[0].id);await client.send('Page.enable');
+                await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
+                const reloaded=await client.evaluate(checkExpression);
+                if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
+                report.timelineRestart.loadedSourceSha256=digest(reloaded.source[0].content);report.timelineRestart.packageIdentityVerified=true;save();
+                report.stage='timeline-after-process-restart';save();
+                report.timelineResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.timeline)+')');
+                if(report.timelineResume?.status!=='passed')throw Error('Cache-free persistent reconstruction after process restart failed');save();
+            }
+        }
         if(exerciseMomentDelta){
             report.stage='moment-delta';save();const exercise=require('../tests/browser-moment-delta.cjs');
             report.momentDelta=await client.evaluate('('+exercise.toString()+')()');

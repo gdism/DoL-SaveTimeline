@@ -16,7 +16,9 @@
 
 [受保护完整会话恢复](docs/P2-受保护完整会话恢复.md)新增prepareSessionRestore/applySessionRestore/inspectPendingRecovery，41项检查和最终三包实际恢复/继续/受新副本保护的撤回、K2变化拒绝、早期/末尾失败补偿、补偿及真实回执中止的不确定保留/重载与组合peer阻断通过。仅内部完整会话开发API，当前限审计版本/QC=1；普通.save/ZIP/槽位及玩家UI仍未整合，外部回调副作用不属State补偿。下一P3持久锚点+差分与每步记录，不等待整个M1/M2。
 
-[单步差分纯能力](docs/P3-单步差分纯能力.md)新增回溯模块createMomentDelta/applyMomentDelta，19项与三包实际13检查点/12差分全部中间结果逐字节重建通过。保留类型和属性插入顺序，纯处理不改当前状态、不打开库；有限健康样本capture约5.2—12.9ms、create约28.4—54ms，仅观察，不是持续性能验收。TimelineDB、自动记录、K3及分支/E09仍未实现。
+[单步差分纯能力](docs/P3-单步差分纯能力.md)新增回溯模块createMomentDelta/applyMomentDelta，19项与三包实际13检查点/12差分全部中间结果逐字节重建通过。保留类型和属性插入顺序，纯处理不改当前状态、不打开库；有限健康样本capture约5.2—12.9ms、create约28.4—54ms，仅观察，不是持续性能验收。后续TimelineDB及最小K3已有独立分项，自动记录/分支/E09仍未实现。
+
+[最小持久时间线与缓存外重建](docs/P3-最小持久时间线与缓存外重建.md)接通显式source/capture/append/read开发API、unbound profile与opaque writer、owner/head-CAS、完整回读及父闭包核验后发布。30项相关逻辑及两回溯包13节点真实IDB、实际旧进程退出/同profile新进程索引读取anchor+2delta重建通过，全部三包资源closed；旧句柄不adopt，坏依赖不使独立anchor失效。K3最小分项通过，默认自动每步、调度/历史竞争、真正分支与实际差分恢复、完整E09仍未完成。
 
 ## 当前可用
 

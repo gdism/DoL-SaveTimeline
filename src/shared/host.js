@@ -11,6 +11,7 @@ function resolveGameHost() {
         get StartConfig() { return typeof StartConfig === 'undefined' ? undefined : StartConfig; },
         get JSON() { return JSON; },
         get crypto() { return window.crypto; },
+        get performance() { return window.performance; },
         get TextEncoder() { return window.TextEncoder; },
         get indexedDB() { return window.indexedDB; },
         get IDBKeyRange() { return window.IDBKeyRange; },
