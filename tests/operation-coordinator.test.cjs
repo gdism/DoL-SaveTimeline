@@ -59,3 +59,12 @@ test('only an owned operation can retain uncertainty after its synchronous work 
   const pending=a.markUncertain(ticket,'receipt failed'),blocked=b.prepare('restore-current');return {foreign,pending,blocked};});
  assert.equal(r.foreign.code,'OPERATION_INVALID');assert.equal(r.pending.code,'RECOVERY_PENDING');assert.equal(r.blocked.code,'RECOVERY_PENDING');
 });
+test('active mutation is visible to peers only inside synchronous application and denies reentrant preparations',async()=>{
+ const e=setup(),r=await e.run(async function(){const old=b.prepare('restore-current').value.ticket;let during,prepare,check,readActive;
+  const result=await a.apply(a.prepare('restore-current').value.ticket,'s',()=>{readActive=b.inspect().value.activeMutation;return 's';},()=>{
+   during=b.inspect().value.activeMutation;during.module='tampered';prepare=b.prepare('restore-current');check=b.check(old);return b.inspect().value.activeMutation;});
+  return {readActive,during,prepare,check,result,after:b.inspect().value.activeMutation};});
+ assert.equal(r.readActive,null);assert.equal(r.prepare.code,'OPERATION_BUSY');assert.equal(r.check.code,'OPERATION_BUSY');assert.equal(r.result.value.value.module,'rewind');assert.equal(r.after,null);
+ const f=setup(),x=await f.run(async function(){await a.apply(a.prepare('restore-current').value.ticket,'s',()=> 's',()=>{throw Error('failed');});return b.inspect().value;});
+ assert.equal(x.activeMutation,null);assert.ok(x.recoveryPending);
+});

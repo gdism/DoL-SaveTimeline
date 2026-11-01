@@ -17,6 +17,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
     function observe(ctx,event){
         if(!ctx.live||!ctx.admission)return;
         try{
+            if(ctx.session.inspect().value?.activeMutation)return;
             if(!current(ctx)){stop(ctx,'SOURCE_CHANGED','Timeline admission closed after source epoch or recovery state changed');return;}
             const moment=currentMoment(),known=ctx.seen.get(moment);
             if(event.type==='passageinit'){ctx.entering=true;ctx.beginParent=known||null;return;}
@@ -33,6 +34,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
     function capture(writer,options){
         try{
             const ctx=context(writer);if(!ctx.admission)return failure(ctx.stopReason?.code||'SOURCE_CHANGED','capture-timeline-moment',ctx.stopReason);
+            if(ctx.session.inspect().value?.activeMutation)return failure('OPERATION_BUSY','capture-timeline-moment');
             if(!current(ctx)){stop(ctx,'SOURCE_CHANGED','Current source differs from the isolated writer');return failure('SOURCE_CHANGED','capture-timeline-moment');}
             const settings=Object.getOwnPropertyDescriptors(options||{});if(Object.keys(settings).some(key=>key!=='anchor')||Object.values(settings).some(d=>d.get||d.set)||settings.anchor&&typeof settings.anchor.value!=='boolean')issue('REQUEST_INVALID','Explicit boolean anchor option required');
             const moment=currentMoment(),info=ctx.seen.get(moment);if(!info)issue('SOURCE_OBSERVATION_FAILED','Current native moment was not observed');
@@ -60,6 +62,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             if(disposed)issue('MODULE_DISPOSED','Timeline module disposed');
             if(!host.document||typeof host.jQuery!=='function'||typeof host.crypto?.randomUUID!=='function')issue('ENGINE_UNSUPPORTED','Native source observation unavailable');
             const acquired=getSession();if(!acquired.ok)return acquired;const inspected=acquired.value.inspect();if(!inspected.ok)return inspected;
+            if(inspected.value.activeMutation)return failure('OPERATION_BUSY','create-timeline-source');
             if(inspected.value.recoveryPending)return failure('RECOVERY_PENDING','create-timeline-source',inspected.value.recoveryPending);
             const source=schema.clone(inspected.value.source);schema.source(source);schema.id(inspected.value.ownerId);
             const history=host.State?.history;if(!Array.isArray(history)||!history.length||history.length>10000)issue('ENGINE_NOT_READY','Native source history unavailable');

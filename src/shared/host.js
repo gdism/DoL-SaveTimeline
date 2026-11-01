@@ -23,6 +23,7 @@ function resolveGameHost() {
         get AbortController() { return window.AbortController; },
         get TextDecoder() { return window.TextDecoder; },
         get setTimeout() { return window.setTimeout && window.setTimeout.bind(window); },
+        get clearTimeout() { return window.clearTimeout && window.clearTimeout.bind(window); },
         get modUtils() { return window.modUtils; },
         get engineVersion() {
             const version = window.SugarCube && window.SugarCube.version;

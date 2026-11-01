@@ -6,7 +6,7 @@ function acquireOperationSession(host,moduleName){
     let manager=doc[key];
     if(manager&&(!Object.isFrozen(manager)||manager.version!==1||typeof manager.acquire!=='function'))return failure('COORDINATOR_INCOMPATIBLE','operation-session');
     if(!manager){
-        const owners=new Set(),tickets=new WeakMap();let sourceId=host.crypto.randomUUID(),generation=1,revision=0,last=null,uncertain=null;
+        const owners=new Set(),tickets=new WeakMap();let sourceId=host.crypto.randomUUID(),generation=1,revision=0,last=null,uncertain=null,activeMutation=null;
         function stamp(){const state=host.State;return {history:state?.history,moment:state?.history?.[state.activeIndex],index:state?.activeIndex,
             namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null};}
         function fresh(){
@@ -24,9 +24,10 @@ function acquireOperationSession(host,moduleName){
             if(!owners.size)host.jQuery?.(doc).on(':historyupdate.ab2Operation :passageinit.ab2Operation :passageend.ab2Operation',changed);
             const owner={id:host.crypto.randomUUID(),module:name};owners.add(owner);let disposed=false;
             function live(){return !disposed&&owners.has(owner);}
-            function inspect(){return ok({ownerId:owner.id,disposed:!live(),source:scope(),mutationMode:typeof host.navigator?.locks?.request==='function'?'web-locks':'unsupported',recoveryPending:uncertain?{operationId:uncertain.operationId,reason:uncertain.reason}:null});}
+            function inspect(){return ok({ownerId:owner.id,disposed:!live(),source:scope(),mutationMode:typeof host.navigator?.locks?.request==='function'?'web-locks':'unsupported',activeMutation:activeMutation?Object.assign({},activeMutation):null,recoveryPending:uncertain?{operationId:uncertain.operationId,reason:uncertain.reason}:null});}
             function prepare(kind){
                 if(!live())return failure('MODULE_DISPOSED','prepare-operation');
+                if(activeMutation)return failure('OPERATION_BUSY','prepare-operation',{operationId:activeMutation.operationId});
                 if(uncertain)return failure('RECOVERY_PENDING','prepare-operation',{operationId:uncertain.operationId});
                 if(kind!=='restore-current')return failure('REQUEST_INVALID','prepare-operation');
                 const current=scope();if(!last.history?.length||!last.moment||typeof current.namespace!=='string')return failure('ENGINE_NOT_READY','prepare-operation');
@@ -35,6 +36,7 @@ function acquireOperationSession(host,moduleName){
             }
             function check(ticket){
                 const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||entry.done)return failure('OPERATION_INVALID','check-operation');
+                if(activeMutation)return failure('OPERATION_BUSY','check-operation',{operationId:activeMutation.operationId});
                 const current=scope();if(entry.scope.sourceInstanceId!==current.sourceInstanceId||entry.scope.generation!==current.generation||entry.scope.revision!==current.revision)return failure('SOURCE_CHANGED','check-operation');
                 if(uncertain)return failure('RECOVERY_PENDING','check-operation',{operationId:uncertain.operationId});
                 return ok(current);
@@ -53,11 +55,13 @@ function acquireOperationSession(host,moduleName){
                     if(actual!==expectedSignature)return failure('SOURCE_CHANGED','apply-operation');
                     if(options?.signal?.aborted)return failure('CANCELLED','apply-operation');
                     attempted=true;tickets.get(ticket).done=true;
+                    activeMutation={operationId:ticket.operationId,ownerId:owner.id,module:owner.module};
                     try{
                         const value=mutate();
                         if(value&&typeof value.then==='function'){value.catch?.(()=>{});throw Error('State application returned asynchronous work');}
                         fresh();revision++;return ok({operationId:ticket.operationId,value:value,source:scope()});
                     }catch(error){fresh();revision++;uncertain={operationId:ticket.operationId,reason:error.message,owner:owner};return failure('RECOVERY_PENDING','apply-operation',{operationId:ticket.operationId,applicationAttempted:true,reason:error.message});}
+                    finally{activeMutation=null;}
                 });}
                 catch(error){if(attempted&&!uncertain){fresh();revision++;uncertain={operationId:ticket.operationId,reason:error.message,owner:owner};}return failure(attempted?'RECOVERY_PENDING':options?.signal?.aborted?'CANCELLED':'OPERATION_LOCK_FAILED','apply-operation',{operationId:ticket?.operationId,applicationAttempted:attempted,reason:error.message});}
             }

@@ -31,6 +31,7 @@ const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const exerciseSessionRestore = process.argv.includes('--session-restore');
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const exerciseTimeline = process.argv.includes('--timeline');
+const exerciseTimelineRecorder = process.argv.includes('--timeline-recorder');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -157,6 +158,11 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseTimelineRecorder){
+            report.stage='timeline-recorder';save();const exercise=require('../tests/browser-timeline-recorder.cjs');
+            report.timelineRecorder=await client.evaluate('('+exercise.toString()+')()');
+            if(report.timelineRecorder?.status!=='passed')throw Error('Native-step automatic producer checks failed');save();
+        }
         if(exerciseTimeline){
             report.stage='timeline';save();const exercise=require('../tests/browser-timeline.cjs');
             report.timeline=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
