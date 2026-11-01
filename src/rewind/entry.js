@@ -2,6 +2,7 @@ function createRewindModule(adapter,host) {
     let disposed = false;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
+    const replayContextCodec=host?createReplayContextCodec(host):null;
     let operations,recoveryService,timelineService,recorder;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
@@ -20,6 +21,8 @@ function createRewindModule(adapter,host) {
         decodeMoment: function(wire){return disposed?failure('MODULE_DISPOSED','decode-moment'):momentCodec?momentCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-moment');},
         createMomentDelta: function(baseWire,targetWire){return disposed?failure('MODULE_DISPOSED','create-moment-delta'):deltaCodec?deltaCodec.create(baseWire,targetWire):failure('ENGINE_UNSUPPORTED','create-moment-delta');},
         applyMomentDelta: function(baseWire,deltaWire){return disposed?failure('MODULE_DISPOSED','apply-moment-delta'):deltaCodec?deltaCodec.apply(baseWire,deltaWire):failure('ENGINE_UNSUPPORTED','apply-moment-delta');},
+        captureReplayContext: function(rootWire){return disposed?failure('MODULE_DISPOSED','capture-replay-context'):replayContextCodec?replayContextCodec.capture(rootWire):failure('ENGINE_UNSUPPORTED','capture-replay-context');},
+        decodeReplayContext: function(wire,rootWire){return disposed?failure('MODULE_DISPOSED','decode-replay-context'):replayContextCodec?replayContextCodec.decode(wire,rootWire):failure('ENGINE_UNSUPPORTED','decode-replay-context');},
         createTimelineSource: function(){return disposed?failure('MODULE_DISPOSED','create-timeline-source'):timeline().create();},
         initializeTimelineSource: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','initialize-timeline-source')):timeline().initialize(writer,options);},
         captureTimelineMoment: function(writer,options){return disposed?failure('MODULE_DISPOSED','capture-timeline-moment'):timeline().capture(writer,options);},
