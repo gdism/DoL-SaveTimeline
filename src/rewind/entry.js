@@ -31,6 +31,7 @@ function createRewindModule(adapter,host) {
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},
         readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,options);},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
+        readTimelineReplayWindow: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-native-replay-window')):timeline().readReplayWindow(nodeId,options);},
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         startTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().start();},

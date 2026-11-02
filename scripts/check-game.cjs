@@ -35,6 +35,7 @@ const exerciseTimelineRecorder = process.argv.includes('--timeline-recorder');
 const exerciseEntryReplay = process.argv.includes('--entry-replay');
 const exerciseReplayContext = process.argv.includes('--replay-context');
 const exerciseTimelineContext = process.argv.includes('--timeline-context');
+const exerciseReplayWindow = process.argv.includes('--replay-window');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -161,6 +162,11 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseReplayWindow){
+            report.stage='native-replay-window';save();const probe=require('../tests/browser-replay-window.cjs');
+            report.replayWindow=await client.evaluate('('+probe.toString()+')()');
+            if(report.replayWindow?.status!=='passed')throw Error('Persistent native replay window checks failed');save();
+        }
         if(exerciseTimelineContext){
             report.stage='timeline-root-context';save();const probe=require('../tests/browser-timeline-context.cjs');
             report.timelineContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify('start')+')');

@@ -14,9 +14,13 @@ function createTimelineSchemas(host){
         if(typeof value.namespace!=='string'||!value.namespace||value.namespace.length>128||value.identity!=='observed-source-unbound'||![null,'string'].includes(value.gameVersion===null?null:typeof value.gameVersion)||![null,'string'].includes(value.engineVersion===null?null:typeof value.engineVersion))issue('Invalid isolated timeline source');return value;
     }
     function sameSource(a,b){return ['sourceInstanceId','generation','namespace','gameVersion','engineVersion','identity'].every(key=>a[key]===b[key]);}
+    function nativeHistory(value){
+        fields(value,['maxStates','maxExpired','qc']);integer(value.maxStates,1);
+        if(value.maxStates>10000||!(value.maxExpired===null||Number.isSafeInteger(value.maxExpired)&&value.maxExpired>=0)||!['number','string','boolean'].includes(typeof value.qc)||typeof value.qc==='number'&&!Number.isFinite(value.qc))issue('Invalid captured native history settings');return value;
+    }
     async function seal(value){const body=clone(value);if(Object.hasOwn(body,'recordSha256'))issue('Already sealed timeline metadata');return Object.assign(body,{recordSha256:await hash(body)});}
     async function check(kind,input){
-        const value=clone(input),common=['schemaVersion','recordSha256'];if(value?.schemaVersion!==1)issue('Unknown timeline schema');
+        const value=clone(input),common=['schemaVersion','recordSha256'];if(value?.schemaVersion!==1&&!(kind==='node'&&value?.schemaVersion===2))issue('Unknown timeline schema');
         if(kind==='profile'){
             fields(value,common.concat(['profileId','identity','createdAt','source']));id(value.profileId);source(value.source);timestamp(value.createdAt);
             if(value.identity!=='observed-source-unbound')issue('Unconfirmed profile cannot be reported as authenticated');
@@ -33,7 +37,8 @@ function createTimelineSchemas(host){
             for(const name of ['writerId','profileId','branchId','ownerId'])id(value[name]);digest(value.leaseSha256);source(value.source);integer(value.epoch,1);integer(value.revision,1);timestamp(value.createdAt);
             if(!['active','closed'].includes(value.status))issue('Unknown writer status');
         }else if(kind==='node'){
-            fields(value,common.concat(['nodeId','profileId','branchId','writerId','parentNodeId','seq','kind','anchorNodeId','depth','baseResultSha256','resultSha256','payloadFormat','payloadSha256','payloadBytes','capturedAt','source','capture']));
+            fields(value,common.concat(['nodeId','profileId','branchId','writerId','parentNodeId','seq','kind','anchorNodeId','depth','baseResultSha256','resultSha256','payloadFormat','payloadSha256','payloadBytes','capturedAt','source','capture'],value.schemaVersion===2?['title','nativeHistory']:[]));
+            if(value.schemaVersion===2){if(typeof value.title!=='string')issue('Native passage title required');nativeHistory(value.nativeHistory);}
             for(const name of ['nodeId','profileId','branchId','writerId','anchorNodeId'])id(value[name]);integer(value.seq,1);integer(value.depth);integer(value.payloadBytes,1);digest(value.resultSha256);digest(value.payloadSha256);timestamp(value.capturedAt);source(value.source);
             if(value.parentNodeId===null){if(value.seq!==1||value.kind!=='anchor'||value.baseResultSha256!==null)issue('Root node requires an independent anchor');}
             else {id(value.parentNodeId);digest(value.baseResultSha256);if(value.parentNodeId===value.nodeId)issue('Node cannot depend on itself');}
@@ -62,5 +67,5 @@ function createTimelineSchemas(host){
         else if(child.seq!==1||branch.parentBranchId!==parent.branchId||branch.forkNodeId!==parent.nodeId)issue('Unapproved cross-branch dependency','DEPENDENCY_INVALID');
         if(child.kind==='delta'&&(child.anchorNodeId!==parent.anchorNodeId||child.depth!==parent.depth+1))issue('Delta anchor/depth binding mismatch','DEPENDENCY_INVALID');
     }
-    return Object.freeze({clone:clone,hash:hash,seal:seal,check:check,source:source,sameSource:sameSource,id:id,issue:issue,context:context,bindNode:bindNode,parent:parent});
+    return Object.freeze({clone:clone,hash:hash,seal:seal,check:check,source:source,sameSource:sameSource,id:id,issue:issue,context:context,bindNode:bindNode,parent:parent,nativeHistory:nativeHistory});
 }
