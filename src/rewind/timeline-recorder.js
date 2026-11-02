@@ -131,7 +131,8 @@ function createTimelineRecorder(host,timeline,getSession){
         const item=ctx.queue.slice(ctx.head).find(row=>row.descriptor.nodeId===nodeId);
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
-    return Object.freeze({start:start,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,inspect:inspect,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
+    return Object.freeze({start:start,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }

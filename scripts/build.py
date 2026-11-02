@@ -26,8 +26,8 @@ COMMON = [
 BACKUP = ["src/shared/zip-store.js", "src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/adapters/game/slots.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/continuity.js", "src/backup/first-export-store.js", "src/backup/first-export-state.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/current.js", "src/backup/manual.js", "src/backup/first-export-upgrade.js", "src/backup/selection.js", "src/backup/library-ui.js", "src/backup/ui.js", "src/backup/all-native.js", "src/backup/entry.js"]
 PROFILES = {
     "backup-only": BACKUP,
-    "rewind-only": ["src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-repository.js", "src/rewind/timeline-service.js", "src/rewind/timeline-recorder.js", "src/rewind/entry.js"],
-    "combined": BACKUP + ["src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-repository.js", "src/rewind/timeline-service.js", "src/rewind/timeline-recorder.js", "src/rewind/entry.js"],
+    "rewind-only": ["src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-repository.js", "src/rewind/timeline-service.js", "src/rewind/timeline-recorder.js", "src/rewind/history-service.js", "src/rewind/entry.js"],
+    "combined": BACKUP + ["src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-repository.js", "src/rewind/timeline-service.js", "src/rewind/timeline-recorder.js", "src/rewind/history-service.js", "src/rewind/entry.js"],
 }
 
 def sources(profile):

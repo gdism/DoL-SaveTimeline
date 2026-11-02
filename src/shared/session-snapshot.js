@@ -54,5 +54,17 @@ function createSessionSnapshotCodec(host,limits){
             return ok({format:format,environment:value.environment,nativeState:nativeState,active:{passage:value.active.passage,variables:activeValue.variables,random:value.active.random},historyCount:history.length});
         }catch(error){return fail(error,'decode-session');}
     }
-    return Object.freeze({capture:capture,decode:decode,format:format});
+    // Entry extraction only: deliberately does not validate/revive the active overlay
+    // or certify a complete restore. Each frame still requires the finite moment codec.
+    function inspectHistory(wire){
+        try{
+            if(typeof wire!=='string'||wire.length>maxChars)problem('Complete session parser size limit exceeded');
+            const value=raw.parse(wire);validate(value);
+            if(raw.stringify(value.environment)!==raw.stringify(environment()))return failure('ENVIRONMENT_MISMATCH','inspect-session-history');
+            if(value.native.frames.some(frame=>typeof frame!=='string'))problem('Native frame wires must be independent strings');
+            return ok({environment:value.environment,frames:value.native.frames,index:value.native.index,expiredTitleCount:value.native.expired.length,
+                activePassage:value.active.passage,random:value.active.random,activeOverlayImported:false,wholeSessionValidated:false});
+        }catch(error){return fail(error,'inspect-session-history');}
+    }
+    return Object.freeze({capture:capture,decode:decode,inspectHistory:inspectHistory,format:format});
 }

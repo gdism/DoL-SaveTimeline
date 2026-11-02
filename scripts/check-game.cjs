@@ -38,6 +38,7 @@ const exerciseReplayContext = process.argv.includes('--replay-context');
 const exerciseTimelineContext = process.argv.includes('--timeline-context');
 const exerciseReplayWindow = process.argv.includes('--replay-window');
 const exerciseEntryRestore = process.argv.includes('--timeline-restore');
+const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -192,6 +193,22 @@ async function check(profile, html) {
                 report.entryReloadSourceSha256=digest(reloaded.source[0].content);report.stage='protected-native-entry-after-reload';save();
                 report.entryRestoreResume=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.entryRestore)+','+JSON.stringify(mode)+')',report,'entryRestoreResume');
                 if(report.entryRestoreResume?.status!=='passed')throw Error('Native entry pending guard failed after reload');save();
+            }
+        }
+        if(exerciseHistoryParallel){
+            report.stage='finite-history-parallel';save();const probe=require('../tests/browser-history-parallel.cjs');
+            report.historyParallel=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('start')+')',report,'historyParallel');
+            if(report.historyParallel?.status!=='passed')throw Error('Finite historical/realtime experiment failed');save();
+            if(report.historyParallel.reloadRequired){
+                const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});
+                report.historyReloadLoaderId=await waitForNewDocument(client,previous,45);
+                await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Rewind?.startHistoryExtraction && typeof JSON._real_stringify==="function"',45);
+                const loadedAgain=await client.evaluate(checkExpression);
+                if(loadedAgain.from!=='IndexDB'||!Array.isArray(loadedAgain.source)||loadedAgain.source.length!==1||digest(loadedAgain.source[0].content)!==digest(expectedSource))throw Error('History reload package identity differs');
+                report.historyReloadSourceSha256=digest(loadedAgain.source[0].content);save();
+                const thin={historicalTargetNodeId:report.historyParallel.historicalTargetNodeId,historicalTargetSha256:report.historyParallel.historicalTargetSha256,historicalProfileId:report.historyParallel.historicalProfileId,sourceSha256:report.historyParallel.sourceSha256,history:report.historyParallel.history};
+                report.historyParallelResume=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(thin)+')',report,'historyParallelResume');
+                if(report.historyParallelResume?.status!=='passed')throw Error('Historical persistent reload failed');save();
             }
         }
         if(exerciseReplayWindow){
