@@ -47,6 +47,23 @@ function createTimelineRepository(host,store){
             return ok({context:verified,committed:true,verified:true,existing:staged.existing});
         }catch(error){return fail(error,'initialize-timeline-source',null,committed,false);}
     }
+    async function initializeFork(request,capability,options){
+        let committed=false;
+        try{
+            const {baseWire,...input}=request,frozen=schema.clone(input),cap=schema.clone(capability);cancelled(options);
+            if(typeof baseWire!=='string'||baseWire.length>maxChars)schema.issue('Frozen restored parent wire required','REQUEST_INVALID');
+            const parent=await load(frozen.parentNodeId,true,true,options),proof=await reconstruct(frozen.parentNodeId,{signal:options?.signal,live:options?.live,traceLimit:0});
+            if(!proof.ok)schema.issue(proof.details?.reason||proof.code,proof.code);
+            if(parent.node.recordSha256!==frozen.parentRecordSha256||parent.node.resultSha256!==frozen.parentResultSha256||proof.value.wire!==baseWire||await schema.hash(baseWire)!==parent.node.resultSha256)schema.issue('Fork target differs from the verified restored parent','DEPENDENCY_INVALID');
+            const profile=parent.profile,branch=await schema.seal(frozen.branch),writer=await schema.seal(frozen.writer),value=await context({profile:profile,branch:branch,writer:writer},true);capCheck(value,cap);
+            if(branch.parentBranchId!==parent.node.branchId||branch.forkNodeId!==parent.node.nodeId||branch.headNodeId!==parent.node.nodeId||branch.headSeq!==0||branch.headRevision!==0||branch.revision!==0||branch.headResultSha256!==parent.node.resultSha256||branch.pendingNodeId!==null||writer.epoch!==1||writer.revision!==1||branch.createdAt!==writer.createdAt||new Set([branch.branchId,writer.writerId,parent.node.branchId,parent.node.nodeId,profile.profileId]).size!==5)schema.issue('Invalid fresh fork head or creator grant','REQUEST_INVALID');
+            if(['namespace','gameVersion','engineVersion'].some(k=>writer.source[k]!==parent.node.source[k]))schema.issue('Fork crosses an unsupported environment','ENVIRONMENT_MISMATCH');
+            cancelled(options);const staged=await store.initializeFork(value,{node:parent.node,job:parent.job,payload:parent.payload},cap,options?.signal,options?.live);committed=true;
+            const verified=await readSource({profileId:profile.profileId,branchId:branch.branchId,writerId:writer.writerId},options);
+            if(verified.profile.recordSha256!==profile.recordSha256||verified.branch.recordSha256!==branch.recordSha256||verified.writer.recordSha256!==writer.recordSha256)schema.issue('Fork initialization readback changed','WRITE_CONFLICT');
+            return ok({context:verified,committed:true,verified:true,existing:staged.existing,parentDependencyVerifiedAtInitialization:true});
+        }catch(e){return fail(e,'initialize-timeline-fork',request?.parentNodeId,committed,false);}
+    }
     function freezeRequest(request){
         const names=['nodeId','profileId','branchId','writerId','parentNodeId','seq','capturedAt','source','capture','forceAnchor','momentWire','baseWire'],descriptors=Object.getOwnPropertyDescriptors(request||{});
         if(names.some(key=>!Object.hasOwn(descriptors,key))||Object.keys(descriptors).some(key=>!names.includes(key)&&!['replayContextWire','nativeHistory'].includes(key))||Object.values(descriptors).some(d=>d.get||d.set))schema.issue('Explicit frozen timeline capture required','REQUEST_INVALID');
@@ -222,5 +239,5 @@ function createTimelineRepository(host,store){
                 frameSources:frameSources,headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({initialize:initialize,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }

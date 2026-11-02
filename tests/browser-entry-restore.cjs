@@ -1,4 +1,4 @@
-// Actual protected persistent delta entry replay; no fork/recorder resumption claim.
+// Actual protected persistent delta replay and immediate fork recording; full safety failures remain covered.
 module.exports=async function exerciseEntryRestore(phase,previous,mode){
  const api=window.AutoBackup2Rewind,sc=window.SugarCube,name='AutoBackup2.RewindRecovery',ensure=(v,m)=>{if(!v)throw Error(m);},text=JSON._real_stringify.bind(JSON);
  if(!api){ensure(!window.AutoBackup2Backup.prepareTimelineRestore,'Backup-only exposed timeline restore');return {status:'passed',reloadRequired:false,rewindAbsent:true};}
@@ -38,7 +38,7 @@ module.exports=async function exerciseEntryRestore(phase,previous,mode){
  }
  result=await api.applyTimelineRestore(prepared.operationId);ensure(result.ok&&result.value.receiptVerified&&cap()===expected,'Protected delta entry did not match native control '+text(result));const appliedSha=await hash(cap()),job=await api.inspectRecoveryJob(prepared.operationId);
  ensure(job.ok&&job.value.job.schemaVersion===2&&job.value.job.application.targetSha256===artifactSha&&job.value.job.application.targetReference.resultSha256===targetSha&&job.value.job.application.resultSha256===appliedSha&&appliedSha!==artifactSha&&appliedSha!==targetSha,'Entry/artifact/result hashes conflated');
- ensure(!result.value.branchCreated&&!result.value.recordingContinuationReady,'Unimplemented fork/recording was reported ready');E.play(S.passage);ensure(cap()===continued,'Protected persistent delta continuation differs from native control');await full(safe.value.copy.wire);ensure(cap()===original,'Newly protected full undo failed');
+ ensure(result.value.branchCreated&&result.value.recordingContinuationReady,'Verified fork/recording unavailable');const resumedRecording=result.value.recording;E.play(S.passage);ensure(cap()===continued,'Protected persistent delta continuation differs from native control');for(let i=0;i<5000;i++){const r=api.inspectTimelineRecording(resumedRecording);ensure(r.ok&&!r.value.problem,'Restored fork producer failed');if(!r.value.pending&&!r.value.inFlight)break;if(i===4999)throw Error('Restored fork did not settle');await new Promise(resolve=>setTimeout(resolve,10));}api.cancelTimelineRecording(resumedRecording);await full(safe.value.copy.wire);ensure(cap()===original,'Newly protected full undo failed');
  mark('stale-case');const stale=await prepare();S.variables.ab2EntryChanged=1;const refused=await api.applyTimelineRestore(stale.operationId);ensure(refused.code==='SOURCE_CHANGED'&&!refused.details.applicationAttempted&&S.variables.ab2EntryChanged===1,'K2 overwrote in-place progress');delete S.variables.ab2EntryChanged;
  mark('moving-case');const moving=await prepare();let moved=false;try{IDBObjectStore.prototype.put=function(value,...args){const r=put.call(this,value,...args);if(this.transaction.db.name===name&&this.name==='jobs'&&value.phase==='application-armed'&&!moved){moved=true;this.transaction.addEventListener('complete',()=>E.play(S.passage),{once:true});}return r;};result=await api.applyTimelineRestore(moving.operationId);}finally{IDBObjectStore.prototype.put=put;}
  ensure(moved&&result.code==='SOURCE_CHANGED'&&!result.details.applicationAttempted,'Arm-time native progression was overwritten');await full(original);
@@ -52,5 +52,5 @@ module.exports=async function exerciseEntryRestore(phase,previous,mode){
  return {status:'passed',reloadRequired:true,mode,pendingOperationId:pending.operationId,targetNodeId,successOperationId:prepared.operationId,targetKind:'delta',targetSeq:9,
   artifactSha256:artifactSha,entrySha256:targetSha,postRenderResultSha256:appliedSha,protectedDeltaEqual:true,nativeContinuationEqual:true,newlyProtectedFullUndo:true,
   finalInPlaceChangeRefused:true,armNativeAdvanceRefused:true,cancelAfterArmRefused:true,compensationVerifiedAt:compensated,doubleFailureRetained:true,
-  branchCreated:false,recordingContinuationReady:false};
+  branchCreated:true,recordingContinuationReady:true};
 };

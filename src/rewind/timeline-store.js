@@ -72,6 +72,12 @@ function createTimelineStore(host){
         if(current.profile||current.branch||current.writer){if(!same(current.profile,value.profile)||!same(current.branch,value.branch)||!same(current.writer,value.writer))throw error('WRITE_CONFLICT','Timeline identity collision or partial initialization');t.done({existing:true});return;}
         t.tx.objectStore('profiles').put(value.profile);t.tx.objectStore('branches').put(value.branch);t.tx.objectStore('writers').put(value.writer);t.done({existing:false});
     }));}
+    function initializeFork(value,parent,cap,signal,live){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(value)).concat([['parent','nodes',parent.node.nodeId],['parentJob','jobs',parent.node.nodeId],['parentPayload','payloads',parent.node.nodeId]]),current=>{
+        requireLive(live);
+        if(value.writer.writerId!==cap.writerId||value.writer.ownerId!==cap.ownerId||value.writer.leaseSha256!==cap.leaseSha256||!same(current.profile,value.profile)||!same(current.parent,parent.node)||!same(current.parentJob,parent.job)||!same(current.parentPayload,parent.payload)||current.parentJob?.phase!=='verified')throw error('WRITE_CONFLICT','Fork parent/profile/grant changed');
+        if(current.branch||current.writer){if(!same(current.branch,value.branch)||!same(current.writer,value.writer))throw error('WRITE_CONFLICT','Fork identity collision or partial initialization');t.done({existing:true});return;}
+        t.tx.objectStore('branches').put(value.branch);t.tx.objectStore('writers').put(value.writer);t.done({existing:false});
+    }));}
     const nodeItems=node=>[['node','nodes',node.nodeId],['payload','payloads',node.nodeId],['job','jobs',node.nodeId],['parent','nodes',node.parentNodeId],['parentJob','jobs',node.parentNodeId],['parentPayload','payloads',node.kind==='delta'?node.parentNodeId:null]];
     function requireParent(current,node,parent){
         if(node.parentNodeId===null){if(current.parent||current.parentJob)throw error('WRITE_CONFLICT','Unexpected root dependency');return;}
@@ -103,5 +109,5 @@ function createTimelineStore(host){
         if(nextBranch.status!=='closed'||nextWriter.status!=='closed'||nextBranch.revision!==current.branch.revision+1||nextWriter.revision!==current.writer.revision+1||!unchanged(nextWriter,current.writer,['status','revision','recordSha256'])||!unchanged(nextBranch,current.branch,['status','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid timeline closure');
         t.tx.objectStore('writers').put(nextWriter);t.tx.objectStore('branches').put(nextBranch);t.done({closed:true});
     }));}
-    return Object.freeze({name:name,storage:'indexeddb',readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,stage:stage,publish:publish,close:close});
+    return Object.freeze({name:name,storage:'indexeddb',readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
 }

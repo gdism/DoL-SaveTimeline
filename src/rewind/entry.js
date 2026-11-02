@@ -4,15 +4,32 @@ function createRewindModule(adapter,host) {
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
     let operations,recoveryService,timelineService,recorder,entryRecoveryService;
+    const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
     function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'rewind',snapshotCodec,session);return recoveryService;}
     function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending());return timelineService;}
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session);return recorder;}
-    function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec));return entryRecoveryService;}
+    function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec),{
+        beforeFinalCheck:()=>timeline().checkMutationReadiness(),
+        afterVerifiedApply:info=>{const ref=restoreReferences.get(info.operationId);if(!ref)return failure('OPERATION_INVALID','observe-restored-fork');const observed=recording().forkFromRestore(ref.node,ref.entryWire,info.operationId);if(observed.ok)restoreForks.set(info.operationId,observed.value.recording);return observed;}
+    });return entryRecoveryService;}
     async function prepareTimelineRestore(nodeId,options){
         if(disposed)return failure('MODULE_DISPOSED','prepare-timeline-restore');const window=await timeline().readReplayWindow(nodeId,options);if(!window.ok)return window;
-        if(disposed||options?.signal?.aborted)return failure(disposed?'MODULE_DISPOSED':'CANCELLED','prepare-timeline-restore');return entryRecovery().prepareRestore(window.value.wire,options);
+        if(disposed||options?.signal?.aborted)return failure(disposed?'MODULE_DISPOSED':'CANCELLED','prepare-timeline-restore');const prepared=await entryRecovery().prepareRestore(window.value.wire,options),operationId=prepared.ok?prepared.value.operationId:prepared.details?.operationId;
+        if(operationId&&!disposed){const artifact=createDataTools(host.JSON).parse(window.value.wire);restoreReferences.set(operationId,{node:window.value.target,entryWire:artifact.native.frames[artifact.native.index]});}return prepared;
+    }
+    async function applyTimelineRestore(operationId,options){
+        if(disposed)return failure('MODULE_DISPOSED','apply-timeline-restore');const result=await entryRecovery().applyRestore(operationId,options),facts=result.ok?result.value:result.details;
+        if(!result.ok&&!Object.hasOwn(facts,'applicationAttempted'))return result;
+        const fork=restoreForks.get(operationId);restoreReferences.delete(operationId);restoreForks.delete(operationId);
+        if(!fork)return result;
+        facts.recording=fork;
+        if(!result.ok||!facts.receiptVerified){recording().cancel(fork);facts.forkPublicationHeld=true;facts.recordingCaptureReady=false;return result;}
+        const activated=await recording().activateRestoredFork(fork);
+        if(activated.ok)Object.assign(facts,activated.value);
+        else{facts.recordingContinuationReady=false;facts.branchCreated=false;facts.branchInitializationCommitted=!!activated.details?.committed;facts.recordingCaptureReady=!!recording().inspect(fork).value?.capturing;facts.recordingError={code:activated.code,reason:activated.details?.reason||'Fork initialization unverified'};result.warnings.push({code:'FORK_INITIALIZATION_PENDING',reason:activated.details?.reason||activated.code});}
+        return result;
     }
     return Object.freeze({
         version: '0.1.0-m0',
@@ -38,9 +55,9 @@ function createRewindModule(adapter,host) {
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
         readTimelineReplayWindow: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-native-replay-window')):timeline().readReplayWindow(nodeId,options);},
         prepareTimelineRestore: prepareTimelineRestore,
-        applyTimelineRestore: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-timeline-restore')):entryRecovery().applyRestore(operationId,options);},
+        applyTimelineRestore: applyTimelineRestore,
         retryTimelineRestorePreparation: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','retry-timeline-restore')):entryRecovery().retry(operationId,options);},
-        releaseTimelineRestorePreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-timeline-restore'):entryRecovery().release(operationId);},
+        releaseTimelineRestorePreparation: function(operationId){if(disposed)return failure('MODULE_DISPOSED','release-timeline-restore');const result=entryRecovery().release(operationId);if(result.ok)restoreReferences.delete(operationId);return result;},
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         startTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().start();},
@@ -59,6 +76,6 @@ function createRewindModule(adapter,host) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { disposed = true; recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { disposed = true; restoreReferences.clear();restoreForks.clear();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
 }

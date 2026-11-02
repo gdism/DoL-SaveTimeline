@@ -18,7 +18,7 @@ function createNativeSessionApplication(host,codec){
     }
     return Object.freeze({prepare:prepare,apply:apply});
 }
-function createRecoveryService(host,moduleName,snapshotCodec,getSession,providedRepository,providedApplication){
+function createRecoveryService(host,moduleName,snapshotCodec,getSession,providedRepository,providedApplication,hooks){
     let repository=providedRepository,disposed=false;const prepared=new Map(),controllers=new Set(),maxPrepared=4,application=providedApplication||createNativeSessionApplication(host,snapshotCodec),nativeEntry=application.kind==='native-entry';
     function repo(){if(!repository)repository=createRecoveryRepository(host,createRecoveryStore(host,moduleName),snapshotCodec,moduleName);return repository;}
     function unavailable(phase){return failure('MODULE_DISPOSED',phase);}
@@ -97,8 +97,15 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
             armed=true;
             if(arm.value.copy.wire!==entry.request.wire||arm.value.copy.recordSha256!==entry.saved.recordSha256||arm.value.copy.capturedAt!==entry.request.capturedAt||Object.keys(entry.request.source).some(key=>arm.value.copy.source[key]!==entry.request.source[key])){entry.session.markUncertain(entry.ticket,'Protection copy no longer belongs to the prepared operation');return failure('RECOVERY_PENDING','apply-session-restore',{operationId:operationId,applicationAttempted:false,stateApplied:false});}
             const source=()=>{if(host.Engine?.isIdle&&!host.Engine.isIdle())throw Object.assign(Error('Native engine not idle at final comparison'),{code:'ENGINE_NOT_READY'});const r=snapshotCodec.capture();if(!r.ok)throw Object.assign(Error(r.details?.reason||r.code),{code:r.code});return r.value.wire;};
-            const applied=await entry.session.apply(entry.ticket,entry.request.wire,source,()=>{
-                try{application.apply(entry.target.decoded);const resultWire=source();if(!nativeEntry&&resultWire!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});return nativeEntry?{outcome:'applied',resultWire:resultWire}:{outcome:'applied'};}
+            let readinessFailure=null;
+            const readFinal=()=>{if(hooks?.beforeFinalCheck){const ready=hooks.beforeFinalCheck();if(!ready.ok){readinessFailure=ready;throw Object.assign(Error(ready.details?.reason||ready.code),{code:ready.code});}}return source();};
+            const applied=await entry.session.apply(entry.ticket,entry.request.wire,readFinal,()=>{
+                try{
+                    application.apply(entry.target.decoded);const resultWire=source();if(!nativeEntry&&resultWire!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});
+                    let observation=null;
+                    if(nativeEntry&&hooks?.afterVerifiedApply){try{observation=hooks.afterVerifiedApply({operationId:operationId,reference:entry.target.decoded.reference,resultWire:resultWire});if(observation&&typeof observation.then==='function'){observation.catch?.(()=>{});throw Error('Restore observation must be synchronous');}}catch(e){observation={ok:false,code:e.code||'RESTORE_OBSERVATION_FAILED',details:{reason:e.message}};}}
+                    return nativeEntry?{outcome:'applied',resultWire:resultWire,observation:observation}:{outcome:'applied'};
+                }
                 catch(error){
                     // No await/user input gap: compensate this same synchronous application attempt only.
                     try{const compensate=application.compensate||application.apply;compensate(arm.value.decoded,true);if(source()!==entry.request.wire)throw Error('Full protection copy compensation mismatch');}
@@ -107,8 +114,10 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
                 }
             },{signal:signal});
             const outcome=applied.ok?applied.value.value.outcome:applied.details?.applicationAttempted?'pending':'refused';
-            const problem=applied.ok?applied.value.value.problem:{code:applied.code,reason:applied.details?.reason||'Application refused before mutation'};
+            const problem=applied.ok?applied.value.value.problem:{code:readinessFailure?.code||applied.code,reason:readinessFailure?.details?.reason||applied.details?.reason||'Application refused before mutation'};
             const facts={operationId:operationId,safetyReady:true,applicationAttempted:applied.ok||!!applied.details?.applicationAttempted,stateApplied:outcome==='applied'?true:outcome==='pending'?null:false,compensationVerified:outcome==='compensated',targetSha256:entry.target.sha256,...(nativeEntry?{targetKind:'native-entry',targetNodeId:entry.target.decoded.reference.nodeId,targetEntrySha256:entry.target.decoded.reference.resultSha256,recordingContinuationReady:false,branchCreated:false}:{})};
+            const observation=applied.ok?applied.value.value.observation:null;
+            if(nativeEntry&&observation&&!observation.ok)facts.recordingError={code:observation.code,reason:observation.details?.reason||'Post-restore recording observer unavailable'};
             let resultSha256;
             if(nativeEntry&&outcome==='applied'){
                 try{const bytes=createByteTools(host);resultSha256=await bytes.sha256(bytes.bytes(applied.value.value.resultWire));}
@@ -119,7 +128,7 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
             if(!receipt.ok){entry.session.markUncertain(entry.ticket,'Application outcome receipt unverified');return failure('RECOVERY_PENDING','apply-session-restore',Object.assign(facts,{receiptError:receipt.code}));}
             if(outcome==='pending')return failure('RECOVERY_PENDING','apply-session-restore',facts);
             if(outcome==='compensated')return failure('APPLICATION_FAILED','apply-session-restore',Object.assign(facts,{reason:problem.reason}));
-            if(outcome==='refused')return failure(applied.code,'apply-session-restore',facts);
+            if(outcome==='refused')return failure(readinessFailure?.code||applied.code,'apply-session-restore',Object.assign(facts,readinessFailure?{reason:readinessFailure.details?.reason,pending:readinessFailure.details?.pending}:{}));
             return ok(facts,signal.aborted?[{code:'CANCEL_AFTER_APPLY',reason:'Verified application already occurred; no late rollback was attempted'}]:[]);
         }finally{entry.busy=false;if(armed)prepared.delete(operationId);}
     });}

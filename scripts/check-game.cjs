@@ -31,6 +31,7 @@ const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const exerciseSessionRestore = process.argv.includes('--session-restore');
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const exerciseTimeline = process.argv.includes('--timeline');
+const exerciseTimelineFork = process.argv.includes('--timeline-fork');
 const exerciseTimelineRecorder = process.argv.includes('--timeline-recorder');
 const exerciseEntryReplay = process.argv.includes('--entry-replay');
 const exerciseReplayContext = process.argv.includes('--replay-context');
@@ -227,20 +228,21 @@ async function check(profile, html) {
             report.timelineRecorder=await client.evaluate('('+exercise.toString()+')()');
             if(report.timelineRecorder?.status!=='passed')throw Error('Native-step automatic producer checks failed');save();
         }
-        if(exerciseTimeline){
-            report.stage='timeline';save();const exercise=require('../tests/browser-timeline.cjs');
-            report.timeline=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+')');
-            if(report.timeline?.status!=='passed')throw Error('Explicit persistent timeline checks failed');save();
-            if(report.timeline.restartRequired){
-                report.stage='timeline-process-restart';report.timelineRestart={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
+        if(exerciseTimeline||exerciseTimelineFork){
+            const key=exerciseTimelineFork?'timelineFork':'timeline',restartKey=key+'Restart',resumeKey=key+'Resume';
+            report.stage=key;save();const exercise=require(exerciseTimelineFork?'../tests/browser-timeline-fork.cjs':'../tests/browser-timeline.cjs');
+            const initialExpression='('+exercise.toString()+')('+JSON.stringify('start')+')';report[key]=exerciseTimelineFork?await observedProbe(client,initialExpression,report,key):await client.evaluate(initialExpression);
+            if(report[key]?.status!=='passed')throw Error('Explicit persistent timeline checks failed');save();
+            if(report[key].restartRequired){
+                report.stage='timeline-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
                 try{await client.send('Browser.close');}catch(_){}client.close();client=null;
                 let closed=await exitObserved(browser,3000);if(!closed){browser.kill();closed=await exitObserved(browser,3000);}
-                report.timelineRestart.oldProcessClosed=closed;let endpointGone=false;
+                report[restartKey].oldProcessClosed=closed;let endpointGone=false;
                 for(let i=0;i<30;i++){try{await targets(endpoint,600);}catch(_){endpointGone=true;break;}await pause(100);}
-                report.timelineRestart.oldEndpointGone=endpointGone;save();
+                report[restartKey].oldEndpointGone=endpointGone;save();
                 if(!closed||!endpointGone){record.cleanupUncertain=true;throw Error('Owned old process/endpoint closure unverified; restart refused');}
                 // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
-                if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report.timelineRestart.oldMarkerPreserved=true;}
+                if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
                 browser=spawn(browserFile,[
                     '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
                     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
@@ -252,15 +254,15 @@ async function check(profile, html) {
                 endpoint='http://127.0.0.1:'+restartPort;let restartedPages=[];
                 for(let i=0;i<50;i++){restartedPages=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);if(restartedPages.length===1)break;await pause(100);}
                 if(restartedPages.length!==1)throw Error('Owned restarted target not unique');
-                report.timelineRestart.newProcessPid=browser.pid;report.timelineRestart.newTargetId=restartedPages[0].id;
+                report[restartKey].newProcessPid=browser.pid;report[restartKey].newTargetId=restartedPages[0].id;
                 client=await connect(endpoint,60000,()=>{},restartedPages[0].id);await client.send('Page.enable');
                 await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
                 const reloaded=await client.evaluate(checkExpression);
                 if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
-                report.timelineRestart.loadedSourceSha256=digest(reloaded.source[0].content);report.timelineRestart.packageIdentityVerified=true;save();
+                report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
                 report.stage='timeline-after-process-restart';save();
-                report.timelineResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.timeline)+')');
-                if(report.timelineResume?.status!=='passed')throw Error('Cache-free persistent reconstruction after process restart failed');save();
+                const resumeExpression='('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report[key])+')';report[resumeKey]=exerciseTimelineFork?await observedProbe(client,resumeExpression,report,resumeKey):await client.evaluate(resumeExpression);
+                if(report[resumeKey]?.status!=='passed')throw Error('Cache-free persistent reconstruction after process restart failed');save();
             }
         }
         if(exerciseMomentDelta){

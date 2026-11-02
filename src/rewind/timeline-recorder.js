@@ -19,7 +19,7 @@ function createTimelineRecorder(host,timeline,getSession){
         ctx.peakPending=Math.max(ctx.peakPending,pending(ctx));ctx.peakTargetBytes=Math.max(ctx.peakTargetBytes,ctx.targetBytes);
     }
     function schedule(ctx){
-        if(disposed||!ctx.processing||ctx.busy||ctx.timer!==null||!pending(ctx))return;
+        if(disposed||!ctx.processing||ctx.busy||ctx.timer!==null||!pending(ctx)&&!(ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized))return;
         ctx.timer=host.setTimeout(()=>{ctx.timer=null;void pump(ctx);},0);
     }
     function onHistory(ctx){
@@ -30,22 +30,24 @@ function createTimelineRecorder(host,timeline,getSession){
             if(s.recoveryPending){block(ctx,error('RECOVERY_PENDING','Current application outcome is unverified'),true);return;}
             const result=timeline.capture(ctx.writer);
             if(!result.ok){block(ctx,result,true);return;}
+            if(result.value.virtualHead)return;
             enqueue(ctx,result.value);schedule(ctx);
         }catch(e){block(ctx,error(e.code||'CAPTURE_FAILED',e.message),true);}
     }
     async function pump(ctx){
-        if(disposed||ctx.busy||!ctx.processing||!pending(ctx))return;
+        if(disposed||ctx.busy||!ctx.processing||!pending(ctx)&&!(ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized))return;
         // Timer tasks yield to the completed native play stack. Never spin while playing.
         if(!host.Engine?.isIdle?.()){ctx.waitingForEngine=true;return;}
         const s=coordination(ctx);
         if(!s||s.activeMutation||s.recoveryPending){block(ctx,error(s?.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Recording cannot publish through protected/uncertain application'),!!s?.activeMutation);return;}
         ctx.waitingForEngine=false;ctx.busy=true;ctx.controller=new host.AbortController();const signal=ctx.controller.signal;
-        const item=ctx.queue[ctx.head],start=now();item.state='pending';
+        const item=ctx.queue[ctx.head],start=now();if(item)item.state='pending';
         try{
             if(!ctx.initialized){
                 const initialized=await timeline.initialize(ctx.writer,{signal:signal});
-                if(!initialized.ok){item.state='captured';block(ctx,initialized,false);return;}ctx.initialized=true;
+                if(!initialized.ok){if(item)item.state='captured';block(ctx,initialized,false);return;}ctx.initialized=true;
             }
+            if(!item)return;
             if(signal.aborted||!ctx.processing||disposed){item.state='captured';return;}
             const result=await timeline.append(ctx.writer,item.descriptor.capture,{signal:signal});
             const verified=result.ok?result.value:result.details?.verified===true?result.details:null;
@@ -81,11 +83,29 @@ function createTimelineRecorder(host,timeline,getSession){
             return ok({recording:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,initialNodeId:value.initialCapture.nodeId,automaticNativeSteps:true,defaultStartup:false});
         }catch(e){ctx.capturing=false;ctx.processing=false;clearTimer(ctx);detach(ctx);void timeline.close(ctx.writer);return error(e.code||'RECORDING_START_FAILED',e.message);}
     }
+    function forkFromRestore(parent,baseWire,operationId){
+        if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
+        if([...owned].some(ctx=>ctx.capturing||ctx.busy))return error('OPERATION_BUSY','Previous producer must leave mutation admission first');
+        const session=getSession();if(!session.ok)return session;const startedAt=now(),created=timeline.createRestoredFork(parent,baseWire,operationId);if(!created.ok)return created;const value=created.value;
+        const handle=Object.freeze({recordingCapabilityId:host.crypto.randomUUID()}),ctx={handle:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,session:session.value,namespace:'.ab2Recorder'+handle.recordingCapabilityId.replace(/-/g,''),
+            capturing:true,processing:false,busy:false,initialized:false,timer:null,controller:null,problem:null,waitingForEngine:false,queue:[],head:0,captured:0,verified:0,lastVerified:null,firstVerified:null,
+            lastCapture:null,lastCharCount:value.parentCharCount,targetBytes:0,inputBytes:0,peakPending:0,peakTargetBytes:0,rootContextBytes:0,startMs:now()-startedAt,replayContextPreparation:null,captureMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0},restoredFork:true,receiptVerified:false,forkNodeId:value.forkNodeId,parentBranchId:value.parentBranchId};
+        try{host.jQuery(host.document).on(':historyupdate'+ctx.namespace,()=>onHistory(ctx)).on(':passageend'+ctx.namespace,()=>schedule(ctx));records.set(handle,ctx);owned.add(ctx);
+            return ok({recording:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,forkNodeId:value.forkNodeId,parentBranchId:value.parentBranchId,captureReady:true,publicationHeldForReceipt:true});
+        }catch(e){ctx.capturing=false;ctx.processing=false;detach(ctx);void timeline.close(ctx.writer);return error(e.code||'RECORDING_START_FAILED',e.message);}
+    }
+    async function activateRestoredFork(handle){
+        const ctx=get(handle);if(!ctx?.restoredFork)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned restored fork required');if(ctx.busy)return error('OPERATION_BUSY','Fork activation in flight');
+        ctx.receiptVerified=true;ctx.busy=true;ctx.controller=new host.AbortController();
+        try{const initialized=await timeline.initialize(ctx.writer,{signal:ctx.controller.signal});if(!initialized.ok){block(ctx,initialized,false);return initialized;}ctx.initialized=true;ctx.processing=true;return ok({branchCreated:true,recordingCaptureReady:ctx.capturing,recordingContinuationReady:ctx.capturing,branchId:ctx.branchId,profileId:ctx.profileId,writerId:ctx.writerId,forkNodeId:ctx.forkNodeId,recording:handle,writer:ctx.writer,pendingCaptures:pending(ctx)});}
+        catch(e){const result=error(e.code||'FORK_ACTIVATION_FAILED',e.message);block(ctx,result,false);return result;}
+        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);}
+    }
     function inspect(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         const count=pending(ctx),items=ctx.queue.slice(ctx.head,ctx.head+1000),committed=items.filter(item=>item.state==='committed-unverified').length;
         return ok({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,identity:'observed-source-unbound',automaticNativeSteps:true,defaultStartup:false,
-            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
+            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,restoredFork:!!ctx.restoredFork,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,forkNodeId:ctx.forkNodeId||null,parentBranchId:ctx.parentBranchId||null,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
             captured:ctx.captured,pending:count,verified:ctx.verified,committedUnverified:committed,committedUnverifiedComplete:count<=1000&&!ctx.busy,
             inFlightDurableOutcomeUnconfirmed:ctx.busy,pendingStateMeaning:'last observed fact; in-flight durable outcome may be unknown',
             firstVerified:ctx.firstVerified?Object.assign({},ctx.firstVerified):null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,
@@ -102,6 +122,7 @@ function createTimelineRecorder(host,timeline,getSession){
     function retry(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         if(ctx.busy)return error('OPERATION_BUSY','Previous attempt still in flight');
+        if(ctx.restoredFork&&!ctx.receiptVerified)return error('RECOVERY_PENDING','Fork publication is held for an unverified restore receipt');
         // Only the original frozen queue resumes. Missing game steps are never fabricated.
         ctx.processing=true;ctx.problem=null;schedule(ctx);return ok({scheduled:true,pending:pending(ctx),capturing:ctx.capturing,automaticRetry:false});
     }
@@ -110,7 +131,7 @@ function createTimelineRecorder(host,timeline,getSession){
         const item=ctx.queue.slice(ctx.head).find(row=>row.descriptor.nodeId===nodeId);
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
-    return Object.freeze({start:start,inspect:inspect,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    return Object.freeze({start:start,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,inspect:inspect,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }
