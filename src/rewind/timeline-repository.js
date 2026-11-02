@@ -1,6 +1,6 @@
 // Stage immutable data, verify its captured result, then publish the durable head.
 function createTimelineRepository(host,store){
-    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),maxChars=32*1024*1024;
+    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024;
     const withoutHash=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='recordSha256'));
     function cancelled(options){if(options?.signal?.aborted)schema.issue('Timeline operation cancelled','CANCELLED');if(options?.live&&!options.live())schema.issue('Timeline writer no longer active','OPERATION_INVALID');}
     function fail(error,phase,nodeId,committed,published){return failure(error.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof error.code==='string'?error.code:'TIMELINE_STORAGE_FAILED',phase,{nodeId:nodeId||null,committed:!!committed,publicationCommitted:!!published,verified:false,reason:error.message});}
@@ -24,6 +24,17 @@ function createTimelineRepository(host,store){
     }
     async function readSource(ids,options){return context(await store.readSource(ids,options?.signal),true);}
     async function load(nodeId,body,requireVerified,options){schema.id(nodeId);return bundle(await store.readNode(nodeId,body,options?.signal),body,requireVerified);}
+    async function verifyReplayContext(record,root,rootWire){
+        if(!record)schema.issue('Root replay context was not captured for this timeline','REPLAY_CONTEXT_UNAVAILABLE');
+        const fields=['schemaVersion','rootNodeId','profileId','branchId','writerId','source','rootResultSha256','rootRecordSha256','format','payloadBytes','payloadSha256','capturedAt','wire','recordSha256'];
+        if(Object.keys(record).length!==fields.length||Object.keys(record).some(k=>!fields.includes(k))||record.schemaVersion!==1||record.format!==replay.format||root.parentNodeId!==null||record.rootNodeId!==root.nodeId||record.profileId!==root.profileId||record.branchId!==root.branchId||record.writerId!==root.writerId||record.rootResultSha256!==root.resultSha256||record.rootRecordSha256!==root.recordSha256||record.capturedAt!==root.capturedAt)schema.issue('Replay context belongs to another root','REPLAY_ROOT_MISMATCH');
+        schema.source(record.source);if(Object.keys(root.source).some(key=>record.source[key]!==root.source[key]))schema.issue('Replay context source differs from root','REPLAY_ROOT_MISMATCH');
+        if(typeof record.wire!=='string'||record.wire.length>64*1024*1024||!Number.isSafeInteger(record.payloadBytes)||record.payloadBytes<1)schema.issue('Replay context body malformed','HASH_MISMATCH');
+        const {wire,recordSha256,...metadata}=record,payload=bytes.bytes(wire);
+        if(await schema.hash(metadata)!==recordSha256||payload.length!==record.payloadBytes||await bytes.sha256(payload)!==record.payloadSha256||await schema.hash(rootWire)!==record.rootResultSha256)schema.issue('Replay context or root checksum differs','HASH_MISMATCH');
+        const decoded=replay.decode(wire,rootWire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);
+        if(['namespace','gameVersion','engineVersion'].some(k=>decoded.value.environment[k]!==root.source[k]))schema.issue('Replay environment differs from root','ENVIRONMENT_MISMATCH');return decoded.value;
+    }
     async function initialize(request,capability,options){
         let committed=false;
         try{
@@ -37,10 +48,11 @@ function createTimelineRepository(host,store){
     }
     function freezeRequest(request){
         const names=['nodeId','profileId','branchId','writerId','parentNodeId','seq','capturedAt','source','capture','forceAnchor','momentWire','baseWire'],descriptors=Object.getOwnPropertyDescriptors(request||{});
-        if(Object.keys(descriptors).length!==names.length||Object.keys(descriptors).some(key=>!names.includes(key))||Object.values(descriptors).some(d=>d.get||d.set))schema.issue('Explicit frozen timeline capture required','REQUEST_INVALID');
-        const {momentWire,baseWire,...metadata}=request,copy=schema.clone(metadata);
+        if(Object.keys(descriptors).length!==names.length+(Object.hasOwn(descriptors,'replayContextWire')?1:0)||Object.keys(descriptors).some(key=>!names.includes(key)&&key!=='replayContextWire')||Object.values(descriptors).some(d=>d.get||d.set))schema.issue('Explicit frozen timeline capture required','REQUEST_INVALID');
+        const {momentWire,baseWire,replayContextWire=null,...metadata}=request,copy=schema.clone(metadata);
         if(typeof momentWire!=='string'||momentWire.length>maxChars||!(baseWire===null||typeof baseWire==='string'&&baseWire.length<=maxChars)||typeof copy.forceAnchor!=='boolean')schema.issue('Frozen complete moment strings required','REQUEST_INVALID');
-        return Object.assign(copy,{momentWire:momentWire,baseWire:baseWire});
+        if(replayContextWire!==null&&(typeof replayContextWire!=='string'||replayContextWire.length>64*1024*1024))schema.issue('Frozen replay context must be an independent string','REQUEST_INVALID');
+        return Object.assign(copy,{momentWire:momentWire,baseWire:baseWire,replayContextWire:replayContextWire});
     }
     async function prepare(request,capability,options){
         try{
@@ -58,7 +70,13 @@ function createTimelineRepository(host,store){
                 payloadFormat:kind==='anchor'?'ab2-typed-moment-v1':deltas.format,payloadSha256:payloadSha256,payloadBytes:encoded.length,capturedAt:frozen.capturedAt,source:frozen.source,capture:frozen.capture});
             await schema.check('node',node);if(parent)schema.parent(node,parent.node,ctx.branch);
             const payload={nodeId:node.nodeId,wire:wire,payloadSha256:payloadSha256,payloadBytes:encoded.length},job=await schema.seal({schemaVersion:1,nodeId:node.nodeId,nodeRecordSha256:node.recordSha256,payloadSha256:payloadSha256,resultSha256:resultSha256,phase:'committed-unverified',revision:1,createdAt:node.capturedAt,verifiedAt:null});
-            await schema.check('job',job);cancelled(options);return ok({node:node,payload:payload,job:job,parent:parent?{node:parent.node,job:parent.job,...(parent.payload?{payload:parent.payload}:{})}:null,baseWire:frozen.baseWire,resultWire:frozen.momentWire});
+            let replayContext=null;
+            if(frozen.replayContextWire!==null){
+                if(parent)schema.issue('Replay root context cannot be attached to a non-root','REPLAY_ROOT_MISMATCH');
+                const contextBytes=bytes.bytes(frozen.replayContextWire),metadata={schemaVersion:1,rootNodeId:node.nodeId,profileId:node.profileId,branchId:node.branchId,writerId:node.writerId,source:schema.clone(node.source),rootResultSha256:node.resultSha256,rootRecordSha256:node.recordSha256,format:replay.format,payloadBytes:contextBytes.length,payloadSha256:await bytes.sha256(contextBytes),capturedAt:node.capturedAt};
+                replayContext=Object.assign(metadata,{wire:frozen.replayContextWire,recordSha256:await schema.hash(metadata)});await verifyReplayContext(replayContext,node,frozen.momentWire);
+            }
+            await schema.check('job',job);cancelled(options);return ok({node:node,payload:payload,job:job,parent:parent?{node:parent.node,job:parent.job,...(parent.payload?{payload:parent.payload}:{})}:null,baseWire:frozen.baseWire,resultWire:frozen.momentWire,replayContext:replayContext});
         }catch(error){return fail(error,'prepare-timeline-node',request?.nodeId,false,false);}
     }
     async function verifyCaptured(value,prepared){
@@ -79,7 +97,7 @@ function createTimelineRepository(host,store){
         try{
             const cap=schema.clone(capability);cancelled(options);const expected=await readSource(prepared.node,options);capCheck(expected,cap);
             const pendingBranch=await schema.seal(Object.assign(withoutHash(expected.branch),{pendingNodeId:prepared.node.nodeId,revision:expected.branch.revision+1}));await schema.check('branch',pendingBranch);
-            cancelled(options);const staged=await store.stage(expected,prepared.node,prepared.payload,prepared.job,pendingBranch,prepared.parent,cap,options?.signal,options?.live);committed=true;
+            cancelled(options);const staged=await store.stage(expected,prepared.node,prepared.payload,prepared.job,pendingBranch,prepared.parent,cap,options?.signal,options?.live,prepared.replayContext);committed=true;
             // Once the body commits, read it even if cancellation/disposal arrived; report real committed facts.
             let verified=await load(prepared.node.nodeId,true,false,null);published=verified.job.phase==='verified';
             if(verified.node.kind==='delta'){
@@ -88,13 +106,15 @@ function createTimelineRepository(host,store){
                 if(parent.value.wire!==prepared.baseWire||parent.value.resultSha256!==verified.node.baseResultSha256)schema.issue('Stored parent closure differs from the frozen capture base','DEPENDENCY_INVALID');
             }
             await verifyCaptured(verified,prepared);
+            if(prepared.replayContext){const context=await store.readReplayContext(verified.node.nodeId);await verifyReplayContext(context,verified.node,prepared.resultWire);if(context.recordSha256!==prepared.replayContext.recordSha256||context.wire!==prepared.replayContext.wire)schema.issue('Stored replay context differs from captured root','WRITE_CONFLICT');}
             if(!published){
                 cancelled(options);const nextBranch=await schema.seal(Object.assign(withoutHash(verified.branch),{pendingNodeId:null,headNodeId:verified.node.nodeId,headSeq:verified.node.seq,headResultSha256:verified.node.resultSha256,headRevision:verified.branch.headRevision+1,revision:verified.branch.revision+1}));
                 const nextJob=await schema.seal(Object.assign(withoutHash(verified.job),{phase:'verified',revision:2,verifiedAt:new Date().toISOString()}));await schema.check('branch',nextBranch);await schema.check('job',nextJob);
-                cancelled(options);await store.publish({profile:verified.profile,branch:verified.branch,writer:verified.writer},verified,nextBranch,nextJob,prepared.parent,cap,options?.signal,options?.live);published=true;
+                cancelled(options);await store.publish({profile:verified.profile,branch:verified.branch,writer:verified.writer},verified,nextBranch,nextJob,prepared.parent,cap,options?.signal,options?.live,prepared.replayContext);published=true;
                 verified=await load(prepared.node.nodeId,true,true,null);await verifyCaptured(verified,prepared);
             }
-            return ok(receipt(verified,staged.existing),options?.signal?.aborted?[{code:'CANCEL_AFTER_PUBLISH',reason:'Timeline node already published and independently verified'}]:[]);
+            if(prepared.replayContext){const context=await store.readReplayContext(verified.node.nodeId);await verifyReplayContext(context,verified.node,prepared.resultWire);if(context.recordSha256!==prepared.replayContext.recordSha256||context.wire!==prepared.replayContext.wire)schema.issue('Replay context changed after publication','WRITE_CONFLICT');}
+            return ok(Object.assign(receipt(verified,staged.existing),{replayContextVerified:!!prepared.replayContext}),options?.signal?.aborted?[{code:'CANCEL_AFTER_PUBLISH',reason:'Timeline node already published and independently verified'}]:[]);
         }catch(error){return fail(error,'commit-timeline-node',prepared?.node?.nodeId,committed,published);}
     }
     async function inspect(nodeId,options){try{const value=await load(nodeId,false,false,options);return ok({node:value.node,job:value.job,committed:true,verifiedAtCommit:value.job.phase==='verified',payloadRead:false,identity:'observed-source-unbound'});}catch(error){return fail(error,'inspect-timeline-node',nodeId,false,false);}}
@@ -146,5 +166,6 @@ function createTimelineRepository(host,store){
             if(verified.branch.recordSha256!==branch.recordSha256||verified.writer.recordSha256!==writer.recordSha256)schema.issue('Writer close readback changed','WRITE_CONFLICT');return ok({closed:true,committed:true,pendingNodeId:verified.branch.pendingNodeId});
         }catch(error){return fail(error,'close-timeline-writer',null,committed,false);}
     }
-    return Object.freeze({initialize:initialize,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource});
+    async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
+    return Object.freeze({initialize:initialize,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext});
 }

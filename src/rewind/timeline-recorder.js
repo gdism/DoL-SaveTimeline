@@ -12,9 +12,9 @@ function createTimelineRecorder(host,timeline,getSession){
     function enqueue(ctx,descriptor){
         if(ctx.lastCapture===descriptor.capture)return;
         const targetBytes=descriptor.charCount*2,baseBytes=ctx.lastCharCount*2;
-        ctx.queue.push({descriptor:descriptor,queuedAt:now(),targetBytes:targetBytes,inputBytes:targetBytes+baseBytes,state:'captured'});
+        ctx.queue.push({descriptor:descriptor,queuedAt:now(),targetBytes:targetBytes,inputBytes:targetBytes+baseBytes+(descriptor.seq===1?ctx.rootContextBytes:0),state:'captured'});
         ctx.lastCapture=descriptor.capture;ctx.lastCharCount=descriptor.charCount;
-        ctx.captured++;ctx.targetBytes+=targetBytes;ctx.inputBytes+=targetBytes+baseBytes;
+        ctx.captured++;ctx.targetBytes+=targetBytes;ctx.inputBytes+=targetBytes+baseBytes+(descriptor.seq===1?ctx.rootContextBytes:0);
         ctx.captureMs.last=descriptor.captureMs;ctx.captureMs.max=Math.max(ctx.captureMs.max,descriptor.captureMs);ctx.captureMs.total+=descriptor.captureMs;
         ctx.peakPending=Math.max(ctx.peakPending,pending(ctx));ctx.peakTargetBytes=Math.max(ctx.peakTargetBytes,ctx.targetBytes);
     }
@@ -69,11 +69,11 @@ function createTimelineRecorder(host,timeline,getSession){
         if(typeof host.setTimeout!=='function'||typeof host.clearTimeout!=='function'||!host.AbortController||!host.Engine?.isIdle?.())return error('ENGINE_NOT_READY','Idle native engine and cancellable task scheduling required');
         if([...owned].some(ctx=>ctx.capturing||ctx.processing||ctx.busy))return error('OPERATION_BUSY','One active automatic producer per module');
         const session=getSession();if(!session.ok)return session;
-        const created=timeline.create();if(!created.ok)return created;
+        const startedAt=now(),created=timeline.create({captureReplayContext:true});if(!created.ok)return created;
         const handle=Object.freeze({recordingCapabilityId:host.crypto.randomUUID()}),value=created.value;
         const ctx={handle:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,session:session.value,namespace:'.ab2Recorder'+handle.recordingCapabilityId.replace(/-/g,''),
             capturing:true,processing:true,busy:false,initialized:false,timer:null,controller:null,problem:null,waitingForEngine:false,queue:[],head:0,captured:0,verified:0,lastVerified:null,firstVerified:null,
-            lastCapture:null,lastCharCount:0,targetBytes:0,inputBytes:0,peakPending:0,peakTargetBytes:0,captureMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0}};
+            lastCapture:null,lastCharCount:0,targetBytes:0,inputBytes:0,peakPending:0,peakTargetBytes:0,rootContextBytes:2*(value.replayContextPreparation?.charCount||0),startMs:now()-startedAt,replayContextPreparation:value.replayContextPreparation,captureMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0}};
         try{
             enqueue(ctx,value.initialCapture);
             host.jQuery(host.document).on(':historyupdate'+ctx.namespace,()=>onHistory(ctx)).on(':passageend'+ctx.namespace,()=>schedule(ctx));
@@ -85,7 +85,7 @@ function createTimelineRecorder(host,timeline,getSession){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         const count=pending(ctx),items=ctx.queue.slice(ctx.head,ctx.head+1000),committed=items.filter(item=>item.state==='committed-unverified').length;
         return ok({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,identity:'observed-source-unbound',automaticNativeSteps:true,defaultStartup:false,
-            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
+            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
             captured:ctx.captured,pending:count,verified:ctx.verified,committedUnverified:committed,committedUnverifiedComplete:count<=1000&&!ctx.busy,
             inFlightDurableOutcomeUnconfirmed:ctx.busy,pendingStateMeaning:'last observed fact; in-flight durable outcome may be unknown',
             firstVerified:ctx.firstVerified?Object.assign({},ctx.firstVerified):null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,

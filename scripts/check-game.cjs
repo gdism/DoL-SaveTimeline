@@ -34,6 +34,7 @@ const exerciseTimeline = process.argv.includes('--timeline');
 const exerciseTimelineRecorder = process.argv.includes('--timeline-recorder');
 const exerciseEntryReplay = process.argv.includes('--entry-replay');
 const exerciseReplayContext = process.argv.includes('--replay-context');
+const exerciseTimelineContext = process.argv.includes('--timeline-context');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -160,6 +161,18 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseTimelineContext){
+            report.stage='timeline-root-context';save();const probe=require('../tests/browser-timeline-context.cjs');
+            report.timelineContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify('start')+')');
+            if(report.timelineContext?.status!=='passed')throw Error('Persistent root context checks failed');save();
+            if(report.timelineContext.reloadRequired){
+                const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});
+                report.contextReloadLoaderId=await waitForNewDocument(client,previous,45);
+                await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Rewind?.readTimelineReplayContext && typeof JSON._real_stringify==="function"',45);
+                report.timelineContextResume=await client.evaluate('('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.timelineContext)+')');
+                if(report.timelineContextResume?.status!=='passed')throw Error('Persistent root context reload checks failed');save();
+            }
+        }
         if(exerciseReplayContext){
             report.stage='root-replay-context';save();const probe=require('../tests/browser-replay-context.cjs');
             const input=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()));

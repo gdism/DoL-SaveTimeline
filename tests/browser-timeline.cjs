@@ -1,10 +1,10 @@
 // Actual native steps, IndexedDB faults and process-restart reconstruction.
 module.exports=async function exerciseTimeline(phase,previous){
     const api=window.AutoBackup2Rewind,ensure=(v,m)=>{if(!v)throw Error(m);},rawStringify=JSON._real_stringify.bind(JSON),sc=window.SugarCube;
-    const name='AutoBackup2.Timeline',tables=['profiles','branches','writers','nodes','payloads','jobs'];
+    const name='AutoBackup2.Timeline',tables=['profiles','branches','writers','nodes','payloads','jobs','replayContexts'];
     const hash=async wire=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(wire))),n=>n.toString(16).padStart(2,'0')).join('');
     async function raw(table,id,action){
-        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
         try{return await new Promise((resolve,reject)=>{const tx=db.transaction([table],action?'readwrite':'readonly'),store=tx.objectStore(table);let result;
             tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(tx.error||Error('Owned timeline fixture transaction aborted'));
             const r=id===null?store.getAll():store.get(id);r.onsuccess=()=>{try{result=r.result;if(action)action(result,store);}catch(error){tx.abort();reject(error);}};
@@ -29,6 +29,8 @@ module.exports=async function exerciseTimeline(phase,previous){
         for(const table of ['profiles','branches','writers','nodes','jobs'])ensure((await raw(table,null)).every(row=>!Object.hasOwn(row,'wire')),'A metadata table stored a hidden full body');
         const anchorPayloads=(await raw('payloads',null)).filter(row=>anchorIds.has(row.nodeId));
         for(const body of anchorPayloads)ensure(await hash(body.wire)!==previous.targetSha256,'Target complete body was stored as another anchor cache');
+        const contextRows=await raw('replayContexts',null);for(const row of contextRows){const value=JSON._real_parse(row.wire);for(const wire of [...value.native.prefixFrames,...value.native.futureFrames])ensure(await hash(wire)!==previous.targetSha256,'Target body hidden in a replay context frame');}
+        const context=await api.readTimelineReplayContext(previous.rootNodeId);ensure(context.ok&&context.value.payloadSha256===previous.replayContextSha256,'Persistent root context missing after process restart');
         const oldWriter=await api.initializeTimelineSource(previous.writer),oldCapture=await api.appendTimelineCapture(previous.writer,previous.capture);
         ensure(oldWriter.code==='OPERATION_INVALID'&&oldCapture.code==='OPERATION_INVALID','Restart adopted an old writer or capture from copied IDs');
         let metadataReads=0;try{IDBObjectStore.prototype.get=function(key){if(this.transaction.db.name===name&&this.name==='payloads')metadataReads++;return originalGet.call(this,key);};const inspected=await api.inspectTimelineNode(previous.targetNodeId);ensure(inspected.ok&&inspected.value.payloadRead===false&&inspected.value.verifiedAtCommit,'Metadata inspection failed');}
@@ -44,7 +46,7 @@ module.exports=async function exerciseTimeline(phase,previous){
     sc.Engine.play('Start2');for(let i=0;i<4;i++)sc.Engine.play('Orphanage Intro');sc.State.goTo(3);sc.Engine.show();
     for(let i=0;i<100&&!sc.State.variables.weatherObj?.starSeed;i++)await new Promise(resolve=>setTimeout(resolve,20));
     ensure(sc.State.variables.weatherObj?.starSeed&&document.querySelectorAll('#passages .error').length===0,'Current native source not healthy');
-    const source=api.createTimelineSource();ensure(source.ok&&!source.value.initialized,'Source did not synchronously fix the initial moment');const writer=source.value.writer,captures=[source.value.initialCapture],captureMs=[source.value.initialCapture.captureMs];
+    const source=api.createTimelineSource({captureReplayContext:true});ensure(source.ok&&!source.value.initialized,'Source did not synchronously fix the initial moment');const writer=source.value.writer,captures=[source.value.initialCapture],captureMs=[source.value.initialCapture.captureMs];
     ensure(!(await indexedDB.databases()).some(db=>db.name===name),'Source capture created storage before explicit initialization');
     ensure((await api.appendTimelineCapture(writer,captures[0].capture)).code==='SOURCE_NOT_INITIALIZED','Uninitialized source published a node');
     const originalPut=IDBObjectStore.prototype.put,originalTransaction=IDBDatabase.prototype.transaction;let initializationAborted=false,initializing;
@@ -110,7 +112,7 @@ module.exports=async function exerciseTimeline(phase,previous){
     const fork=api.createTimelineSource();ensure(fork.ok,'Fork source failed');sc.State.goTo(sc.State.activeIndex-1);sc.Engine.show();ensure(api.captureTimelineMoment(fork.value.writer).code==='BRANCH_REQUIRED','Native old-frame activation was appended as normal continuation');await api.closeTimelineWriter(fork.value.writer);
     const current=api.captureSessionSnapshot();ensure(current.ok,'Current source comparison unavailable');const native=JSON._real_parse(current.value.wire);
     for(const wire of native.native.frames)ensure(await hash(wire)!==expected[2],'Selected persistent target still available as a native full frame shortcut');
-    const summary={status:'passed',restartRequired:true,profileId:source.value.profileId,writerId:source.value.writerId,writer:writer,capture:captures[2].capture,targetNodeId:receipts[2].nodeId,targetSha256:expected[2],anchorNodeIds:receipts.filter(r=>r.kind==='anchor').map(r=>r.nodeId),
+    const summary={status:'passed',restartRequired:true,profileId:source.value.profileId,writerId:source.value.writerId,writer:writer,capture:captures[2].capture,targetNodeId:receipts[2].nodeId,targetSha256:expected[2],rootNodeId:receipts[0].nodeId,replayContextSha256:(await raw('replayContexts',receipts[0].nodeId)).payloadSha256,anchorNodeIds:receipts.filter(r=>r.kind==='anchor').map(r=>r.nodeId),
         nativeFramesRetained:sc.State.history.length,captured:13,committed:13,verified:13,initializationAtomicAbort:true,headCASConflict:true,nodeAtomicAbort:true,publishAbortStaysUnverified:true,cancelAfterStageKeepsFacts:true,
         everyIntermediateExact:true,ancestorDamageRefusedBeforePublication:ancestorRejected,independentAnchorUnaffected:true,identicalContentProfilesIsolated:true,forgedWriterRefused:true,gapRefused:true,forkRequired:true,sourceReferencesUnchanged:true,captureMs:captureMs,commitMs:commitMs,
         automaticRecorder:false,payloadRows:(await raw('payloads',null)).length,identity:'observed-source-unbound'};

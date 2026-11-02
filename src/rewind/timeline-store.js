@@ -1,18 +1,31 @@
 // Only explicit operations open this database. No deletion or adoption of an old writer.
 function createTimelineStore(host){
-    const name='AutoBackup2.Timeline',tables=['profiles','branches','writers','nodes','payloads','jobs'];
+    const name='AutoBackup2.Timeline',tables=['profiles','branches','writers','nodes','payloads','jobs','replayContexts'];
     const stringify=(host.JSON._real_stringify||host.JSON.stringify).bind(host.JSON),same=(a,b)=>stringify(a)===stringify(b);
     function unchanged(a,b,mutable){
         const strip=value=>Object.fromEntries(Object.entries(value).filter(([key])=>!mutable.includes(key)));
         return same(strip(a),strip(b));
     }
     function error(code,message){return Object.assign(new Error(message),{code:code});}
+    const keyPath=t=>t==='replayContexts'?'rootNodeId':t==='profiles'?'profileId':t==='branches'?'branchId':t==='writers'?'writerId':'nodeId';
+    function requireLayout(db,tx,names){
+        if(db.objectStoreNames.length!==names.length||!names.every(t=>db.objectStoreNames.contains(t)))throw error('SCHEMA_UNSUPPORTED','Unknown timeline table layout');
+        for(const t of names){const store=tx.objectStore(t);if(store.keyPath!==keyPath(t)||store.autoIncrement||store.indexNames.length!==(t==='nodes'?1:0))throw error('SCHEMA_UNSUPPORTED','Unknown timeline key/index layout');
+            if(t==='nodes'&&(!store.indexNames.contains('byBranchSeq')||!store.index('byBranchSeq').unique||stringify(store.index('byBranchSeq').keyPath)!=='["branchId","seq"]'))throw error('SCHEMA_UNSUPPORTED','Unknown timeline node index');}
+    }
     function open(){return new Promise((resolve,reject)=>{
         if(!host.indexedDB){reject(error('ENGINE_UNSUPPORTED','Timeline IndexedDB unavailable'));return;}
-        const request=host.indexedDB.open(name,1);let blocked=false;
-        request.onupgradeneeded=()=>{for(const table of tables){const store=request.result.createObjectStore(table,{keyPath:table==='profiles'?'profileId':table==='branches'?'branchId':table==='writers'?'writerId':'nodeId'});if(table==='nodes')store.createIndex('byBranchSeq',['branchId','seq'],{unique:true});}};
+        const request=host.indexedDB.open(name,2);let blocked=false;
+        request.onupgradeneeded=event=>{try{
+            const db=request.result;
+            if(event.oldVersion===1){
+                requireLayout(db,request.transaction,tables.slice(0,6));
+                db.createObjectStore('replayContexts',{keyPath:'rootNodeId'});
+            }else if(event.oldVersion===0){for(const table of tables){const store=db.createObjectStore(table,{keyPath:table==='replayContexts'?'rootNodeId':table==='profiles'?'profileId':table==='branches'?'branchId':table==='writers'?'writerId':'nodeId'});if(table==='nodes')store.createIndex('byBranchSeq',['branchId','seq'],{unique:true});}}
+            else throw error('SCHEMA_UNSUPPORTED','Unknown timeline version');
+        }catch(e){request.transaction.abort();reject(e);}};
         request.onerror=()=>reject(request.error);request.onblocked=()=>{blocked=true;reject(error('WRITE_CONFLICT','Timeline database upgrade blocked'));};
-        request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();if(blocked){db.close();return;}if(!tables.every(table=>db.objectStoreNames.contains(table))||!db.transaction('nodes','readonly').objectStore('nodes').indexNames.contains('byBranchSeq')){db.close();reject(error('SCHEMA_UNSUPPORTED','Timeline schema incomplete'));return;}resolve(db);};
+        request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();if(blocked){db.close();return;}try{requireLayout(db,db.transaction(tables,'readonly'),tables);resolve(db);}catch(e){db.close();reject(e);}};
     });}
     async function transaction(mode,signal,action){
         if(signal?.aborted)throw error('CANCELLED','Timeline operation cancelled before transaction');
@@ -47,6 +60,7 @@ function createTimelineStore(host){
             t.many(sourceItems(node).concat([['job','jobs',node.nodeId],...(body?[['payload','payloads',node.nodeId]]:[])]),context=>t.done(Object.assign({node:node},context)));
         }catch(error){t.fail(error);}};
     });}
+    function readReplayContext(rootNodeId){return transaction('readonly',null,t=>t.many([['replayContext','replayContexts',rootNodeId]],r=>t.done(r.replayContext)));}
     function requireLive(live){if(live&&!live())throw error('OPERATION_INVALID','Timeline owner/capture no longer active');}
     function requireSource(current,expected,cap,live){
         requireLive(live);
@@ -64,20 +78,23 @@ function createTimelineStore(host){
         if(!current.parent||!current.parentJob||!parent||!same(current.parent,parent.node)||!same(current.parentJob,parent.job)||current.parentJob.phase!=='verified'||current.parent.resultSha256!==node.baseResultSha256)throw error('DEPENDENCY_INVALID','Timeline parent missing, changed or not verified');
         if(node.kind==='delta'&&(!current.parentPayload||!parent.payload||!same(current.parentPayload,parent.payload)))throw error('DEPENDENCY_INVALID','Timeline parent payload changed or disappeared');
     }
-    function stage(expected,node,payload,job,pendingBranch,parent,cap,signal,live){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(expected)).concat(nodeItems(node)),current=>{
+    function stage(expected,node,payload,job,pendingBranch,parent,cap,signal,live,replayContext){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(expected)).concat(nodeItems(node),replayContext?[['replayContext','replayContexts',node.nodeId]]:[]),current=>{
         requireSource(current,expected,cap,live);
         if(current.node||current.payload||current.job){
             if(!same(current.node,node)||!same(current.payload,payload)||current.job?.nodeRecordSha256!==node.recordSha256)throw error('WRITE_CONFLICT','Timeline node ID already contains different data');
+            if(replayContext&&!same(current.replayContext,replayContext))throw error('WRITE_CONFLICT','Replay context changed or is missing');
             t.done({existing:true});return;
         }
         if(current.branch.pendingNodeId!==null||current.branch.headNodeId!==node.parentNodeId||current.branch.headSeq!==node.seq-1||current.branch.headResultSha256!==node.baseResultSha256||pendingBranch.pendingNodeId!==node.nodeId||pendingBranch.revision!==current.branch.revision+1||!unchanged(pendingBranch,current.branch,['pendingNodeId','revision','recordSha256']))throw error('WRITE_CONFLICT','Timeline head/CAS or pending frontier differs');
         requireParent(current,node,parent);
+        if(replayContext){if(node.parentNodeId!==null||replayContext.rootNodeId!==node.nodeId||current.replayContext)throw error('WRITE_CONFLICT','Replay context root collision');t.tx.objectStore('replayContexts').put(replayContext);}
         t.tx.objectStore('nodes').put(node);t.tx.objectStore('payloads').put(payload);t.tx.objectStore('jobs').put(job);t.tx.objectStore('branches').put(pendingBranch);t.done({existing:false});
     }));}
-    function publish(expected,bundle,nextBranch,nextJob,parent,cap,signal,live){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(expected)).concat(nodeItems(bundle.node)),current=>{
+    function publish(expected,bundle,nextBranch,nextJob,parent,cap,signal,live,replayContext){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(expected)).concat(nodeItems(bundle.node),replayContext?[['replayContext','replayContexts',bundle.node.nodeId]]:[]),current=>{
         requireSource(current,expected,cap,live);const node=bundle.node;
         if(!same(current.node,node)||!same(current.payload,bundle.payload)||!same(current.job,bundle.job)||current.job.phase!=='committed-unverified'||current.branch.pendingNodeId!==node.nodeId||current.branch.headNodeId!==node.parentNodeId||current.branch.headSeq!==node.seq-1)throw error('WRITE_CONFLICT','Timeline staged data or head changed before publication');
         requireParent(current,node,parent);
+        if(replayContext&&!same(current.replayContext,replayContext))throw error('WRITE_CONFLICT','Replay context changed before publication');
         if(nextBranch.headNodeId!==node.nodeId||nextBranch.headSeq!==node.seq||nextBranch.headResultSha256!==node.resultSha256||nextBranch.headRevision!==current.branch.headRevision+1||nextBranch.revision!==current.branch.revision+1||nextBranch.pendingNodeId!==null||nextJob.phase!=='verified'||nextJob.nodeId!==node.nodeId||nextJob.nodeRecordSha256!==node.recordSha256||nextJob.revision!==2||!unchanged(nextJob,current.job,['phase','revision','verifiedAt','recordSha256'])||!unchanged(nextBranch,current.branch,['pendingNodeId','headNodeId','headSeq','headResultSha256','headRevision','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid durable timeline publication');
         t.tx.objectStore('jobs').put(nextJob);t.tx.objectStore('branches').put(nextBranch);t.done({published:true});
     }));}
@@ -86,5 +103,5 @@ function createTimelineStore(host){
         if(nextBranch.status!=='closed'||nextWriter.status!=='closed'||nextBranch.revision!==current.branch.revision+1||nextWriter.revision!==current.writer.revision+1||!unchanged(nextWriter,current.writer,['status','revision','recordSha256'])||!unchanged(nextBranch,current.branch,['status','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid timeline closure');
         t.tx.objectStore('writers').put(nextWriter);t.tx.objectStore('branches').put(nextBranch);t.done({closed:true});
     }));}
-    return Object.freeze({name:name,storage:'indexeddb',readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,initialize:initialize,stage:stage,publish:publish,close:close});
+    return Object.freeze({name:name,storage:'indexeddb',readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,stage:stage,publish:publish,close:close});
 }

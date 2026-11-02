@@ -5,6 +5,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
     const now=()=>host.performance?.now?.()??Date.now();
     function issue(code,reason){throw Object.assign(new Error(reason),{code:code});}
     function failureFrom(error,phase){return failure(error.code||'TIMELINE_OPERATION_FAILED',phase,{reason:error.message});}
+    function replayPreparation(ctx){const p=ctx.replayContextPreparation;return p?Object.assign({},p,{details:p.details?Object.assign({},p.details):null}):null;}
     function context(writer,closed){const value=writers.get(writer);if(!value||disposed||!closed&&!value.live)issue(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned timeline writer capability required');return value;}
     function current(ctx){const inspected=ctx.session.inspect();return inspected.ok&&!inspected.value.disposed&&!inspected.value.recoveryPending&&schema.sameSource(inspected.value.source,ctx.source);}
     function live(ctx){return !disposed&&ctx.live&&current(ctx);}
@@ -56,9 +57,10 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             return ok(descriptor(value));
         }catch(error){return failureFrom(error,'capture-timeline-moment');}
     }
-    function create(){
+    function create(options){
         let ctx;
         try{
+            const settings=Object.getOwnPropertyDescriptors(options||{});if(Object.keys(settings).some(k=>k!=='captureReplayContext')||Object.values(settings).some(d=>d.get||d.set)||settings.captureReplayContext&&typeof settings.captureReplayContext.value!=='boolean')issue('REQUEST_INVALID','Explicit replay context option required');
             if(disposed)issue('MODULE_DISPOSED','Timeline module disposed');
             if(!host.document||typeof host.jQuery!=='function'||typeof host.crypto?.randomUUID!=='function')issue('ENGINE_UNSUPPORTED','Native source observation unavailable');
             const acquired=getSession();if(!acquired.ok)return acquired;const inspected=acquired.value.inspect();if(!inspected.ok)return inspected;
@@ -77,7 +79,9 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             const moment=currentMoment(),initial=ctx.seen.get(moment);if(!initial)issue('SOURCE_SHAPE_UNSUPPORTED','Current source moment not in native history');initial.ordinal=0;initial.existing=false;ctx.lastObserved=initial;
             ctx.namespace='.ab2Timeline'+writerId.replace(/-/g,'');host.jQuery(host.document).on(':passageinit'+ctx.namespace,e=>observe(ctx,{type:'passageinit'})).on(':historyupdate'+ctx.namespace,e=>observe(ctx,{type:'historyupdate'})).on(':passageend'+ctx.namespace,e=>observe(ctx,{type:'passageend'}));
             writers.set(writer,ctx);contexts.add(ctx);const initialCapture=capture(writer,{anchor:true});if(!initialCapture.ok){ctx.live=false;detach(ctx);contexts.delete(ctx);return initialCapture;}
-            return ok({writer:writer,profileId:profileId,branchId:branchId,writerId:writerId,identity:'observed-source-unbound',initialized:false,initialCapture:initialCapture.value});
+            ctx.replayContextPreparation=null;
+            if(settings.captureReplayContext?.value){const started=now(),captured=createReplayContextCodec(host).capture(ctx.lastCapture.request.momentWire);ctx.replayContextPreparation={ok:captured.ok,captureMs:now()-started,charCount:captured.ok?captured.value.charCount:0,code:captured.ok?null:captured.code,details:captured.ok?null:captured.details};if(captured.ok)ctx.lastCapture.request.replayContextWire=captured.value.wire;}
+            return ok({writer:writer,profileId:profileId,branchId:branchId,writerId:writerId,identity:'observed-source-unbound',initialized:false,initialCapture:initialCapture.value,replayContextPreparation:replayPreparation(ctx)});
         }catch(error){if(ctx){ctx.live=false;detach(ctx);contexts.delete(ctx);}return failureFrom(error,'create-timeline-source');}
     }
     async function controlled(options,action){
@@ -109,14 +113,14 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             const ready=await guard();if(!ready.ok){request.status='captured';return ready;}
             if(!request.prepared){const prepared=await repo().prepare(request.request,ctx.cap,{signal:signal,live:()=>live(ctx)});if(!prepared.ok){request.status='captured';return prepared;}request.prepared=prepared.value;}
             const result=await repo().commit(request.prepared,ctx.cap,{signal:signal,live:()=>live(ctx)});
-            if(result.ok){request.receipt=result.value;request.status='verified';ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);ctx.lastVerifiedSeq=Math.max(ctx.lastVerifiedSeq,request.request.seq);ctx.pending.delete(request);request.prepared=null;request.request.baseWire=null;if(ctx.lastCapture!==request)request.request.momentWire=null;if(disposed||!ctx.live||!current(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','append-timeline-capture',Object.assign({},result.value,{sourceMatchesCurrent:false}));return result;}
+            if(result.ok){request.receipt=result.value;request.status='verified';ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);ctx.lastVerifiedSeq=Math.max(ctx.lastVerifiedSeq,request.request.seq);ctx.pending.delete(request);request.prepared=null;request.request.baseWire=null;request.request.replayContextWire=null;if(ctx.lastCapture!==request)request.request.momentWire=null;if(disposed||!ctx.live||!current(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','append-timeline-capture',Object.assign({},result.value,{sourceMatchesCurrent:false}));return result;}
             request.status=result.details.committed?'committed-unverified':'captured';if(result.details.committed)ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);return result;
         }finally{request.busy=false;}
     });}
     function inspectSource(writer,options){return controlled(options,async signal=>{
         const ctx=context(writer,true),value={profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,identity:'observed-source-unbound',initialized:ctx.initialized,initializationCommitted:ctx.sourceMayExist,initializationInFlight:ctx.initializing,admissionOpen:ctx.admission,writerLive:ctx.live,
             sourceMatchesCurrent:current(ctx),captured:ctx.captureCount,lastCommittedSeq:ctx.lastCommittedSeq,lastVerifiedSeq:ctx.lastVerifiedSeq,stopReason:ctx.stopReason,
-            pending:[...ctx.pending].map(r=>({nodeId:r.request.nodeId,seq:r.request.seq,status:r.status})),payloadRead:false,automaticRecorder:false};
+            pending:[...ctx.pending].map(r=>({nodeId:r.request.nodeId,seq:r.request.seq,status:r.status})),replayContextPreparation:replayPreparation(ctx),payloadRead:false,automaticRecorder:false};
         if(ctx.initialized||ctx.sourceMayExist){const durable=await repo().readSource({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId},{signal:signal});value.durableBranch=durable.branch;value.persistedWriterStatus=durable.writer.status;}return ok(value);
     });}
     function readCapture(writer,handle,options){return controlled(options,async signal=>{
@@ -134,5 +138,6 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
     return Object.freeze({create:create,initialize:initialize,capture:capture,append:append,inspectSource:inspectSource,readCapture:readCapture,close:close,
         inspectNode:(nodeId,options)=>controlled(options,signal=>repo().inspect(nodeId,{signal:signal})),
         reconstruct:(nodeId,options)=>controlled(options,signal=>repo().reconstruct(nodeId,{signal:signal,traceLimit:options?.traceLimit})),
-        dispose:function(){disposed=true;for(const controller of controllers)controller.abort();for(const ctx of contexts){ctx.live=false;ctx.admission=false;detach(ctx);for(const request of ctx.pending){request.request.momentWire=null;request.request.baseWire=null;request.prepared=null;}if(ctx.lastCapture){ctx.lastCapture.request.momentWire=null;ctx.lastCapture.request.baseWire=null;}ctx.secret=null;}contexts.clear();}});
+        readReplayContext:(nodeId,options)=>controlled(options,signal=>repo().readReplayContext(nodeId,{signal:signal})),
+        dispose:function(){disposed=true;for(const controller of controllers)controller.abort();for(const ctx of contexts){ctx.live=false;ctx.admission=false;detach(ctx);for(const request of ctx.pending){request.request.momentWire=null;request.request.baseWire=null;request.request.replayContextWire=null;request.prepared=null;}if(ctx.lastCapture){ctx.lastCapture.request.momentWire=null;ctx.lastCapture.request.baseWire=null;ctx.lastCapture.request.replayContextWire=null;}ctx.secret=null;}contexts.clear();}});
 }
