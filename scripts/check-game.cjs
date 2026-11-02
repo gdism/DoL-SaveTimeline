@@ -36,6 +36,7 @@ const exerciseEntryReplay = process.argv.includes('--entry-replay');
 const exerciseReplayContext = process.argv.includes('--replay-context');
 const exerciseTimelineContext = process.argv.includes('--timeline-context');
 const exerciseReplayWindow = process.argv.includes('--replay-window');
+const exerciseEntryRestore = process.argv.includes('--timeline-restore');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -60,6 +61,22 @@ async function waitFor(client, expression, seconds) {
         await pause(200);
     }
     throw new Error('Observed-state timeout: ' + (lastError || expression));
+}
+// Long fault sequences run as observable page jobs; no single long CDP request.
+async function observedProbe(client,expression,report,key,seconds=180){
+    const token='__ab2OwnedProbe'+randomUUID().replace(/-/g,''),quoted=JSON.stringify(token);
+    await client.evaluate('(()=>{const job={status:"running"};window['+quoted+']=job;Promise.resolve().then(()=>'+expression+').then(value=>{job.value=value;job.status="passed";},error=>{job.status="failed";job.error={message:String(error.message),stack:String(error.stack||"").slice(0,3000)};});return true;})()');
+    const deadline=performance.now()+seconds*1000;let lastStage=null;
+    while(performance.now()<deadline){
+        const state=await client.evaluate('(()=>{const job=window['+quoted+'];return job?{status:job.status,error:job.error,progress:window.__ab2EntryRestoreProgress||null}:null;})()');
+        if(!state)throw Error('Observed probe document/job disappeared');
+        const stage=JSON.stringify(state.progress);
+        if(stage!==lastStage){lastStage=stage;(report[key+'Progress']||(report[key+'Progress']=[])).push(state.progress);save();}
+        if(state.status==='failed'){report[key+'Failure']=state.error;save();throw Error(state.error.message);}
+        if(state.status==='passed'){const value=await client.evaluate('(()=>{const value=window['+quoted+'].value;delete window['+quoted+'];return value;})()');return value;}
+        await pause(500);
+    }
+    throw Error('Observed probe exceeded explicit '+seconds+' second experiment limit; last stage '+lastStage);
 }
 async function waitForNewDocument(client, previous, seconds) {
     const deadline=performance.now()+seconds*1000;
@@ -162,6 +179,20 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseEntryRestore){
+            const mode=process.argv.includes('--entry-receipt-failure')?'receipt':process.argv.includes('--entry-hash-failure')?'hash':'flow';
+            report.stage='protected-native-entry';save();const probe=require('../tests/browser-entry-restore.cjs');
+            report.entryRestore=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(mode)+')',report,'entryRestore');
+            if(report.entryRestore?.status!=='passed')throw Error('Protected persistent native entry restore failed');save();
+            if(report.entryRestore.reloadRequired){
+                const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});report.entryReloadLoaderId=await waitForNewDocument(client,previous,45);
+                await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Rewind?.prepareTimelineRestore && typeof JSON._real_stringify==="function"',45);
+                const reloaded=await client.evaluate(checkExpression);if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Entry restore reload changed package/source');
+                report.entryReloadSourceSha256=digest(reloaded.source[0].content);report.stage='protected-native-entry-after-reload';save();
+                report.entryRestoreResume=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.entryRestore)+','+JSON.stringify(mode)+')',report,'entryRestoreResume');
+                if(report.entryRestoreResume?.status!=='passed')throw Error('Native entry pending guard failed after reload');save();
+            }
+        }
         if(exerciseReplayWindow){
             report.stage='native-replay-window';save();const probe=require('../tests/browser-replay-window.cjs');
             report.replayWindow=await client.evaluate('('+probe.toString()+')()');

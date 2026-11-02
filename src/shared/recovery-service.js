@@ -19,7 +19,7 @@ function createNativeSessionApplication(host,codec){
     return Object.freeze({prepare:prepare,apply:apply});
 }
 function createRecoveryService(host,moduleName,snapshotCodec,getSession,providedRepository,providedApplication){
-    let repository=providedRepository,disposed=false;const prepared=new Map(),controllers=new Set(),maxPrepared=4,application=providedApplication||createNativeSessionApplication(host,snapshotCodec);
+    let repository=providedRepository,disposed=false;const prepared=new Map(),controllers=new Set(),maxPrepared=4,application=providedApplication||createNativeSessionApplication(host,snapshotCodec),nativeEntry=application.kind==='native-entry';
     function repo(){if(!repository)repository=createRecoveryRepository(host,createRecoveryStore(host,moduleName),snapshotCodec,moduleName);return repository;}
     function unavailable(phase){return failure('MODULE_DISPOSED',phase);}
     async function controlled(options,action){
@@ -48,17 +48,18 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         if(prepared.size>=maxPrepared)return failure('PREPARATION_LIMIT','prepare-safety-copy',{reason:'Release an earlier in-memory preparation first; stored copies are retained'});
         const acquired=getSession();if(!acquired.ok)return acquired;const session=acquired.value,plan=session.prepare('restore-current');if(!plan.ok)return plan;
         if(target){
-            if(!providedApplication&&host.State.qc!==1){session.cancel(plan.value.ticket);return failure('SESSION_QC_UNSUPPORTED','prepare-session-restore');}
+            if((!providedApplication||nativeEntry)&&host.State.qc!==1){session.cancel(plan.value.ticket);return failure('SESSION_QC_UNSUPPORTED','prepare-session-restore');}
             const environment=target.decoded.environment,current=plan.value.source;
             if(['namespace','gameVersion','engineVersion'].some(key=>environment?.[key]!==current[key])){session.cancel(plan.value.ticket);return failure('ENVIRONMENT_MISMATCH','prepare-session-restore');}
             if(host.Engine?.isIdle&&!host.Engine.isIdle()){session.cancel(plan.value.ticket);return failure('ENGINE_NOT_READY','prepare-session-restore');}
-            if(typeof target.decoded.active?.random?.enabled==='boolean'&&target.decoded.active.random.enabled!==!!host.State.prng?.isEnabled?.()){session.cancel(plan.value.ticket);return failure('PRNG_MODE_MISMATCH','prepare-session-restore');}
+            const random=target.decoded.active?.random||target.decoded.random;
+            if(typeof random?.enabled==='boolean'&&random.enabled!==!!host.State.prng?.isEnabled?.()){session.cancel(plan.value.ticket);return failure('PRNG_MODE_MISMATCH','prepare-session-restore');}
         }
         const capturedAt=new Date().toISOString(),capture=snapshotCodec.capture();if(!capture.ok){session.cancel(plan.value.ticket);return capture;}
         const inspected=session.inspect();if(!inspected.ok){session.cancel(plan.value.ticket);return inspected;}
         const request={operationId:plan.value.ticket.operationId,source:Object.assign({ownerId:inspected.value.ownerId},plan.value.source),capturedAt:capturedAt,wire:capture.value.wire};
         const entry={request:request,ticket:plan.value.ticket,session:session,busy:false,saved:null,target:target||null};prepared.set(request.operationId,entry);
-        const result=await save(entry,signal);if(result.ok&&target)Object.assign(result.value,{kind:'session-restore',targetSha256:target.sha256});return result;
+        const result=await save(entry,signal);if(result.ok&&target)Object.assign(result.value,{kind:nativeEntry?'timeline-entry-restore':'session-restore',targetSha256:target.sha256,...(nativeEntry?{targetNodeId:target.decoded.reference.nodeId}:{})});return result;
     }
     function prepare(options){return controlled(options,signal=>begin(signal,null));}
     async function pending(){
@@ -77,7 +78,9 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         if(signal.aborted)return failure('CANCELLED','prepare-session-restore');
         const owner=getSession();if(!owner.ok)return owner;const local=owner.value.inspect().value.recoveryPending;if(local)return failure('RECOVERY_PENDING','prepare-session-restore',local);
         const target=application.prepare(wire);if(!target.ok)return target;
-        const frozenWire=wire,bytes=createByteTools(host),sha256=await bytes.sha256(bytes.bytes(frozenWire)),guard=await pending();
+        const frozenWire=wire,bytes=createByteTools(host),sha256=await bytes.sha256(bytes.bytes(frozenWire));
+        if(nativeEntry&&await bytes.sha256(bytes.bytes(target.value.selectedWire))!==target.value.reference.resultSha256)return failure('HASH_MISMATCH','prepare-native-entry',{reason:'Entry wire does not match its selected node result SHA'});
+        const guard=await pending();
         if(!guard.ok)return guard;if(guard.value.pending.length)return failure('RECOVERY_PENDING','prepare-session-restore',{pending:guard.value.pending,stateApplied:false});
         // Capture the current session after target preparation; game remains unlocked while awaiting.
         return begin(signal,{wire:frozenWire,sha256:sha256,decoded:target.value});
@@ -89,24 +92,30 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         entry.busy=true;let armed=false;
         try{
             const guard=await pending();if(!guard.ok)return guard;if(guard.value.pending.length)return failure('RECOVERY_PENDING','apply-session-restore',{pending:guard.value.pending,stateApplied:false});
-            const arm=await repo().arm(operationId,entry.target.sha256);
+            const arm=await repo().arm(operationId,entry.target.sha256,nativeEntry?entry.target.decoded.reference:undefined);
             if(!arm.ok){if(arm.details?.committed){entry.session.markUncertain(entry.ticket,'Application arm was committed but not verified');prepared.delete(operationId);}return failure(arm.code,arm.phase,Object.assign({},arm.details,{safetyReady:true,stateApplied:false,applicationAttempted:false}));}
             armed=true;
             if(arm.value.copy.wire!==entry.request.wire||arm.value.copy.recordSha256!==entry.saved.recordSha256||arm.value.copy.capturedAt!==entry.request.capturedAt||Object.keys(entry.request.source).some(key=>arm.value.copy.source[key]!==entry.request.source[key])){entry.session.markUncertain(entry.ticket,'Protection copy no longer belongs to the prepared operation');return failure('RECOVERY_PENDING','apply-session-restore',{operationId:operationId,applicationAttempted:false,stateApplied:false});}
             const source=()=>{if(host.Engine?.isIdle&&!host.Engine.isIdle())throw Object.assign(Error('Native engine not idle at final comparison'),{code:'ENGINE_NOT_READY'});const r=snapshotCodec.capture();if(!r.ok)throw Object.assign(Error(r.details?.reason||r.code),{code:r.code});return r.value.wire;};
             const applied=await entry.session.apply(entry.ticket,entry.request.wire,source,()=>{
-                try{application.apply(entry.target.decoded);if(source()!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});return {outcome:'applied'};}
+                try{application.apply(entry.target.decoded);const resultWire=source();if(!nativeEntry&&resultWire!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});return nativeEntry?{outcome:'applied',resultWire:resultWire}:{outcome:'applied'};}
                 catch(error){
                     // No await/user input gap: compensate this same synchronous application attempt only.
-                    try{application.apply(arm.value.decoded,true);if(source()!==entry.request.wire)throw Error('Full protection copy compensation mismatch');}
+                    try{const compensate=application.compensate||application.apply;compensate(arm.value.decoded,true);if(source()!==entry.request.wire)throw Error('Full protection copy compensation mismatch');}
                     catch(compensation){throw Error('Application failed: '+error.message+'; compensation unverified: '+compensation.message);}
                     return {outcome:'compensated',problem:{code:typeof error.code==='string'?error.code:'APPLICATION_FAILED',reason:error.message}};
                 }
             },{signal:signal});
             const outcome=applied.ok?applied.value.value.outcome:applied.details?.applicationAttempted?'pending':'refused';
             const problem=applied.ok?applied.value.value.problem:{code:applied.code,reason:applied.details?.reason||'Application refused before mutation'};
-            const receipt=await repo().settle(operationId,entry.target.sha256,outcome,problem);
-            const facts={operationId:operationId,safetyReady:true,applicationAttempted:applied.ok||!!applied.details?.applicationAttempted,stateApplied:outcome==='applied'?true:outcome==='pending'?null:false,compensationVerified:outcome==='compensated',targetSha256:entry.target.sha256,receiptVerified:receipt.ok};
+            const facts={operationId:operationId,safetyReady:true,applicationAttempted:applied.ok||!!applied.details?.applicationAttempted,stateApplied:outcome==='applied'?true:outcome==='pending'?null:false,compensationVerified:outcome==='compensated',targetSha256:entry.target.sha256,...(nativeEntry?{targetKind:'native-entry',targetNodeId:entry.target.decoded.reference.nodeId,targetEntrySha256:entry.target.decoded.reference.resultSha256,recordingContinuationReady:false,branchCreated:false}:{})};
+            let resultSha256;
+            if(nativeEntry&&outcome==='applied'){
+                try{const bytes=createByteTools(host);resultSha256=await bytes.sha256(bytes.bytes(applied.value.value.resultWire));}
+                catch(e){entry.session.markUncertain(entry.ticket,'Applied entry complete result hash unavailable');return failure('RECOVERY_PENDING','hash-entry-result',Object.assign(facts,{receiptVerified:false,resultHashError:e.message}));}
+            }
+            const receipt=await repo().settle(operationId,entry.target.sha256,outcome,problem,resultSha256);facts.receiptVerified=receipt.ok;
+            if(nativeEntry)facts.resultSha256=outcome==='applied'?resultSha256:outcome==='compensated'?entry.saved.payloadSha256:null;
             if(!receipt.ok){entry.session.markUncertain(entry.ticket,'Application outcome receipt unverified');return failure('RECOVERY_PENDING','apply-session-restore',Object.assign(facts,{receiptError:receipt.code}));}
             if(outcome==='pending')return failure('RECOVERY_PENDING','apply-session-restore',facts);
             if(outcome==='compensated')return failure('APPLICATION_FAILED','apply-session-restore',Object.assign(facts,{reason:problem.reason}));

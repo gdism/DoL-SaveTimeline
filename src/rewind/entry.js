@@ -3,12 +3,17 @@ function createRewindModule(adapter,host) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
-    let operations,recoveryService,timelineService,recorder;
+    let operations,recoveryService,timelineService,recorder,entryRecoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
     function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'rewind',snapshotCodec,session);return recoveryService;}
     function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending());return timelineService;}
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session);return recorder;}
+    function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec));return entryRecoveryService;}
+    async function prepareTimelineRestore(nodeId,options){
+        if(disposed)return failure('MODULE_DISPOSED','prepare-timeline-restore');const window=await timeline().readReplayWindow(nodeId,options);if(!window.ok)return window;
+        if(disposed||options?.signal?.aborted)return failure(disposed?'MODULE_DISPOSED':'CANCELLED','prepare-timeline-restore');return entryRecovery().prepareRestore(window.value.wire,options);
+    }
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
@@ -32,6 +37,10 @@ function createRewindModule(adapter,host) {
         readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,options);},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
         readTimelineReplayWindow: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-native-replay-window')):timeline().readReplayWindow(nodeId,options);},
+        prepareTimelineRestore: prepareTimelineRestore,
+        applyTimelineRestore: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-timeline-restore')):entryRecovery().applyRestore(operationId,options);},
+        retryTimelineRestorePreparation: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','retry-timeline-restore')):entryRecovery().retry(operationId,options);},
+        releaseTimelineRestorePreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-timeline-restore'):entryRecovery().release(operationId);},
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         startTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().start();},
@@ -50,6 +59,6 @@ function createRewindModule(adapter,host) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { disposed = true; recorder?.dispose(); timelineService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { disposed = true; recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
 }
