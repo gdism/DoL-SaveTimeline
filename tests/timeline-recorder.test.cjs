@@ -64,3 +64,8 @@ test('source replacement immediately after verified publication preserves known 
   const final=await settle(),read=await service.reconstruct(final.lastVerified.nodeId);return {final,read,nodes:records.nodes.size};});
  assert.equal(r.final.verified,1);assert.equal(r.final.pending,0);assert.equal(r.final.processing,false);assert.equal(r.final.problem.code,'SOURCE_CHANGED');assert.equal(r.read.ok,true);assert.equal(r.nodes,1);
 });
+
+test('retry while capture is active preserves capture of the next native step',async()=>{
+ const e=setup(),r=await e.run(async function(){fault.stageFail=true;await settle();fault.stageFail=false;const retry=recorder.retry(recording);await settle();const before=recorder.inspect(recording).value;step();const after=recorder.inspect(recording).value;const final=await settle();return {retry,before,after,final,nodes:records.nodes.size};});
+ assert.equal(r.retry.ok,true);assert.equal(r.before.capturing,true);assert.equal(r.after.capturing,true);assert.equal(r.after.captured,r.before.captured+1);assert.equal(r.final.verified,r.after.captured);assert.equal(r.nodes,r.after.captured);
+});

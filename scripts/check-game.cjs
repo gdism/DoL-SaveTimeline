@@ -39,6 +39,7 @@ const exerciseTimelineContext = process.argv.includes('--timeline-context');
 const exerciseReplayWindow = process.argv.includes('--replay-window');
 const exerciseEntryRestore = process.argv.includes('--timeline-restore');
 const exerciseHistoryParallel = process.argv.includes('--history-parallel');
+const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -193,6 +194,18 @@ async function check(profile, html) {
                 report.entryReloadSourceSha256=digest(reloaded.source[0].content);report.stage='protected-native-entry-after-reload';save();
                 report.entryRestoreResume=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.entryRestore)+','+JSON.stringify(mode)+')',report,'entryRestoreResume');
                 if(report.entryRestoreResume?.status!=='passed')throw Error('Native entry pending guard failed after reload');save();
+            }
+        }
+        if(exerciseSealedBatches){
+            report.stage='sealed-source-batches';save();const probe=require('../tests/browser-sealed-batches.cjs');
+            report.sealedBatches=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('start')+')',report,'sealedBatches');
+            if(report.sealedBatches?.status!=='passed')throw Error('Sealed source batch experiment failed');save();
+            if(report.sealedBatches.reloadRequired){
+                const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});report.sealedReloadLoaderId=await waitForNewDocument(client,previous,45);
+                await waitFor(client,'document.readyState==="complete" && !!window.AutoBackup2Rewind?.sealTimelineRecording && typeof JSON._real_stringify==="function"',45);
+                const again=await client.evaluate(checkExpression);if(again.from!=='IndexDB'||!Array.isArray(again.source)||again.source.length!==1||digest(again.source[0].content)!==digest(expectedSource))throw Error('Sealed reload package differs');report.sealedReloadSourceSha256=digest(again.source[0].content);save();
+                report.sealedBatchesResume=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.sealedBatches)+')',report,'sealedBatchesResume');
+                if(report.sealedBatchesResume?.status!=='passed')throw Error('Sealed old/new reload reconstruction failed');save();
             }
         }
         if(exerciseHistoryParallel){

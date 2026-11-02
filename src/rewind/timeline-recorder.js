@@ -7,7 +7,10 @@ function createTimelineRecorder(host,timeline,getSession){
     function pending(ctx){return ctx.queue.length-ctx.head;}
     function clearTimer(ctx){if(ctx.timer!==null){host.clearTimeout(ctx.timer);ctx.timer=null;}}
     function detach(ctx){host.jQuery(host.document).off(ctx.namespace);}
-    function block(ctx,result,admission){ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);}
+    function queueWakeOnly(ctx){detach(ctx);host.jQuery(host.document).on(':passageend'+ctx.namespace,()=>schedule(ctx));}
+    function block(ctx,result,admission){ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);wakeSealed();}
+    function currentWork(){return [...owned].some(ctx=>!ctx.sealed&&(ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized)));}
+    function wakeSealed(){if(!currentWork())for(const ctx of owned)if(ctx.sealed&&ctx.waitingForRealtime){ctx.waitingForRealtime=false;schedule(ctx);}}
     function coordination(ctx){const r=ctx.session.inspect();return r.ok?r.value:null;}
     function enqueue(ctx,descriptor){
         if(ctx.lastCapture===descriptor.capture)return;
@@ -20,6 +23,7 @@ function createTimelineRecorder(host,timeline,getSession){
     }
     function schedule(ctx){
         if(disposed||!ctx.processing||ctx.busy||ctx.timer!==null||!pending(ctx)&&!(ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized))return;
+        if(ctx.sealed&&currentWork()){ctx.waitingForRealtime=true;return;}
         ctx.timer=host.setTimeout(()=>{ctx.timer=null;void pump(ctx);},0);
     }
     function onHistory(ctx){
@@ -36,10 +40,11 @@ function createTimelineRecorder(host,timeline,getSession){
     }
     async function pump(ctx){
         if(disposed||ctx.busy||!ctx.processing||!pending(ctx)&&!(ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized))return;
+        if(ctx.sealed&&currentWork()){ctx.waitingForRealtime=true;return;}
         // Timer tasks yield to the completed native play stack. Never spin while playing.
         if(!host.Engine?.isIdle?.()){ctx.waitingForEngine=true;return;}
         const s=coordination(ctx);
-        if(!s||s.activeMutation||s.recoveryPending){block(ctx,error(s?.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Recording cannot publish through protected/uncertain application'),!!s?.activeMutation);return;}
+        if(!s||!ctx.sealed&&(s.activeMutation||s.recoveryPending)){block(ctx,error(s?.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Recording cannot publish through protected/uncertain application'),!!s?.activeMutation);return;}
         ctx.waitingForEngine=false;ctx.busy=true;ctx.controller=new host.AbortController();const signal=ctx.controller.signal;
         const item=ctx.queue[ctx.head],start=now();if(item)item.state='pending';
         try{
@@ -64,12 +69,12 @@ function createTimelineRecorder(host,timeline,getSession){
                 item.state=result.details?.committed?'committed-unverified':'captured';block(ctx,result,false);
             }
         }catch(e){block(ctx,error(e.code||'RECORDING_WRITE_FAILED',e.message),false);}
-        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);}
+        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);wakeSealed();}
     }
     function start(){
         if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
         if(typeof host.setTimeout!=='function'||typeof host.clearTimeout!=='function'||!host.AbortController||!host.Engine?.isIdle?.())return error('ENGINE_NOT_READY','Idle native engine and cancellable task scheduling required');
-        if([...owned].some(ctx=>ctx.capturing||ctx.processing||ctx.busy))return error('OPERATION_BUSY','One active automatic producer per module');
+        if([...owned].some(ctx=>!ctx.sealed&&(ctx.capturing||ctx.processing||ctx.busy)))return error('OPERATION_BUSY','One active automatic producer per module');
         const session=getSession();if(!session.ok)return session;
         const startedAt=now(),created=timeline.create({captureReplayContext:true});if(!created.ok)return created;
         const handle=Object.freeze({recordingCapabilityId:host.crypto.randomUUID()}),value=created.value;
@@ -85,7 +90,7 @@ function createTimelineRecorder(host,timeline,getSession){
     }
     function forkFromRestore(parent,baseWire,operationId){
         if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
-        if([...owned].some(ctx=>ctx.capturing||ctx.busy))return error('OPERATION_BUSY','Previous producer must leave mutation admission first');
+        if([...owned].some(ctx=>!ctx.sealed&&(ctx.capturing||ctx.busy)))return error('OPERATION_BUSY','Previous producer must leave mutation admission first');
         const session=getSession();if(!session.ok)return session;const startedAt=now(),created=timeline.createRestoredFork(parent,baseWire,operationId);if(!created.ok)return created;const value=created.value;
         const handle=Object.freeze({recordingCapabilityId:host.crypto.randomUUID()}),ctx={handle:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,session:session.value,namespace:'.ab2Recorder'+handle.recordingCapabilityId.replace(/-/g,''),
             capturing:true,processing:false,busy:false,initialized:false,timer:null,controller:null,problem:null,waitingForEngine:false,queue:[],head:0,captured:0,verified:0,lastVerified:null,firstVerified:null,
@@ -99,13 +104,13 @@ function createTimelineRecorder(host,timeline,getSession){
         ctx.receiptVerified=true;ctx.busy=true;ctx.controller=new host.AbortController();
         try{const initialized=await timeline.initialize(ctx.writer,{signal:ctx.controller.signal});if(!initialized.ok){block(ctx,initialized,false);return initialized;}ctx.initialized=true;ctx.processing=true;return ok({branchCreated:true,recordingCaptureReady:ctx.capturing,recordingContinuationReady:ctx.capturing,branchId:ctx.branchId,profileId:ctx.profileId,writerId:ctx.writerId,forkNodeId:ctx.forkNodeId,recording:handle,writer:ctx.writer,pendingCaptures:pending(ctx)});}
         catch(e){const result=error(e.code||'FORK_ACTIVATION_FAILED',e.message);block(ctx,result,false);return result;}
-        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);}
+        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);wakeSealed();}
     }
     function inspect(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         const count=pending(ctx),items=ctx.queue.slice(ctx.head,ctx.head+1000),committed=items.filter(item=>item.state==='committed-unverified').length;
         return ok({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,identity:'observed-source-unbound',automaticNativeSteps:true,defaultStartup:false,
-            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,restoredFork:!!ctx.restoredFork,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,forkNodeId:ctx.forkNodeId||null,parentBranchId:ctx.parentBranchId||null,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
+            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,sealedBatch:!!ctx.sealed,waitingForRealtime:!!ctx.waitingForRealtime,restoredFork:!!ctx.restoredFork,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,forkNodeId:ctx.forkNodeId||null,parentBranchId:ctx.parentBranchId||null,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
             captured:ctx.captured,pending:count,verified:ctx.verified,committedUnverified:committed,committedUnverifiedComplete:count<=1000&&!ctx.busy,
             inFlightDurableOutcomeUnconfirmed:ctx.busy,pendingStateMeaning:'last observed fact; in-flight durable outcome may be unknown',
             firstVerified:ctx.firstVerified?Object.assign({},ctx.firstVerified):null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,
@@ -117,13 +122,18 @@ function createTimelineRecorder(host,timeline,getSession){
     function cancel(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();
-        return ok({cancelRequested:true,inFlight:ctx.busy,capturing:false,pending:pending(ctx),storedDataDeleted:false,latePublicationMayAlreadyHaveOccurred:ctx.busy});
+        wakeSealed();return ok({cancelRequested:true,inFlight:ctx.busy,capturing:false,pending:pending(ctx),storedDataDeleted:false,latePublicationMayAlreadyHaveOccurred:ctx.busy});
+    }
+    function seal(handle){
+        const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');const result=timeline.seal(ctx.writer);if(!result.ok)return result;
+        ctx.capturing=false;ctx.sealed=true;queueWakeOnly(ctx);schedule(ctx);wakeSealed();return ok(Object.assign({},result.value,{recording:handle,processing:ctx.processing,inFlight:ctx.busy,automaticRetry:false}));
     }
     function retry(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         if(ctx.busy)return error('OPERATION_BUSY','Previous attempt still in flight');
         if(ctx.restoredFork&&!ctx.receiptVerified)return error('RECOVERY_PENDING','Fork publication is held for an unverified restore receipt');
         // Only the original frozen queue resumes. Missing game steps are never fabricated.
+        if(!ctx.capturing)queueWakeOnly(ctx);
         ctx.processing=true;ctx.problem=null;schedule(ctx);return ok({scheduled:true,pending:pending(ctx),capturing:ctx.capturing,automaticRetry:false});
     }
     function readPending(handle,nodeId,options){
@@ -132,7 +142,7 @@ function createTimelineRecorder(host,timeline,getSession){
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    return Object.freeze({start:start,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    return Object.freeze({start:start,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }
