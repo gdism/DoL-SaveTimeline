@@ -42,6 +42,7 @@ const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const exerciseNativeSourceBoundaries = process.argv.includes('--native-source-boundaries');
 const exerciseNativeBoundaryStart = process.argv.includes('--native-boundary-start');
+const exerciseAutomaticQueues = process.argv.includes('--automatic-queues');
 const exerciseAutomaticStartup = process.argv.includes('--automatic-startup');
 const exerciseArmedController = process.argv.includes('--armed-controller');
 const exerciseSourceController = process.argv.includes('--source-controller');
@@ -255,6 +256,11 @@ async function check(profile, html) {
             if(digest(input)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw new Error('Replay context fixed input changed');
             report.replayContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify(input.toString('utf8'))+')');
             if(report.replayContext?.status!=='passed')throw Error('Root replay context checks failed');save();
+        }
+        if(exerciseAutomaticQueues){
+            report.stage='automatic-queues';save();const probe=require('../tests/browser-automatic-queues.cjs');
+            report.automaticQueues=await observedProbe(client,'('+probe.toString()+')()',report,'automaticQueues');
+            if(report.automaticQueues?.status!=='passed')throw Error('Automatic queue diagnostics checks failed');save();
         }
         if(exerciseAutomaticStartup){
             report.stage='automatic-startup';save();const probe=require('../tests/browser-automatic-startup.cjs');

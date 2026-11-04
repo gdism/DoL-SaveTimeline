@@ -167,6 +167,26 @@ function createTimelineRecorder(host,timeline,getSession){
         return ok({phase:ctrl.phase,problem:ctrl.problem?{code:ctrl.problem.code,phase:ctrl.problem.phase,details:Object.assign({},ctrl.problem.details)}:null,recording:ctrl.current,transitions:ctrl.transitions,lastTransition:ctrl.lastTransition,
             recordings:ctrl.recordings.slice(0,1000),recordingsOmitted:Math.max(0,ctrl.recordings.length-1000),defaultStartup:false,automaticSourceSwitching:true,unknownIdentity:'observed-source-unbound',protectedApplicationRequiresOwnedHandoff:true});
     }
+    function inspectControllerQueues(handle){
+        const ctrl=!disposed&&sourceControllers.get(handle);if(!ctrl)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned source controller capability required');
+        const rows=[],totals={queues:ctrl.recordings.length,captured:0,pending:0,verified:0,inFlightQueues:0,problemQueues:0,pausedPendingQueues:0,waitingForParentQueues:0,heldForReceiptQueues:0,uninitializedQueues:0,pendingTargetUtf16Bytes:0,pendingLogicalInputUtf16Bytes:0,committedUnverifiedObserved:0,committedUnverifiedComplete:true};
+        for(const recording of ctrl.recordings){
+            const ctx=get(recording),count=pending(ctx),first=ctx.queue[ctx.head],last=count?ctx.queue.at(-1):null,waiting=dependencyWaiting(ctx);let committed=0;
+            for(let i=ctx.head;i<Math.min(ctx.queue.length,ctx.head+1000);i++)if(ctx.queue[i].state==='committed-unverified')committed++;
+            totals.captured+=ctx.captured;totals.pending+=count;totals.verified+=ctx.verified;totals.inFlightQueues+=Number(ctx.busy);totals.problemQueues+=Number(!!ctx.problem);totals.pausedPendingQueues+=Number(count>0&&!ctx.processing&&!ctx.busy);totals.waitingForParentQueues+=Number(waiting);totals.heldForReceiptQueues+=Number(!!ctx.restoredFork&&!ctx.receiptVerified);totals.uninitializedQueues+=Number(!ctx.initialized);totals.pendingTargetUtf16Bytes+=ctx.targetBytes;totals.pendingLogicalInputUtf16Bytes+=ctx.inputBytes;totals.committedUnverifiedObserved+=committed;totals.committedUnverifiedComplete=totals.committedUnverifiedComplete&&count<=1000&&!ctx.busy;
+            if(rows.length<100)rows.push({recording:recording,profileId:ctx.profileId,branchId:ctx.branchId,captured:ctx.captured,pending:count,verified:ctx.verified,capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,sealed:!!ctx.sealed,initialized:ctx.initialized,waitingForParent:waiting,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,
+                firstPending:first?{nodeId:first.descriptor.nodeId,seq:first.descriptor.seq,state:first.state}:null,lastPending:last?{nodeId:last.descriptor.nodeId,seq:last.descriptor.seq,state:last.state}:null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null});
+        }
+        const status=ctrl.phase==='failed'||totals.problemQueues?'needs-attention':totals.heldForReceiptQueues?'waiting-for-receipt':totals.pausedPendingQueues?'paused':totals.pending||totals.inFlightQueues||totals.uninitializedQueues?'working':'captured-data-verified';
+        return ok({status:status,totals:totals,rows:rows,rowsOmitted:Math.max(0,totals.queues-rows.length),allCapturedVerified:totals.pending===0&&totals.inFlightQueues===0&&totals.uninitializedQueues===0,controllerPhase:ctrl.phase,payloadRead:false,observation:'Last verified receipts and current in-memory queue facts; not a fresh durable audit or complete history claim',automaticRetry:false});
+    }
+    function retryControllerQueue(handle,recording){
+        const ctrl=!disposed&&sourceControllers.get(handle);if(!ctrl||!ctrl.recordings.includes(recording))return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Actual owned controller queue capability required');
+        const ctx=get(recording);if(ctx.busy)return error('OPERATION_BUSY','Original queue write still in flight');
+        if(!pending(ctx)&&ctx.initialized)return ok({scheduled:false,alreadyVerified:true,capturing:ctx.capturing,storedDataDeleted:false});
+        if(!ctx.capturing&&!ctx.sealed){const sealed=seal(recording);if(!sealed.ok)return sealed;}
+        return retry(recording);
+    }
     function cancelSourceController(handle){
         const ctrl=!disposed&&sourceControllers.get(handle);if(!ctrl)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned source controller capability required');
         host.jQuery(host.document).off(ctrl.namespace);ctrl.phase='cancelled';ctrl.last=null;if(activeSourceController===ctrl)activeSourceController=null;
@@ -294,7 +314,7 @@ function createTimelineRecorder(host,timeline,getSession){
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    return Object.freeze({start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    return Object.freeze({start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,inspectControllerQueues:inspectControllerQueues,retryControllerQueue:retryControllerQueue,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }

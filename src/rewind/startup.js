@@ -26,12 +26,13 @@ function createTimelineStartup(host,getRecorder){
     }
     function inspect(){
         if(disposed)return failure('MODULE_DISPOSED','automatic-timeline-start');
-        let nativeStart=null,sourceController=null,currentRecording=null;
+        let nativeStart=null,sourceController=null,currentRecording=null,queues=null;
         if(start){const r=getRecorder().inspectNativeStart(start);if(r.ok){nativeStart=r.value;controller=r.value.controller||controller;if(r.value.phase==='failed'){phase='failed';problem=r.value.problem;}else if(r.value.phase==='cancelled')phase='cancelled';}}
-        if(controller){const r=getRecorder().inspectSourceController(controller);if(r.ok){sourceController=r.value;if(!['cancelled','failed'].includes(phase))phase=r.value.phase==='failed'?'failed':r.value.phase==='cancelled'?'cancelled':'controlling';if(r.value.problem)problem=r.value.problem;const c=getRecorder().inspect(r.value.recording);if(c.ok)currentRecording=c.value;}}
-        return ok({enabled:enabled,phase:phase,reason:reason,start:start,controller:controller,problem:problem?{code:problem.code,phase:problem.phase,details:Object.assign({},problem.details)}:null,nativeStart:nativeStart,sourceController:sourceController,currentRecording:currentRecording,automaticRetry:false,polling:false,defaultStartup:true});
+        if(controller){const r=getRecorder().inspectSourceController(controller);if(r.ok){sourceController=r.value;if(!['cancelled','failed'].includes(phase))phase=r.value.phase==='failed'?'failed':r.value.phase==='cancelled'?'cancelled':'controlling';if(r.value.problem)problem=r.value.problem;const c=getRecorder().inspect(r.value.recording);if(c.ok)currentRecording=c.value;const q=getRecorder().inspectControllerQueues(controller);if(q.ok)queues=q.value;}}
+        return ok({enabled:enabled,phase:phase,reason:reason,start:start,controller:controller,problem:problem?{code:problem.code,phase:problem.phase,details:Object.assign({},problem.details)}:null,nativeStart:nativeStart,sourceController:sourceController,currentRecording:currentRecording,queues:queues,automaticRetry:false,polling:false,defaultStartup:true});
     }
+    function retryQueue(recording){if(disposed)return failure('MODULE_DISPOSED','automatic-timeline-start');inspect();return controller?getRecorder().retryControllerQueue(controller,recording):failure('OPERATION_INVALID','automatic-timeline-start',{reason:'No owned automatic queue exists'});}
     function enable(){if(disposed)return failure('MODULE_DISPOSED','automatic-timeline-start');if(enabled||phase==='cancelled')return inspect();enabled=true;phase='waiting-engine';attempt('enable');return inspect();}
     function cancel(){if(disposed)return failure('MODULE_DISPOSED','automatic-timeline-start');detach();if(start)getRecorder().cancelNativeStart(start);else if(controller)getRecorder().cancelSourceController(controller);enabled=false;phase='cancelled';return ok({cancelRequested:true,storedDataDeleted:false,automaticRetry:false});}
-    return Object.freeze({enable:enable,inspect:inspect,cancel:cancel,dispose:function(){if(disposed)return;cancel();disposed=true;}});
+    return Object.freeze({enable:enable,inspect:inspect,cancel:cancel,retryQueue:retryQueue,dispose:function(){if(disposed)return;cancel();disposed=true;}});
 }

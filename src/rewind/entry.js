@@ -36,7 +36,7 @@ function createRewindModule(adapter,host) {
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p4-source-controller-explicit-activation', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller'] });
+            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -65,6 +65,7 @@ function createRewindModule(adapter,host) {
         sealTimelineSource: function(writer){return disposed?failure('MODULE_DISPOSED','seal-timeline-source'):timeline().seal(writer);},
         enableAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().enable();},
         inspectAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().inspect();},
+        retryAutomaticTimelineQueue: function(handle){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().retryQueue(handle);},
         cancelAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().cancel();},
         armTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().armSourceController();},
         startTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().startSourceController();},
