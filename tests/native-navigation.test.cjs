@@ -23,8 +23,8 @@ test('known native forward activation can fork with its actual future context',a
  assert.equal(r.fork.ok,true,JSON.stringify(r));assert.equal(r.w.ok,true,JSON.stringify(r.w));assert.equal(JSON.stringify(JSON.parse(r.w.value.wire).native),r.expected);assert.equal(r.w.value.nativeState.index,2);
 });
 
-test('unverified original parent is a dependency, not an already saved fork',async()=>{
- const e=setup(),r=await e.run(async function(){step();back(0);return {fork:recorder.forkAtCurrent(originRecording.recording),nodes:records.nodes.size,branches:records.branches.size};});assert.equal(r.fork.code,'DEPENDENCY_PENDING');assert.equal(r.nodes,0);assert.equal(r.branches,0);
+test('unverified original parent is synchronously captured as a waiting dependency, not already saved',async()=>{
+ const e=setup(),r=await e.run(async function(){step();back(0);const fork=recorder.forkAtCurrent(originRecording.recording);return {fork,state:recorder.inspect(fork.value.recording).value,nodes:records.nodes.size,branches:records.branches.size};});assert.equal(r.fork.ok,true);assert.equal(r.state.waitingForParent,true);assert.equal(r.state.verified,0);assert.equal(r.state.pending,1);assert.equal(r.nodes,0);assert.equal(r.branches,0);
 });
 
 test('same-valued replacement and copied/foreign capabilities cannot select a native parent',async()=>{
