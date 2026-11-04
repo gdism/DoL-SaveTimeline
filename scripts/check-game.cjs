@@ -42,6 +42,7 @@ const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const exerciseNativeSourceBoundaries = process.argv.includes('--native-source-boundaries');
 const exerciseNativeBoundaryStart = process.argv.includes('--native-boundary-start');
+const exerciseSealedHeadRelease = process.argv.includes('--sealed-head-release');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -249,6 +250,11 @@ async function check(profile, html) {
             if(digest(input)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw new Error('Replay context fixed input changed');
             report.replayContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify(input.toString('utf8'))+')');
             if(report.replayContext?.status!=='passed')throw Error('Root replay context checks failed');save();
+        }
+        if(exerciseSealedHeadRelease){
+            report.stage='sealed-head-release';save();const probe=require('../tests/browser-sealed-head-release.cjs');
+            report.sealedHeadRelease=await observedProbe(client,'('+probe.toString()+')()',report,'sealedHeadRelease');
+            if(report.sealedHeadRelease?.status!=='passed')throw Error('Sealed head input release checks failed');save();
         }
         if(exerciseNativeBoundaryStart){
             report.stage='native-boundary-start';save();const probe=require('../tests/browser-native-boundary-start.cjs');

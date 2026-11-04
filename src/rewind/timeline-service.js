@@ -117,9 +117,13 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
         for(const ctx of contexts)if(!ctx.sealed&&ctx.live&&current(ctx)&&(ctx.pending.size||ctx.initializing))pending.push({branchId:ctx.branchId,pending:ctx.pending.size,initializing:ctx.initializing});
         return pending.length?failure('TIMELINE_PENDING','check-timeline-mutation',{pending:pending,reason:'Current source captures must finish before changing its epoch'}):ok({ready:true});
     }
+    function releaseSealedHead(ctx){
+        if(!ctx.sealed||!ctx.initialized||ctx.pending.size||ctx.lastCapture?.receipt?.verified!==true)return;
+        const head=ctx.lastCapture;head.request.momentWire=null;head.request.baseWire=null;head.request.replayContextWire=null;head.prepared=null;
+    }
     function seal(writer){
         try{const ctx=context(writer);if(!ctx.sealed){ctx.sealed=true;ctx.sealedThroughSeq=ctx.captureCount;ctx.sealedCaptures=new Set(ctx.pending);ctx.admission=false;ctx.stopReason={code:'SOURCE_SEALED',reason:'Only the original fixed capture batch may finish'};detach(ctx);}
-            return ok({sealed:true,profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,sealedThroughSeq:ctx.sealedThroughSeq,pendingCaptures:ctx.pending.size,sourceMatchesCurrent:current(ctx),newCapturesAllowed:false,storedDataDeleted:false});
+            releaseSealedHead(ctx);return ok({sealed:true,profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,sealedThroughSeq:ctx.sealedThroughSeq,pendingCaptures:ctx.pending.size,sourceMatchesCurrent:current(ctx),newCapturesAllowed:false,storedDataDeleted:false});
         }catch(e){return failureFrom(e,'seal-timeline-source');}
     }
     async function controlled(options,action){
@@ -141,7 +145,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             const result=ctx.forkTarget?await repo().initializeFork({parentNodeId:ctx.forkTarget.node.nodeId,parentRecordSha256:ctx.forkTarget.node.recordSha256,parentResultSha256:ctx.forkTarget.node.resultSha256,baseWire:ctx.forkTarget.baseWire,
                 branch:Object.assign({},request.branch,{parentBranchId:ctx.forkTarget.node.branchId,forkNodeId:ctx.forkTarget.node.nodeId,headNodeId:ctx.forkTarget.node.nodeId,headResultSha256:ctx.forkTarget.node.resultSha256}),writer:request.writer},ctx.cap,{signal:signal,live:()=>live(ctx)}):await repo().initialize(request,ctx.cap,{signal:signal,live:()=>live(ctx)});
             if(result.ok||result.details?.committed)ctx.sourceMayExist=true;
-            if(result.ok){ctx.initialized=true;if(ctx.forkTarget)ctx.forkTarget.baseWire=null;const facts={profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,initialized:true,committed:true,verified:true,existing:result.value.existing};if(disposed||!ctx.live||!writable(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','initialize-timeline-source',facts);return ok(facts);}return result;
+            if(result.ok){ctx.initialized=true;if(ctx.forkTarget)ctx.forkTarget.baseWire=null;releaseSealedHead(ctx);const facts={profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,initialized:true,committed:true,verified:true,existing:result.value.existing};if(disposed||!ctx.live||!writable(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','initialize-timeline-source',facts);return ok(facts);}return result;
         }finally{ctx.initializing=false;}
     });}
     function append(writer,handle,options){return controlled(options,async signal=>{
@@ -152,7 +156,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             const ready=await guard(ctx);if(!ready.ok){request.status='captured';return ready;}
             if(!request.prepared){const prepared=await repo().prepare(request.request,ctx.cap,{signal:signal,live:()=>live(ctx)});if(!prepared.ok){request.status='captured';return prepared;}request.prepared=prepared.value;}
             const result=await repo().commit(request.prepared,ctx.cap,{signal:signal,live:()=>live(ctx)});
-            if(result.ok){request.receipt=result.value;request.status='verified';ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);ctx.lastVerifiedSeq=Math.max(ctx.lastVerifiedSeq,request.request.seq);ctx.pending.delete(request);if(ctx.sealed)ctx.sealedCaptures.delete(request);request.prepared=null;request.request.baseWire=null;request.request.replayContextWire=null;if(ctx.lastCapture!==request||ctx.sealed&&!ctx.pending.size)request.request.momentWire=null;if(disposed||!ctx.live||!writable(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','append-timeline-capture',Object.assign({},result.value,{sourceMatchesCurrent:false}));if(ctx.sealed)Object.assign(result.value,{sealedBatch:true,sourceMatchesCurrent:current(ctx),sealedThroughSeq:ctx.sealedThroughSeq});return result;}
+            if(result.ok){request.receipt=result.value;request.status='verified';ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);ctx.lastVerifiedSeq=Math.max(ctx.lastVerifiedSeq,request.request.seq);ctx.pending.delete(request);if(ctx.sealed)ctx.sealedCaptures.delete(request);request.prepared=null;request.request.baseWire=null;request.request.replayContextWire=null;if(ctx.lastCapture!==request)request.request.momentWire=null;releaseSealedHead(ctx);if(disposed||!ctx.live||!writable(ctx))return failure(disposed?'MODULE_DISPOSED':!ctx.live?'OPERATION_INVALID':'SOURCE_CHANGED','append-timeline-capture',Object.assign({},result.value,{sourceMatchesCurrent:false}));if(ctx.sealed)Object.assign(result.value,{sealedBatch:true,sourceMatchesCurrent:current(ctx),sealedThroughSeq:ctx.sealedThroughSeq});return result;}
             request.status=result.details.committed?'committed-unverified':'captured';if(result.details.committed)ctx.lastCommittedSeq=Math.max(ctx.lastCommittedSeq,request.request.seq);return result;
         }finally{request.busy=false;}
     });}
