@@ -24,10 +24,11 @@ function createTimelineRepository(host,store){
     }
     async function readSource(ids,options){return context(await store.readSource(ids,options?.signal),true);}
     async function load(nodeId,body,requireVerified,options){schema.id(nodeId);return bundle(await store.readNode(nodeId,body,options?.signal),body,requireVerified);}
+    function replayRoot(node){return node.parentNodeId===null||node.seq===1&&node.kind==='anchor'&&node.capture.origin==='native-navigation-anchor';}
     async function verifyReplayContext(record,root,rootWire){
         if(!record)schema.issue('Root replay context was not captured for this timeline','REPLAY_CONTEXT_UNAVAILABLE');
         const fields=['schemaVersion','rootNodeId','profileId','branchId','writerId','source','rootResultSha256','rootRecordSha256','format','payloadBytes','payloadSha256','capturedAt','wire','recordSha256'];
-        if(Object.keys(record).length!==fields.length||Object.keys(record).some(k=>!fields.includes(k))||record.schemaVersion!==1||record.format!==replay.format||root.parentNodeId!==null||record.rootNodeId!==root.nodeId||record.profileId!==root.profileId||record.branchId!==root.branchId||record.writerId!==root.writerId||record.rootResultSha256!==root.resultSha256||record.rootRecordSha256!==root.recordSha256||record.capturedAt!==root.capturedAt)schema.issue('Replay context belongs to another root','REPLAY_ROOT_MISMATCH');
+        if(Object.keys(record).length!==fields.length||Object.keys(record).some(k=>!fields.includes(k))||record.schemaVersion!==1||record.format!==replay.format||!replayRoot(root)||record.rootNodeId!==root.nodeId||record.profileId!==root.profileId||record.branchId!==root.branchId||record.writerId!==root.writerId||record.rootResultSha256!==root.resultSha256||record.rootRecordSha256!==root.recordSha256||record.capturedAt!==root.capturedAt)schema.issue('Replay context belongs to another root','REPLAY_ROOT_MISMATCH');
         schema.source(record.source);if(Object.keys(root.source).some(key=>record.source[key]!==root.source[key]))schema.issue('Replay context source differs from root','REPLAY_ROOT_MISMATCH');
         if(typeof record.wire!=='string'||record.wire.length>64*1024*1024||!Number.isSafeInteger(record.payloadBytes)||record.payloadBytes<1)schema.issue('Replay context body malformed','HASH_MISMATCH');
         const {wire,recordSha256,...metadata}=record,payload=bytes.bytes(wire);
@@ -91,7 +92,7 @@ function createTimelineRepository(host,store){
             const payload={nodeId:node.nodeId,wire:wire,payloadSha256:payloadSha256,payloadBytes:encoded.length},job=await schema.seal({schemaVersion:1,nodeId:node.nodeId,nodeRecordSha256:node.recordSha256,payloadSha256:payloadSha256,resultSha256:resultSha256,phase:'committed-unverified',revision:1,createdAt:node.capturedAt,verifiedAt:null});
             let replayContext=null;
             if(frozen.replayContextWire!==null){
-                if(parent)schema.issue('Replay root context cannot be attached to a non-root','REPLAY_ROOT_MISMATCH');
+                if(!replayRoot(node))schema.issue('Replay root context cannot be attached to a non-root','REPLAY_ROOT_MISMATCH');
                 const contextBytes=bytes.bytes(frozen.replayContextWire),metadata={schemaVersion:1,rootNodeId:node.nodeId,profileId:node.profileId,branchId:node.branchId,writerId:node.writerId,source:schema.clone(node.source),rootResultSha256:node.resultSha256,rootRecordSha256:node.recordSha256,format:replay.format,payloadBytes:contextBytes.length,payloadSha256:await bytes.sha256(contextBytes),capturedAt:node.capturedAt};
                 replayContext=Object.assign(metadata,{wire:frozen.replayContextWire,recordSha256:await schema.hash(metadata)});await verifyReplayContext(replayContext,node,frozen.momentWire);
             }
@@ -197,7 +198,11 @@ function createTimelineRepository(host,store){
                 const first=end.node.seq===1?end:await bundle(await store.readNodeAt(end.node.branchId,1,false,options?.signal),false,true);if(end.node.seq!==1)headerReads++;
                 if(first.node.seq!==1||first.node.branchId!==end.node.branchId||first.node.profileId!==target.node.profileId)schema.issue('Replay branch beginning unavailable','DEPENDENCY_INVALID');
                 segments.push({branch:first.branch,toSeq:end.node.seq,lastNodeId:end.node.nodeId,first:first});
-                if(first.node.parentNodeId===null)break;
+                if(replayRoot(first.node)){
+                    // A navigation anchor resets the native window, not the durable ancestry.
+                    if(first.node.parentNodeId!==null){const parent=await load(first.node.parentNodeId,false,true,options);headerReads++;schema.parent(first.node,parent.node,first.branch);}
+                    break;
+                }
                 const parent=await load(first.node.parentNodeId,false,true,options);headerReads++;schema.parent(first.node,parent.node,first.branch);end=parent;
             }
             segments.reverse();const rootId=segments[0].first.node.nodeId,root=await load(rootId,true,true,options),record=await store.readReplayContext(rootId),context=await verifyReplayContext(record,root.node,root.payload.wire);

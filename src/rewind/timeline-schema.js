@@ -47,7 +47,8 @@ function createTimelineSchemas(host){
             if(value.kind==='anchor'){if(value.depth!==0||value.anchorNodeId!==value.nodeId||value.payloadFormat!=='ab2-typed-moment-v1'||value.payloadSha256!==value.resultSha256)issue('Invalid anchor metadata');}
             else if(value.kind!=='delta'||value.depth<1||value.anchorNodeId===value.nodeId||!value.parentNodeId||value.payloadFormat!=='ab2-native-delta-v1')issue('Invalid delta metadata');
             fields(value.capture,['momentId','parentMomentId','ordinal','origin']);id(value.capture.momentId);integer(value.capture.ordinal);
-            if(value.capture.ordinal!==value.seq-1||!['observed-native-entry','historical-entry','restored-anchor'].includes(value.capture.origin))issue('Capture ordinal/origin differs from branch order');
+            if(value.capture.ordinal!==value.seq-1||!['observed-native-entry','historical-entry','restored-anchor','native-navigation-anchor'].includes(value.capture.origin))issue('Capture ordinal/origin differs from branch order');
+            if(value.capture.origin==='native-navigation-anchor'&&(value.seq!==1||value.kind!=='anchor'||value.parentNodeId===null))issue('Navigation context requires a fresh fork anchor');
             if(value.parentNodeId===null){if(value.capture.parentMomentId!==null)issue('Root capture has no parent moment');}else id(value.capture.parentMomentId);
         }else if(kind==='job'){
             fields(value,common.concat(['nodeId','nodeRecordSha256','payloadSha256','resultSha256','phase','revision','createdAt','verifiedAt']));id(value.nodeId);digest(value.nodeRecordSha256);digest(value.payloadSha256);digest(value.resultSha256);timestamp(value.createdAt);

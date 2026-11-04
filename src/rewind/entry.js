@@ -66,6 +66,7 @@ function createRewindModule(adapter,host) {
         inspectTimelineRecordingStart: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().inspectNativeStart(handle);},
         cancelTimelineRecordingStart: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().cancelNativeStart(handle);},
         startTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().start();},
+        forkTimelineRecordingAtCurrentEntry: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().forkAtCurrent(handle);},
         inspectTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().inspect(handle);},
         cancelTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().cancel(handle);},
         sealTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().seal(handle);},

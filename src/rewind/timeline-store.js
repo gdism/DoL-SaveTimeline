@@ -93,7 +93,7 @@ function createTimelineStore(host){
         }
         if(current.branch.pendingNodeId!==null||current.branch.headNodeId!==node.parentNodeId||current.branch.headSeq!==node.seq-1||current.branch.headResultSha256!==node.baseResultSha256||pendingBranch.pendingNodeId!==node.nodeId||pendingBranch.revision!==current.branch.revision+1||!unchanged(pendingBranch,current.branch,['pendingNodeId','revision','recordSha256']))throw error('WRITE_CONFLICT','Timeline head/CAS or pending frontier differs');
         requireParent(current,node,parent);
-        if(replayContext){if(node.parentNodeId!==null||replayContext.rootNodeId!==node.nodeId||current.replayContext)throw error('WRITE_CONFLICT','Replay context root collision');t.tx.objectStore('replayContexts').put(replayContext);}
+        if(replayContext){if(node.parentNodeId!==null&&!(node.seq===1&&node.kind==='anchor'&&node.capture.origin==='native-navigation-anchor')||replayContext.rootNodeId!==node.nodeId||current.replayContext)throw error('WRITE_CONFLICT','Replay context root collision');t.tx.objectStore('replayContexts').put(replayContext);}
         t.tx.objectStore('nodes').put(node);t.tx.objectStore('payloads').put(payload);t.tx.objectStore('jobs').put(job);t.tx.objectStore('branches').put(pendingBranch);t.done({existing:false});
     }));}
     function publish(expected,bundle,nextBranch,nextJob,parent,cap,signal,live,replayContext){return transaction('readwrite',signal,t=>t.many(sourceItems(sourceIds(expected)).concat(nodeItems(bundle.node),replayContext?[['replayContext','replayContexts',bundle.node.nodeId]]:[]),current=>{
