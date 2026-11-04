@@ -6,3 +6,5 @@ const backupHost = resolveGameHost();
 window.AutoBackup2Backup = createBackupModule(createGameAdapter(backupHost),createBackupServices(backupHost,'combined'),backupHost);
 const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost);
+
+window.AutoBackup2Rewind.enableAutomaticTimelineRecording();

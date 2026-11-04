@@ -3,13 +3,14 @@ function createRewindModule(adapter,host) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
-    let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService;
+    let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
     function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'rewind',snapshotCodec,session);return recoveryService;}
     function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending());return timelineService;}
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session);return recorder;}
+    function startup(){if(!startupService)startupService=createTimelineStartup(host||{},recording);return startupService;}
     function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork());return historyService;}
     function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec),{
         beforeFinalCheck:()=>timeline().checkMutationReadiness(),
@@ -62,6 +63,9 @@ function createRewindModule(adapter,host) {
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         sealTimelineSource: function(writer){return disposed?failure('MODULE_DISPOSED','seal-timeline-source'):timeline().seal(writer);},
+        enableAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().enable();},
+        inspectAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().inspect();},
+        cancelAutomaticTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','automatic-timeline-start'):startup().cancel();},
         armTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().armSourceController();},
         startTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().startSourceController();},
         inspectTimelineSourceController: function(handle){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().inspectSourceController(handle);},
@@ -93,6 +97,6 @@ function createRewindModule(adapter,host) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { disposed = true; restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
 }

@@ -3,3 +3,5 @@ if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Rewind')) {
 }
 const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost);
+
+window.AutoBackup2Rewind.enableAutomaticTimelineRecording();

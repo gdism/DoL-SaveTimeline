@@ -152,6 +152,10 @@ function createTimelineRecorder(host,timeline,getSession){
         if(activeSourceController||activeNativeStart)return error('OPERATION_BUSY','A source controller or native start already owns admission');
         const started=begin(true);if(!started.ok)return started;return attachSourceController(started.value);
     }
+    function startSourceControllerAtNativeBoundary(){
+        if(activeSourceController||activeNativeStart)return error('OPERATION_BUSY','Native admission already owned');
+        const started=begin(false);return started.ok?attachSourceController(started.value):started;
+    }
     function attachSourceController(value){
         const handle=Object.freeze({sourceControllerCapabilityId:host.crypto.randomUUID()}),ctx=get(value.recording),s=coordination(ctx);
         const ctrl={handle:handle,namespace:'.ab2Sources'+handle.sourceControllerCapabilityId.replace(/-/g,''),phase:'starting',problem:null,environment:s.source,current:null,last:null,recordings:[],transitions:-1,lastTransition:null};
@@ -290,7 +294,7 @@ function createTimelineRecorder(host,timeline,getSession){
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    return Object.freeze({start:start,startSourceController:startSourceController,inspectSourceController:inspectSourceController,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    return Object.freeze({start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }

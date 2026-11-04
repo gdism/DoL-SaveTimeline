@@ -1,0 +1,26 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');const {timelineFixture}=require('./timeline-fixture.cjs');
+function setup(){const e=timelineFixture();e.context.testTurn=()=>new Promise(r=>setImmediate(r));e.evaluate(fs.readFileSync(path.join(__dirname,'../src/rewind/startup.js'),'utf8'));e.evaluate(`var recorder=createTimelineRecorder(host,service,()=>actor),startup=createTimelineStartup(host,()=>recorder);async function tick(){const a=scheduled.entries().next().value;if(a){scheduled.delete(a[0]);a[1]();}await testTurn();}async function drain(){for(let i=0;i<15000;i++){await tick();const v=startup.inspect().value;if(v.currentRecording&&!v.currentRecording.inFlight&&(!v.currentRecording.pending||v.currentRecording.problem))return v;}throw Error('default recording timeout');}`);return e;}
+
+test('default startup before Engine and empty State catches its first native boundary without timers or IO',async()=>{
+ const e=setup(),r=await e.run(async function(){const engine=host.Engine,initial=clone(host.State.history[0]);host.Engine=null;host.State.history=[];host.State.activeIndex=-1;const waiting=startup.enable(),timers=scheduled.size,rows=records.nodes.size;host.Engine=engine;fault.playing=true;emit(':passageinit');const armed=startup.inspect().value;host.State.history.push(initial);host.State.activeIndex=0;host.State.variables=initial.variables;emit(':historyupdate');emit(':passageend');for(let i=0;i<6;i++)step();const before=startup.inspect().value;fault.playing=false;emit(':passageend');return {waiting,timers,rows,armed,before,done:await drain()};});assert.equal(r.waiting.value.phase,'waiting-engine');assert.equal(r.timers,0);assert.equal(r.rows,0);assert.equal(r.armed.phase,'armed');assert.equal(r.before.currentRecording.captured,7);assert.equal(r.before.currentRecording.verified,0);assert.equal(r.done.currentRecording.verified,7);assert.equal(r.done.polling,false);
+});
+
+test('already-ready idle current entry starts immediately and repeated enable does not create another producer',async()=>{
+ const e=setup(),r=await e.run(async function(){const first=startup.enable(),again=startup.enable();step();const done=await drain();return {first,again,done,profiles:records.profiles.size};});assert.equal(r.first.value.phase,'controlling');assert.equal(r.first.value.currentRecording.captured,1);assert.equal(r.again.value.controller,r.first.value.controller);assert.equal(r.done.currentRecording.verified,2);assert.equal(r.profiles,1);
+});
+
+test('first observed history event while Engine is playing captures the entry in that same stack',async()=>{
+ const e=setup(),r=await e.run(async function(){const engine=host.Engine;host.Engine=null;startup.enable();host.Engine=engine;fault.playing=true;emit(':historyupdate');const before=startup.inspect().value;for(let i=0;i<5;i++)step();fault.playing=false;emit(':passageend');return {before,done:await drain(),bypass:recorder.start()};});assert.equal(r.before.reason,'historyupdate');assert.equal(r.before.currentRecording.captured,1);assert.equal(r.done.currentRecording.verified,6);assert.equal(r.bypass.code,'OPERATION_BUSY');
+});
+
+test('cancelling waiting and armed startup prevents later automatic work and retains captured queues',async()=>{
+ const e=setup(),r=await e.run(async function(){const initial=clone(host.State.history[0]);host.State.history=[];host.State.activeIndex=-1;const a=startup.enable();startup.cancel();host.State.history.push(initial);host.State.activeIndex=0;emit(':historyupdate');step();const after=startup.inspect().value,again=startup.enable();return {a,after,again,timers:scheduled.size,nodes:records.nodes.size,listeners:handlers.filter(x=>x.name.includes('.ab2AutomaticTimeline')||x.name.includes('.ab2NativeStart')).length};});assert.equal(r.a.value.phase,'armed');assert.equal(r.after.phase,'cancelled');assert.equal(r.again.value.phase,'cancelled');assert.equal(r.timers,0);assert.equal(r.nodes,0);assert.equal(r.listeners,0);
+});
+
+test('storage failure is visible, preserves new captures and does not automatically retry',async()=>{
+ const e=setup(),r=await e.run(async function(){fault.publishFail=true;startup.enable();const failed=await drain(),staged=stages;step();step();for(let i=0;i<60;i++)await tick();const after=startup.inspect().value;startup.cancel();const stopped=startup.inspect().value;return {failed,after,staged,stages,stopped};});assert.equal(r.failed.currentRecording.committedUnverified,1);assert.equal(r.after.currentRecording.captured,3);assert.equal(r.after.currentRecording.processing,false);assert.equal(r.staged,r.stages);assert.equal(r.stopped.currentRecording.pending,3);assert.equal(r.stopped.enabled,false);
+});
+
+test('no native readiness or engine environment is fabricated and dispose removes waiting listeners',async()=>{
+ const e=setup(),r=await e.run(async function(){host.Engine=null;const waiting=startup.enable();startup.dispose();emit(':storyready');return {waiting,disposed:startup.inspect(),listeners:handlers.filter(x=>x.name.includes('.ab2AutomaticTimeline')).length,timers:scheduled.size};});assert.equal(r.waiting.value.phase,'waiting-engine');assert.equal(r.disposed.code,'MODULE_DISPOSED');assert.equal(r.listeners,0);assert.equal(r.timers,0);
+});
