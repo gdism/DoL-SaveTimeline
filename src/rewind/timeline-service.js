@@ -104,8 +104,9 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             ctx={handle:writer,session:acquired.value,ownerId:inspected.value.ownerId,source:source,profileId:parent.profileId,branchId:branchId,writerId:writerId,createdAt:createdAt,
                 secret:host.crypto.randomUUID()+':'+host.crypto.randomUUID(),cap:null,live:true,admission:true,stopReason:null,seen:new WeakMap(),nativeCaptures:new WeakMap(),nativeOrdinal:-1,
                 entering:false,beginParent:null,lastObserved:null,captureCount:0,lastCommittedSeq:0,lastVerifiedSeq:0,pending:new Set(),initialized:false,initializing:false,sourceMayExist:false,replayContextPreparation:null,
-                forkTarget:{node:schema.clone(parent),baseWire:baseWire},lastCapture:{handle:null,request:{nodeId:parent.nodeId,capture:{momentId:parent.capture.momentId},momentWire:baseWire,baseWire:null},receipt:{verified:true}}};
+                forkTarget:{node:schema.clone(parent),baseWire:baseWire},lastCapture:{handle:null,request:{nodeId:parent.nodeId,profileId:parent.profileId,branchId:parent.branchId,writerId:parent.writerId,capture:{momentId:parent.capture.momentId},momentWire:baseWire,baseWire:null},receipt:{verified:true,resultSha256:parent.resultSha256},status:'verified'}};
             const seen=new WeakSet();for(let i=0;i<history.length;i++){const d=Object.getOwnPropertyDescriptor(history,String(i));if(!d||d.get||d.set||!d.value||typeof d.value!=='object'||seen.has(d.value))issue('SOURCE_SHAPE_UNSUPPORTED','Restored history shape unsupported');seen.add(d.value);ctx.seen.set(d.value,{momentId:host.crypto.randomUUID(),parentMomentId:null,ordinal:null,existing:true});}
+            ctx.virtualParent=ctx.lastCapture;ctx.virtualParent.ctx=ctx;
             const initial=ctx.seen.get(currentMoment());if(!initial)issue('SOURCE_SHAPE_UNSUPPORTED','Restored current moment missing');initial.momentId=parent.capture.momentId;initial.ordinal=-1;initial.virtualForkHead=true;ctx.lastObserved=initial;
             ctx.namespace='.ab2Timeline'+writerId.replace(/-/g,'');host.jQuery(host.document).on(':passageinit'+ctx.namespace,()=>observe(ctx,{type:'passageinit'})).on(':historyupdate'+ctx.namespace,()=>observe(ctx,{type:'historyupdate'})).on(':passageend'+ctx.namespace,()=>observe(ctx,{type:'passageend'}));
             const final=acquired.value.inspect();if(!final.ok||final.value.source.revision!==source.revision||!schema.sameSource(final.value.source,source)||currentMoment()!==nativeMoment)issue('SOURCE_CHANGED','Native source changed while installing the fork observer');
@@ -120,7 +121,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             if(!state.ok)return state;
             if(state.value.activeMutation||state.value.recoveryPending)issue(state.value.recoveryPending?'RECOVERY_PENDING':'PROTECTED_MUTATION','Native navigation cannot cross protected application');
             if(!current(parentCtx))issue('SOURCE_CHANGED','Navigation parent belongs to another observed source');
-            const native=currentMoment(),parent=captures.get(parentCtx.nativeCaptures.get(native));
+            const native=currentMoment(),parent=captures.get(parentCtx.nativeCaptures.get(native))||(parentCtx.seen.get(native)?.virtualForkHead?parentCtx.virtualParent:null);
             if(!parent||parent.ctx!==parentCtx)issue('CAPTURE_UNAVAILABLE','Current native object has no owned capture in this recording');
             created=create({captureReplayContext:true});if(!created.ok)return created;
             const ctx=context(created.value.writer),initial=ctx.lastCapture;
@@ -129,10 +130,14 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             ctx.profileId=parentCtx.profileId;initial.request.profileId=ctx.profileId;
             initial.request.parentNodeId=parent.request.nodeId;initial.request.capture.parentMomentId=parent.request.capture.momentId;
             initial.request.capture.origin='native-navigation-anchor';initial.request.baseWire=initial.request.momentWire;
-            ctx.forkTarget={node:{nodeId:parent.request.nodeId,branchId:parentCtx.branchId},baseWire:initial.request.momentWire,observedParent:parent};
+            ctx.forkTarget={node:{nodeId:parent.request.nodeId,branchId:parent.request.branchId},baseWire:initial.request.momentWire,observedParent:parent};
             const sealed=seal(parentWriter);if(!sealed.ok)issue(sealed.code,'Original recording could not be sealed');
-            return ok(Object.assign({},created.value,{profileId:ctx.profileId,forkNodeId:parent.request.nodeId,parentBranchId:parentCtx.branchId,navigationAnchor:true,initializationAnchorIsNativeStep:false}));
+            return ok(Object.assign({},created.value,{profileId:ctx.profileId,forkNodeId:parent.request.nodeId,parentBranchId:parent.request.branchId,navigationAnchor:true,initializationAnchorIsNativeStep:false}));
         }catch(e){if(created?.ok){const ctx=writers.get(created.value.writer);ctx.live=false;ctx.admission=false;detach(ctx);contexts.delete(ctx);}return failureFrom(e,'create-observed-timeline-fork');}
+    }
+    function currentCapture(writer){
+        try{const ctx=context(writer);if(!current(ctx))return ok({known:false});const handle=ctx.nativeCaptures.get(currentMoment()),value=captures.get(handle);return ok({known:!!value||!!ctx.seen.get(currentMoment())?.virtualForkHead,isHead:!!value&&value===ctx.lastCapture,virtualHead:!!ctx.seen.get(currentMoment())?.virtualForkHead&&ctx.captureCount===0});}
+        catch(e){return failureFrom(e,'inspect-current-native-capture');}
     }
     function inspectDependency(writer){
         try{const ctx=context(writer,true),parent=!ctx.initialized&&ctx.forkTarget?.observedParent;return ok({waiting:!!parent&&parent.receipt?.verified!==true,parentNodeId:parent?parent.request.nodeId:null,parentStatus:parent?parent.status:null,verified:!!parent&&parent.receipt?.verified===true});}
@@ -175,7 +180,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
                 const proof=await repo().reconstruct(original.request.nodeId,{signal:signal,live:()=>live(ctx),traceLimit:0});
                 if(!proof.ok)return proof;
                 const node=proof.value.node;
-                if(original.receipt?.verified!==true||proof.value.wire!==ctx.forkTarget.baseWire||node.resultSha256!==original.receipt.resultSha256||node.profileId!==ctx.profileId||node.branchId!==original.ctx.branchId||node.writerId!==original.ctx.writerId||node.capture.momentId!==original.request.capture.momentId)return failure('DEPENDENCY_INVALID','initialize-observed-fork',{reason:'Navigation target differs from its verified owned parent'});
+                if(original.receipt?.verified!==true||proof.value.wire!==ctx.forkTarget.baseWire||node.resultSha256!==original.receipt.resultSha256||node.profileId!==ctx.profileId||node.branchId!==original.request.branchId||node.writerId!==original.request.writerId||node.capture.momentId!==original.request.capture.momentId)return failure('DEPENDENCY_INVALID','initialize-observed-fork',{reason:'Navigation target differs from its verified owned parent'});
                 ctx.forkTarget.node=schema.clone(node);
             }
             const result=ctx.forkTarget?await repo().initializeFork({parentNodeId:ctx.forkTarget.node.nodeId,parentRecordSha256:ctx.forkTarget.node.recordSha256,parentResultSha256:ctx.forkTarget.node.resultSha256,baseWire:ctx.forkTarget.baseWire,
@@ -214,7 +219,7 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
         const result=await repo().close({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId},ctx.cap,{signal:signal});
         if(result.ok){ctx.secret=null;if(ctx.lastCapture?.receipt){ctx.lastCapture.request.momentWire=null;ctx.lastCapture.request.baseWire=null;}if(!ctx.pending.size)contexts.delete(ctx);return ok(Object.assign({},result.value,{pendingCaptures:ctx.pending.size,storedDataDeleted:false}));}return result;
     });}
-    return Object.freeze({create:create,createRestoredFork:createRestoredFork,createObservedFork:createObservedFork,inspectDependency:inspectDependency,onVerified:onVerified,checkMutationReadiness:checkMutationReadiness,seal:seal,initialize:initialize,capture:capture,append:append,inspectSource:inspectSource,readCapture:readCapture,close:close,
+    return Object.freeze({create:create,createRestoredFork:createRestoredFork,createObservedFork:createObservedFork,currentCapture:currentCapture,inspectDependency:inspectDependency,onVerified:onVerified,checkMutationReadiness:checkMutationReadiness,seal:seal,initialize:initialize,capture:capture,append:append,inspectSource:inspectSource,readCapture:readCapture,close:close,
         inspectNode:(nodeId,options)=>controlled(options,signal=>repo().inspect(nodeId,{signal:signal})),
         reconstruct:(nodeId,options)=>controlled(options,signal=>repo().reconstruct(nodeId,{signal:signal,traceLimit:options?.traceLimit})),
         readReplayContext:(nodeId,options)=>controlled(options,signal=>repo().readReplayContext(nodeId,{signal:signal})),

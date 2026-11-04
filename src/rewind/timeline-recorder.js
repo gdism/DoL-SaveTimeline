@@ -1,6 +1,6 @@
 // Explicitly started native-step producer. Product startup/fork policy is separate.
 function createTimelineRecorder(host,timeline,getSession){
-    const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap();let disposed=false,activeNativeStart=null;
+    const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap(),sourceControllers=new WeakMap();let disposed=false,activeNativeStart=null,activeSourceController=null;
     const now=()=>host.performance?.now?.()??Date.now();
     function error(code,reason){return failure(code,'timeline-recording',{reason:reason});}
     function get(handle){return !disposed&&records.get(handle);}
@@ -8,7 +8,7 @@ function createTimelineRecorder(host,timeline,getSession){
     function clearTimer(ctx){if(ctx.timer!==null){host.clearTimeout(ctx.timer);ctx.timer=null;}}
     function detach(ctx){host.jQuery(host.document).off(ctx.namespace);}
     function queueWakeOnly(ctx){detach(ctx);host.jQuery(host.document).on(':passageend'+ctx.namespace,()=>schedule(ctx));}
-    function block(ctx,result,admission){if(admission)ctx.processingBeforeAdmissionStop=ctx.processing;ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);wakeSealed();}
+    function block(ctx,result,admission){if(admission){ctx.processingBeforeAdmissionStop=ctx.processing;if(!ctx.processing&&ctx.problem)ctx.processingFailure=ctx.problem;}ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);wakeSealed();}
     const unsubscribeVerified=timeline.onVerified(()=>{for(const ctx of owned)if(ctx.waitingForParent)schedule(ctx);});
     function dependencyWaiting(ctx){const r=timeline.inspectDependency(ctx.writer);return r.ok&&r.value.waiting;}
     function currentWork(){return [...owned].some(ctx=>!ctx.sealed&&(ctx.busy||ctx.processing&&!dependencyWaiting(ctx)&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized)));}
@@ -94,13 +94,78 @@ function createTimelineRecorder(host,timeline,getSession){
         }catch(e){ctx.capturing=false;ctx.processing=false;clearTimer(ctx);detach(ctx);void timeline.close(ctx.writer);return error(e.code||'RECORDING_START_FAILED',e.message);}
     }
     function start(){
+        if(activeSourceController)return error('OPERATION_BUSY','Automatic source controller already owns recording');
         if(activeNativeStart)return error('OPERATION_BUSY','An owned native-boundary start is already waiting');
         return begin(true);
     }
     function forkAtCurrent(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned navigation parent recording required');
+        if(activeSourceController)return error('OPERATION_BUSY','Automatic source controller owns navigation');
         if(activeNativeStart)return error('OPERATION_BUSY','Native start already waiting');
         return begin(true,ctx);
+    }
+    function controllerProblem(ctrl,result){
+        ctrl.phase='failed';ctrl.problem={code:result.code,phase:result.phase,details:result.details||{}};host.jQuery(host.document).off(ctrl.namespace);
+    }
+    function sealTransition(ctx){
+        const resume=ctx.processing||ctx.processingBeforeAdmissionStop&&['BRANCH_REQUIRED','SOURCE_CHANGED'].includes(ctx.problem?.code),result=seal(ctx.handle);
+        if(!result.ok)return result;
+        if(resume){ctx.processing=true;ctx.problem=null;schedule(ctx);}else if(ctx.processingFailure)ctx.problem=ctx.processingFailure;
+        return result;
+    }
+    function adoptController(ctrl,value,kind){
+        const previous=get(ctrl.current);
+        if(kind==='owned-verified-restore-fork'&&previous?.sealed&&!previous.busy&&!pending(previous)&&previous.verified===previous.captured&&previous.problem?.code==='PROTECTED_MUTATION')previous.problem=null;
+        ctrl.current=value.recording;ctrl.recordings.push(value.recording);ctrl.last=nativeView();ctrl.phase='watching';ctrl.problem=null;ctrl.transitions++;ctrl.lastTransition=kind;
+        // Always run after the newly installed service observer and capture producer.
+        host.jQuery(host.document).off(ctrl.namespace).on(':historyupdate'+ctrl.namespace,()=>sourceHistory(ctrl));
+    }
+    function sourceHistory(ctrl){
+        if(disposed||activeSourceController!==ctrl||!['watching','protected'].includes(ctrl.phase))return;
+        try{
+            const ctx=get(ctrl.current),s=ctx&&coordination(ctx);if(!ctx||!s){controllerProblem(ctrl,error('OPERATION_INVALID','Controller producer unavailable'));return;}
+            if(s.activeMutation){const sealed=sealTransition(ctx);if(!sealed.ok){controllerProblem(ctrl,sealed);return;}ctrl.phase='protected';ctrl.lastTransition='protected-application-held';return;}
+            if(s.recoveryPending){controllerProblem(ctrl,error('RECOVERY_PENDING','Uncertain application cannot select a new source'));return;}
+            if(ctrl.phase==='protected')return; // Only the owned verified-apply hook may adopt its fork.
+            const view=nativeView();if(!view.moment)return;
+            if(view.history===ctrl.last.history&&view.moment===ctrl.last.moment)return;
+            if(['namespace','gameVersion','engineVersion'].some(k=>ctrl.environment[k]!==s.source[k])){controllerProblem(ctrl,error('ENVIRONMENT_MISMATCH','Controller cannot rotate across game environments'));return;}
+            const current=timeline.currentCapture(ctx.writer);
+            if(ctx.capturing&&current.ok&&(current.value.isHead||current.value.virtualHead)){ctrl.last=view;return;}
+            if(ctx.sealed||!ctx.capturing&&!ctx.problem){ctrl.phase='cancelled';host.jQuery(host.document).off(ctrl.namespace);return;}
+            if(!['BRANCH_REQUIRED','SOURCE_CHANGED'].includes(ctx.problem?.code)){controllerProblem(ctrl,error(ctx.problem?.code||'CAPTURE_GAP','Native boundary was not accepted by the owned producer'));return;}
+            if(view.history===ctrl.last.history&&ctx.problem?.code==='SOURCE_CHANGED'){controllerProblem(ctrl,error('SOURCE_CHANGED','Unseen activation outside a native create boundary cannot be rotated as a load'));return;}
+            if(ctx.restoredFork&&!ctx.receiptVerified){controllerProblem(ctrl,error('RECOVERY_PENDING','Navigation or source replacement during unverified restore receipt requires explicit recovery'));return;}
+            let parent=null;
+            if(view.history===ctrl.last.history){
+                for(const candidate of [...owned].reverse()){
+                    const found=timeline.currentCapture(candidate.writer);if(found.ok&&found.value.known){parent=candidate;break;}
+                }
+            }
+            const sealed=sealTransition(ctx);if(!sealed.ok){controllerProblem(ctrl,sealed);return;}
+            const next=begin(false,parent);if(!next.ok){controllerProblem(ctrl,next);return;}
+            adoptController(ctrl,next.value,parent?'known-native-navigation':'independent-observed-source');
+        }catch(e){controllerProblem(ctrl,error(e.code||'SOURCE_CONTROLLER_FAILED',e.message));}
+    }
+    function startSourceController(){
+        if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
+        if(activeSourceController||activeNativeStart)return error('OPERATION_BUSY','A source controller or native start already owns admission');
+        const started=begin(true);if(!started.ok)return started;
+        const handle=Object.freeze({sourceControllerCapabilityId:host.crypto.randomUUID()}),ctx=get(started.value.recording),s=coordination(ctx);
+        const ctrl={handle:handle,namespace:'.ab2Sources'+handle.sourceControllerCapabilityId.replace(/-/g,''),phase:'starting',problem:null,environment:s.source,current:null,last:null,recordings:[],transitions:-1,lastTransition:null};
+        sourceControllers.set(handle,ctrl);activeSourceController=ctrl;adoptController(ctrl,started.value,'initial-observed-source');
+        return ok({controller:handle,recording:started.value.recording,writer:started.value.writer,profileId:started.value.profileId,branchId:started.value.branchId,initialNodeId:started.value.initialNodeId,phase:ctrl.phase,defaultStartup:false,automaticSourceSwitching:true});
+    }
+    function inspectSourceController(handle){
+        const ctrl=!disposed&&sourceControllers.get(handle);if(!ctrl)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned source controller capability required');
+        return ok({phase:ctrl.phase,problem:ctrl.problem?{code:ctrl.problem.code,phase:ctrl.problem.phase,details:Object.assign({},ctrl.problem.details)}:null,recording:ctrl.current,transitions:ctrl.transitions,lastTransition:ctrl.lastTransition,
+            recordings:ctrl.recordings.slice(0,1000),recordingsOmitted:Math.max(0,ctrl.recordings.length-1000),defaultStartup:false,automaticSourceSwitching:true,unknownIdentity:'observed-source-unbound',protectedApplicationRequiresOwnedHandoff:true});
+    }
+    function cancelSourceController(handle){
+        const ctrl=!disposed&&sourceControllers.get(handle);if(!ctrl)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned source controller capability required');
+        host.jQuery(host.document).off(ctrl.namespace);ctrl.phase='cancelled';ctrl.last=null;if(activeSourceController===ctrl)activeSourceController=null;
+        for(const recording of ctrl.recordings)cancel(recording);
+        return ok({cancelRequested:true,recordings:ctrl.recordings.length,storedDataDeleted:false,latePublicationMayAlreadyHaveOccurred:ctrl.recordings.some(h=>get(h)?.busy)});
     }
     function nativeView(){
         const state=host.State,history=state?.history,index=state?.activeIndex;
@@ -118,7 +183,7 @@ function createTimelineRecorder(host,timeline,getSession){
     }
     function armNativeStart(){
         if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
-        if(activeNativeStart||[...owned].some(ctx=>!ctx.sealed&&(ctx.capturing||ctx.processing||ctx.busy)))return error('OPERATION_BUSY','An automatic producer or native start is already active');
+        if(activeSourceController||activeNativeStart||[...owned].some(ctx=>!ctx.sealed&&(ctx.capturing||ctx.processing||ctx.busy)))return error('OPERATION_BUSY','An automatic producer or native start is already active');
         if(!host.document||typeof host.jQuery!=='function'||typeof host.crypto?.randomUUID!=='function'||typeof host.Engine?.isIdle!=='function')return error('ENGINE_NOT_READY','Native event observation required');
         let ctx;
         try{
@@ -172,6 +237,7 @@ function createTimelineRecorder(host,timeline,getSession){
             capturing:true,processing:false,busy:false,initialized:false,timer:null,controller:null,problem:null,waitingForEngine:false,queue:[],head:0,captured:0,verified:0,lastVerified:null,firstVerified:null,
             lastCapture:null,lastCharCount:value.parentCharCount,targetBytes:0,inputBytes:0,peakPending:0,peakTargetBytes:0,rootContextBytes:0,startMs:now()-startedAt,replayContextPreparation:null,captureMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0},restoredFork:true,receiptVerified:false,forkNodeId:value.forkNodeId,parentBranchId:value.parentBranchId};
         try{host.jQuery(host.document).on(':historyupdate'+ctx.namespace,()=>onHistory(ctx)).on(':passageend'+ctx.namespace,()=>schedule(ctx));records.set(handle,ctx);owned.add(ctx);
+            if(activeSourceController?.phase==='protected')adoptController(activeSourceController,{recording:handle},'owned-verified-restore-fork');
             return ok({recording:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,forkNodeId:value.forkNodeId,parentBranchId:value.parentBranchId,captureReady:true,publicationHeldForReceipt:true});
         }catch(e){ctx.capturing=false;ctx.processing=false;detach(ctx);void timeline.close(ctx.writer);return error(e.code||'RECORDING_START_FAILED',e.message);}
     }
@@ -218,7 +284,7 @@ function createTimelineRecorder(host,timeline,getSession){
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    return Object.freeze({start:start,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
-        if(disposed)return;unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
+    return Object.freeze({start:start,startSourceController:startSourceController,inspectSourceController:inspectSourceController,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+        if(disposed)return;if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }
