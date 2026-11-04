@@ -41,6 +41,7 @@ const exerciseEntryRestore = process.argv.includes('--timeline-restore');
 const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const exerciseNativeSourceBoundaries = process.argv.includes('--native-source-boundaries');
+const exerciseNativeBoundaryStart = process.argv.includes('--native-boundary-start');
 const game = path.resolve(gameArg), build = path.resolve(buildArg), out = path.resolve(outArg);
 const tool = path.resolve(toolArg);
 const { connect, targets } = require(path.join(tool, 'scripts/lib/cdp.cjs'));
@@ -248,6 +249,11 @@ async function check(profile, html) {
             if(digest(input)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw new Error('Replay context fixed input changed');
             report.replayContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify(input.toString('utf8'))+')');
             if(report.replayContext?.status!=='passed')throw Error('Root replay context checks failed');save();
+        }
+        if(exerciseNativeBoundaryStart){
+            report.stage='native-boundary-start';save();const probe=require('../tests/browser-native-boundary-start.cjs');
+            report.nativeBoundaryStart=await observedProbe(client,'('+probe.toString()+')()',report,'nativeBoundaryStart');
+            if(report.nativeBoundaryStart?.status!=='passed')throw Error('Native boundary start checks failed');save();
         }
         if(exerciseNativeSourceBoundaries){
             report.stage='native-source-boundaries';save();const probe=require('../tests/browser-native-source-boundaries.cjs');

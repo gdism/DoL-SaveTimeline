@@ -35,7 +35,7 @@ function createRewindModule(adapter,host) {
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p4-protected-fork-explicit-producers', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction'] });
+            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p4-protected-fork-explicit-producers', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -62,6 +62,9 @@ function createRewindModule(adapter,host) {
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         sealTimelineSource: function(writer){return disposed?failure('MODULE_DISPOSED','seal-timeline-source'):timeline().seal(writer);},
+        armTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().armNativeStart();},
+        inspectTimelineRecordingStart: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().inspectNativeStart(handle);},
+        cancelTimelineRecordingStart: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().cancelNativeStart(handle);},
         startTimelineRecording: function(){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().start();},
         inspectTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().inspect(handle);},
         cancelTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().cancel(handle);},
