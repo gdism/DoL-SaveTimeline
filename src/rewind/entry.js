@@ -62,6 +62,7 @@ function createRewindModule(adapter,host) {
         readCapturedTimelineMoment: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-captured-timeline-moment')):timeline().readCapture(writer,capture,options);},
         closeTimelineWriter: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','close-timeline-writer')):timeline().close(writer,options);},
         sealTimelineSource: function(writer){return disposed?failure('MODULE_DISPOSED','seal-timeline-source'):timeline().seal(writer);},
+        armTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().armSourceController();},
         startTimelineSourceController: function(){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().startSourceController();},
         inspectTimelineSourceController: function(handle){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().inspectSourceController(handle);},
         cancelTimelineSourceController: function(handle){return disposed?failure('MODULE_DISPOSED','source-controller'):recording().cancelSourceController(handle);},

@@ -42,6 +42,7 @@ const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const exerciseNativeSourceBoundaries = process.argv.includes('--native-source-boundaries');
 const exerciseNativeBoundaryStart = process.argv.includes('--native-boundary-start');
+const exerciseArmedController = process.argv.includes('--armed-controller');
 const exerciseSourceController = process.argv.includes('--source-controller');
 const exerciseNativeDependency = process.argv.includes('--native-dependency');
 const exerciseNativeNavigation = process.argv.includes('--native-navigation');
@@ -253,6 +254,11 @@ async function check(profile, html) {
             if(digest(input)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw new Error('Replay context fixed input changed');
             report.replayContext=await client.evaluate('('+probe.toString()+')('+JSON.stringify(input.toString('utf8'))+')');
             if(report.replayContext?.status!=='passed')throw Error('Root replay context checks failed');save();
+        }
+        if(exerciseArmedController){
+            report.stage='armed-source-controller';save();const probe=require('../tests/browser-armed-controller.cjs');
+            report.armedController=await observedProbe(client,'('+probe.toString()+')()',report,'armedController');
+            if(report.armedController?.status!=='passed')throw Error('Armed controller handoff checks failed');save();
         }
         if(exerciseNativeDependency){
             report.stage='native-dependency';save();const probe=require('../tests/browser-native-dependency.cjs');
