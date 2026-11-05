@@ -20,12 +20,13 @@ function createTimelineSchemas(host){
     }
     async function seal(value){const body=clone(value);if(Object.hasOwn(body,'recordSha256'))issue('Already sealed timeline metadata');return Object.assign(body,{recordSha256:await hash(body)});}
     async function check(kind,input){
-        const value=clone(input),common=['schemaVersion','recordSha256'];if(value?.schemaVersion!==1&&!(['node','profile'].includes(kind)&&value?.schemaVersion===2))issue('Unknown timeline schema');
+        const value=clone(input),common=['schemaVersion','recordSha256'];if(value?.schemaVersion!==1&&!(['node','profile'].includes(kind)&&value?.schemaVersion===2)&&!(kind==='profile'&&value?.schemaVersion===3))issue('Unknown timeline schema');
         if(kind==='profile'){
-            fields(value,common.concat(['profileId','identity','createdAt','source'],value.schemaVersion===2?['historyOrigin']:[]));id(value.profileId);source(value.source);timestamp(value.createdAt);
+            fields(value,common.concat(['profileId','identity','createdAt','source'],value.schemaVersion>=2?['historyOrigin']:[]));id(value.profileId);source(value.source);timestamp(value.createdAt);
             if(value.identity!=='observed-source-unbound')issue('Unconfirmed profile cannot be reported as authenticated');
-            if(value.schemaVersion===2){const o=value.historyOrigin;fields(o,['kind','snapshotSha256','frameCount','activeIndex','expiredTitleCount','activeOverlay','nativeReplayContext']);digest(o.snapshotSha256);integer(o.frameCount,1);integer(o.activeIndex);integer(o.expiredTitleCount);
-                if(o.kind!=='session-history-entries'||o.frameCount>10000||o.activeIndex>=o.frameCount||o.activeOverlay!=='not-imported'||!['unavailable','retained-window-v1'].includes(o.nativeReplayContext))issue('Invalid isolated history provenance');}
+            if(value.schemaVersion>=2){const o=value.historyOrigin;fields(o,['kind','snapshotSha256','frameCount','activeIndex','expiredTitleCount','activeOverlay','nativeReplayContext'].concat(value.schemaVersion===3?['nativeSource']:[]));digest(o.snapshotSha256);integer(o.frameCount,1);integer(o.activeIndex);integer(o.expiredTitleCount);
+                if(o.kind!==(value.schemaVersion===3?'native-save-history-entries':'session-history-entries')||o.frameCount>10000||o.activeIndex>=o.frameCount||o.activeOverlay!=='not-imported'||!['unavailable','retained-window-v1'].includes(o.nativeReplayContext))issue('Invalid isolated history provenance');
+                if(value.schemaVersion===3){fields(o.nativeSource,['format','versionEvidence','sourceEngineVersion','slot']);if(o.nativeSource.format!=='dol-native-save-v1'||o.nativeSource.versionEvidence!=='state.loadedVersion'||o.nativeSource.sourceEngineVersion!==null||o.nativeSource.slot!==null)issue('Unknown native history source provenance');}}
         }else if(kind==='branch'){
             fields(value,common.concat(['branchId','profileId','parentBranchId','forkNodeId','writerId','status','revision','headRevision','headNodeId','headSeq','headResultSha256','pendingNodeId','createdAt']));
             id(value.branchId);id(value.profileId);id(value.writerId);timestamp(value.createdAt);integer(value.revision);integer(value.headRevision);integer(value.headSeq);
