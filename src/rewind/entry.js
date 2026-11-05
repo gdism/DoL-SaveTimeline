@@ -3,7 +3,7 @@ function createRewindModule(adapter,host) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
-    let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService;
+    let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
@@ -12,6 +12,7 @@ function createRewindModule(adapter,host) {
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session);return recorder;}
     function startup(){if(!startupService)startupService=createTimelineStartup(host||{},recording);return startupService;}
     function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork());return historyService;}
+    function historySlots(){if(!historySlotService)historySlotService=createHistorySlotSource(host||{},()=>disposed,histories);return historySlotService;}
     function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec),{
         beforeFinalCheck:()=>timeline().checkMutationReadiness(),
         afterVerifiedApply:info=>{const ref=restoreReferences.get(info.operationId);if(!ref)return failure('OPERATION_INVALID','observe-restored-fork');const observed=recording().forkFromRestore(ref.node,ref.entryWire,info.operationId);if(observed.ok)restoreForks.set(info.operationId,observed.value.recording);return observed;}
@@ -36,7 +37,7 @@ function createRewindModule(adapter,host) {
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
-            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry'] });
+            return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry','retained-historical-window','explicit-native-save-history-source','revision-bound-native-slot-history-source'] });
         },
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
@@ -81,6 +82,8 @@ function createRewindModule(adapter,host) {
         sealTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().seal(handle);},
         retryTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().retry(handle);},
         readPendingTimelineCapture: function(handle,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-recording')):recording().readPending(handle,nodeId,options);},
+        enumerateHistoricalSlots: function(backends){return disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-slot-source')):historySlots().enumerate(backends);},
+        startSlotHistoryExtraction: function(slotRef,revision,budget){return disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-slot-source')):historySlots().start(slotRef,revision,budget);},
         startNativeSaveHistoryExtraction: function(text,budget){return disposed?failure('MODULE_DISPOSED','native-save-history-extraction'):histories().startNativeSave(text,budget);},
         startHistoricalWindowExtraction: function(wire,budget){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().startWindow(wire,budget);},
         startHistoryExtraction: function(wire,budget){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().start(wire,budget);},

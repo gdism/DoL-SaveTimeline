@@ -42,6 +42,7 @@ const exerciseHistoryParallel = process.argv.includes('--history-parallel');
 const exerciseSealedBatches = process.argv.includes('--sealed-batches');
 const exerciseNativeSourceBoundaries = process.argv.includes('--native-source-boundaries');
 const exerciseNativeBoundaryStart = process.argv.includes('--native-boundary-start');
+const exerciseSlotHistory = process.argv.includes('--slot-history');
 const exerciseNativeHistory = process.argv.includes('--native-history');
 const exerciseHistoricalWindow = process.argv.includes('--historical-window');
 const exerciseAutomaticQueues = process.argv.includes('--automatic-queues');
@@ -309,10 +310,10 @@ async function check(profile, html) {
             report.timelineRecorder=await client.evaluate('('+exercise.toString()+')()');
             if(report.timelineRecorder?.status!=='passed')throw Error('Native-step automatic producer checks failed');save();
         }
-        if(exerciseTimeline||exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory){
-            const key=exerciseNativeHistory?'nativeHistory':exerciseHistoricalWindow?'historicalWindow':exerciseSourceController?'sourceController':exerciseTimelineFork?'timelineFork':'timeline',restartKey=key+'Restart',resumeKey=key+'Resume';
-            report.stage=key;save();const exercise=require(exerciseNativeHistory?'../tests/browser-native-history.cjs':exerciseHistoricalWindow?'../tests/browser-historical-window.cjs':exerciseSourceController?'../tests/browser-source-controller.cjs':exerciseTimelineFork?'../tests/browser-timeline-fork.cjs':'../tests/browser-timeline.cjs');
-            const initialExpression='('+exercise.toString()+')('+JSON.stringify('start')+')';report[key]=exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory?await observedProbe(client,initialExpression,report,key):await client.evaluate(initialExpression);
+        if(exerciseTimeline||exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory){
+            const key=exerciseSlotHistory?'slotHistory':exerciseNativeHistory?'nativeHistory':exerciseHistoricalWindow?'historicalWindow':exerciseSourceController?'sourceController':exerciseTimelineFork?'timelineFork':'timeline',restartKey=key+'Restart',resumeKey=key+'Resume';
+            report.stage=key;save();const exercise=require(exerciseSlotHistory?'../tests/browser-slot-history.cjs':exerciseNativeHistory?'../tests/browser-native-history.cjs':exerciseHistoricalWindow?'../tests/browser-historical-window.cjs':exerciseSourceController?'../tests/browser-source-controller.cjs':exerciseTimelineFork?'../tests/browser-timeline-fork.cjs':'../tests/browser-timeline.cjs');
+            const initialExpression='('+exercise.toString()+')('+JSON.stringify('start')+')';report[key]=exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory?await observedProbe(client,initialExpression,report,key):await client.evaluate(initialExpression);
             if(report[key]?.status!=='passed')throw Error('Explicit persistent timeline checks failed');save();
             if(report[key].restartRequired){
                 report.stage='timeline-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
@@ -342,7 +343,7 @@ async function check(profile, html) {
                 if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
                 report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
                 report.stage='timeline-after-process-restart';save();
-                const resumeExpression='('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report[key])+')';report[resumeKey]=exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory?await observedProbe(client,resumeExpression,report,resumeKey):await client.evaluate(resumeExpression);
+                const resumeExpression='('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report[key])+')';report[resumeKey]=exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory?await observedProbe(client,resumeExpression,report,resumeKey):await client.evaluate(resumeExpression);
                 if(report[resumeKey]?.status!=='passed')throw Error('Cache-free persistent reconstruction after process restart failed');save();
             }
         }

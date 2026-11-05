@@ -8,7 +8,7 @@ function setup() {
     const e = engine();
     e.context.testCrypto = webcrypto;
     e.context.TestTextEncoder = TextEncoder;
-    for (const file of ['src/shared/bytes.js','src/adapters/game/slots.js']) e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    for (const file of ['src/shared/bytes.js','src/adapters/game/known-methods.js','src/adapters/game/slots.js']) e.run(fs.readFileSync(path.join(root,file),'utf8'));
     e.run(`host.crypto=testCrypto; host.TextEncoder=TestTextEncoder;
         var reader=createSlotReader(host);
         var base={id:Config.saves.id,idx:7,title:'manual',date:123,metadata:{saveId:12345},
@@ -160,4 +160,8 @@ test('invalid references, unsupported values and missing SHA fail visibly',async
     assert.equal(r.badRef.ok,false);assert.equal(r.badList.ok,false);
     assert.equal(r.unsupported.code,'CODEC_UNSUPPORTED_TYPE');assert.match(r.unsupported.details.path,/variables.fn/);
     assert.equal(r.noHash.ok,false);assert.match(r.noHash.details.reason,/SHA-256/);
+});
+
+test('reviewed iMod methods in native legacy slot preserve native wrappers without executing source or adding internal prototype wrappers',async()=>{
+ const e=setup(),r=await run(e,async function(){base.state.history[0].variables.iModVar={get:function(prop,prop2){if(!this[prop]&&prop2){this[prop]={};}return prop2?this[prop][prop2]:this[prop];}};host.Save={slots:{length:1,get:()=>base}};const result=await reader.read({backend:'legacy',kind:'manual',id:'0'});return {result,wire:result.ok?codec.decode(result.value.text,Config.saves.id,Story.domId).value.nativeEnvelope:null,calls};});assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.wire.state.history[0].variables.iModVar.get[0],'(revive:eval)');assert.equal(r.result.value.text.includes('revive:ab2'),false);assert.equal(r.calls.writes+r.calls.loads,0);
 });

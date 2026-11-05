@@ -1,3 +1,11 @@
+// Snapshot explicit finite experiment budgets without invoking caller accessors.
+function copyHistoryExtractionBudget(budget){
+    const d=Object.getOwnPropertyDescriptors(budget||{}),keys=['maxFrames','maxChars','delayMs','blockedPollMs'];
+    if(Reflect.ownKeys(d).length!==keys.length||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite historical budgets required'),{code:'REQUEST_INVALID'});
+    const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));
+    if(b.maxFrames<1||b.maxFrames>10000||b.maxChars<64||b.maxChars>64*1024*1024||b.delayMs<0||b.delayMs>60000||b.blockedPollMs<1||b.blockedPollMs>60000)throw Object.assign(Error('Historical budget outside finite experiment range'),{code:'REQUEST_INVALID'});
+    return b;
+}
 // Explicit finite historical entry extraction. No active-state references or game writes.
 function createHistoryExtractionService(host,getSession,realtimePending,providedRepository){
     const schema=createTimelineSchemas(host),moments=createMomentCodec(host),snapshots=createSessionSnapshotCodec(host),bytes=createByteTools(host),jobs=new WeakMap(),owned=new Set();let disposed=false,repository=providedRepository;
@@ -19,7 +27,7 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
         if(!ctx.envelope){
             const started=now(),r=ctx.sourceKind==='native-save'?createNativeHistorySource(host).prepare(ctx.sourceWire,ctx.budget):snapshots.inspectHistory(ctx.sourceWire);ctx.envelopeMs=now()-started;if(!r.ok)return r;
             if(r.value.frames.length>ctx.budget.maxFrames)return error('HISTORY_BUDGET_EXCEEDED','Explicit historical frame budget exceeded; input was not truncated');
-            ctx.envelope=r.value;ctx.environment=r.value.environment;ctx.frozenFrames=r.value.frames.length;
+            ctx.envelope=r.value;if(ctx.sourceKind==='native-save')ctx.envelope.nativeSource.slot=ctx.nativeSlot;ctx.environment=r.value.environment;ctx.frozenFrames=r.value.frames.length;
         }
         if(!ctx.sourceSha256){const started=now(),input=bytes.bytes(ctx.sourceWire);ctx.inputEncodeMs=now()-started;ctx.sourceSha256=await bytes.sha256(input);}
         if(!ctx.cap.leaseSha256)ctx.cap.leaseSha256=await schema.hash(ctx.secret);
@@ -60,18 +68,17 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
         finally{ctx.unitMs.last=now()-start;ctx.unitMs.max=Math.max(ctx.unitMs.max,ctx.unitMs.last);ctx.unitMs.total+=ctx.unitMs.last;ctx.busy=false;ctx.controller=null;if(disposed||ctx.released){ctx.sourceWire=null;ctx.envelope=null;ctx.current=null;ctx.lastWire=null;ctx.secret=null;}else schedule(ctx,ctx.budget.delayMs);}
     }
     function startWindow(sourceWire,budget){return start(sourceWire,budget,true);}
-    function startNativeSave(sourceWire,budget){return start(sourceWire,budget,true,'native-save');}
-    function start(sourceWire,budget,retainedWindow,sourceKind){
+    function startNativeSave(sourceWire,budget,nativeSlot){return start(sourceWire,budget,true,'native-save',nativeSlot);}
+    function start(sourceWire,budget,retainedWindow,sourceKind,nativeSlot){
         if(disposed)return error('MODULE_DISPOSED','History extraction disposed');
         try{
             const nativeSettings=retainedWindow?schema.nativeHistory({maxStates:host.Config?.history?.maxStates,maxExpired:host.Config?.history?.maxExpired===Infinity?null:host.Config?.history?.maxExpired,qc:1}):null;
-            const d=Object.getOwnPropertyDescriptors(budget||{}),keys=['maxFrames','maxChars','delayMs','blockedPollMs'];
-            if(Object.keys(d).length!==keys.length||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||budget.maxFrames<1||budget.maxFrames>10000||budget.maxChars<64||budget.maxChars>64*1024*1024||budget.delayMs<0||budget.delayMs>60000||budget.blockedPollMs<1||budget.blockedPollMs>60000)return error('REQUEST_INVALID','Explicit finite frame/character and scheduling experiment budgets required');
+            budget=copyHistoryExtractionBudget(budget);
             if(typeof sourceWire!=='string'||sourceWire.length>budget.maxChars)return error('HISTORY_BUDGET_EXCEEDED','Immutable input exceeds explicit character budget');
             if(!host.setTimeout||!host.clearTimeout||!host.AbortController)return error('ENGINE_UNSUPPORTED','Cancellable task scheduling unavailable');
             if(owned.size>=4)return error('OPERATION_BUSY','Release an owned finite historical task before starting another');
             const acquired=getSession();if(!acquired.ok)return acquired;const s=acquired.value.inspect();if(!s.ok||s.value.disposed)return error('MODULE_DISPOSED','Historical creator owner unavailable');
-            const handle=Object.freeze({historyCapabilityId:host.crypto.randomUUID()}),ctx={sourceKind:sourceKind||'session',retainedWindow:!!retainedWindow,nativeSettings:nativeSettings,handle:handle,session:acquired.value,ownerId:s.value.ownerId,sourceWire:sourceWire,budget:Object.assign({},budget),profileId:host.crypto.randomUUID(),branchId:host.crypto.randomUUID(),writerId:host.crypto.randomUUID(),sourceInstanceId:host.crypto.randomUUID(),secret:host.crypto.randomUUID()+':'+host.crypto.randomUUID(),createdAt:new Date().toISOString(),environment:null,envelope:null,sourceSha256:null,cap:null,
+            const handle=Object.freeze({historyCapabilityId:host.crypto.randomUUID()}),ctx={nativeSlot:nativeSlot?schema.clone(nativeSlot):null,sourceKind:sourceKind||'session',retainedWindow:!!retainedWindow,nativeSettings:nativeSettings,handle:handle,session:acquired.value,ownerId:s.value.ownerId,sourceWire:sourceWire,budget:Object.assign({},budget),profileId:host.crypto.randomUUID(),branchId:host.crypto.randomUUID(),writerId:host.crypto.randomUUID(),sourceInstanceId:host.crypto.randomUUID(),secret:host.crypto.randomUUID()+':'+host.crypto.randomUUID(),createdAt:new Date().toISOString(),environment:null,envelope:null,sourceSha256:null,cap:null,
                 timer:null,busy:false,controller:null,processing:true,released:false,complete:false,initialized:false,initializationCommitted:false,problem:null,current:null,lastWire:null,lastVerified:null,frozenFrames:null,extracted:0,verified:0,waitingFor:null,gameDeferrals:0,mutationDeferrals:0,realtimeDeferrals:0,unitsStarted:0,envelopeMs:null,extractionMs:{last:0,max:0,total:0},unitMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0}};
             ctx.cap={writerId:ctx.writerId,ownerId:ctx.ownerId,leaseSha256:null};jobs.set(handle,ctx);owned.add(ctx);schedule(ctx,ctx.budget.delayMs);
             return ok({history:handle,profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,inputFrozen:true,entryFramesValidated:false,defaultStartup:false});
