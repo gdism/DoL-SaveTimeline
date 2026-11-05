@@ -211,9 +211,24 @@ function createTimelineRepository(host,store){
             history.push({title:rootMoment.value.moment.title,wire:root.payload.wire,nodeId:rootId,storage:'indexeddb-root'});let index=history.length-1;
             history.push(...context.futureFrames.map((frame,i)=>({title:frame.title,wire:rawContext.native.futureFrames[i],storage:'root-context-future'})));
             let expired=[...context.expired],qc=context.qc,previous=root.node;
+            const retained=root.profile.historyOrigin?.nativeReplayContext==='retained-window-v1'&&root.node.capture.origin==='historical-entry';
+            if(retained){
+                const origin=root.profile.historyOrigin,segment=segments[0];
+                if(root.node.schemaVersion!==2||context.prefixFrames.length||context.futureFrames.length||context.expired.length!==origin.expiredTitleCount||segment.toSeq>origin.frameCount)schema.issue('Retained historical window binding differs','REPLAY_ROOT_MISMATCH');
+                history=[];let predecessor=null,selected=null;
+                for(let seq=1;seq<=origin.frameCount;seq++){
+                    cancelled(options);const value=seq===1?root:await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);if(seq!==1)headerReads++;
+                    const node=value.node;environment(node);
+                    if(node.schemaVersion!==2||node.seq!==seq||node.branchId!==root.node.branchId||node.profileId!==root.node.profileId||node.capture.origin!=='historical-entry'||!schema.sameSource(node.source,root.node.source)||raw.stringify(node.nativeHistory)!==raw.stringify(root.node.nativeHistory))schema.issue('Retained historical entry or settings differ','DEPENDENCY_INVALID');
+                    if(predecessor)schema.parent(node,predecessor,value.branch);
+                    history.push({title:node.title,nodeId:node.nodeId,storage:'indexeddb-retained-history'});predecessor=node;if(seq===segment.toSeq)selected=node;
+                }
+                if(!selected||selected.nodeId!==segment.lastNodeId)schema.issue('Historical activation target is not in the retained source','DEPENDENCY_INVALID');
+                index=segment.toSeq-1;previous=selected;
+            }
             for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
                 const segment=segments[segmentIndex];
-                for(let seq=segmentIndex===0?2:1;seq<=segment.toSeq;seq++){
+                for(let seq=segmentIndex===0?(retained?segment.toSeq+1:2):1;seq<=segment.toSeq;seq++){
                     cancelled(options);const value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);headerReads++;const node=value.node;environment(node);
                     if(node.seq!==seq||node.branchId!==segment.branch.branchId)schema.issue('Replay node interval differs or cycles','DEPENDENCY_INVALID');schema.parent(node,previous,value.branch);
                     if(node.schemaVersion!==2)schema.issue('Historical node lacks captured per-step native history settings','REPLAY_STEP_CONTEXT_UNAVAILABLE');
@@ -241,7 +256,7 @@ function createTimelineRepository(host,store){
             const wire=raw.stringify(artifact);if(wire.length>64*1024*1024)schema.issue('Native replay window exceeds parser limit','REPLAY_WINDOW_LIMIT');cancelled(options);
             const nativeState={history:decodedFrames,index:index,expired:expired,idx:qc};if(targetMoment.random.enabled)nativeState.seed=targetMoment.random.seed;
             return ok({format:artifact.format,wire:wire,nativeState:nativeState,random:targetMoment.random,environment:env,target:target.node,rootNodeId:rootId,rootContextSha256:record.payloadSha256,
-                frameSources:frameSources,headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
+                frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
     return Object.freeze({initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});

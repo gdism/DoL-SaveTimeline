@@ -62,7 +62,7 @@ function createSessionSnapshotCodec(host,limits){
             const value=raw.parse(wire);validate(value);
             if(raw.stringify(value.environment)!==raw.stringify(environment()))return failure('ENVIRONMENT_MISMATCH','inspect-session-history');
             if(value.native.frames.some(frame=>typeof frame!=='string'))problem('Native frame wires must be independent strings');
-            return ok({environment:value.environment,frames:value.native.frames,index:value.native.index,expiredTitleCount:value.native.expired.length,
+            return ok({environment:value.environment,frames:value.native.frames,index:value.native.index,expiredTitleCount:value.native.expired.length,expired:[...value.native.expired],qc:value.native.qc,
                 activePassage:value.active.passage,random:value.active.random,activeOverlayImported:false,wholeSessionValidated:false});
         }catch(error){return fail(error,'inspect-session-history');}
     }

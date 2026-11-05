@@ -81,6 +81,7 @@ function createRewindModule(adapter,host) {
         sealTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().seal(handle);},
         retryTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().retry(handle);},
         readPendingTimelineCapture: function(handle,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-recording')):recording().readPending(handle,nodeId,options);},
+        startHistoricalWindowExtraction: function(wire,budget){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().startWindow(wire,budget);},
         startHistoryExtraction: function(wire,budget){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().start(wire,budget);},
         inspectHistoryExtraction: function(handle){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().inspect(handle);},
         cancelHistoryExtraction: function(handle){return disposed?failure('MODULE_DISPOSED','historical-entry-extraction'):histories().cancel(handle);},
