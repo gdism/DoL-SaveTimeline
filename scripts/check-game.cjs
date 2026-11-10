@@ -4,6 +4,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
 const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
+const exerciseCaptureVersion = process.argv.includes('--capture-version');
 const exerciseSlots = process.argv.includes('--slots');
 const exerciseLibrary = process.argv.includes('--library');
 const exerciseManual = process.argv.includes('--manual');
@@ -132,7 +133,7 @@ async function check(profile, html) {
         const url = 'http://127.0.0.1:' + server.address().port + route;
         report.origin = url; save();
         browser = spawn(browserFile, [
-            '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
+            '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
             '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
             '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
         ], {windowsHide:true,stdio:'ignore'});
@@ -194,6 +195,7 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined)throw new Error('Absent module unexpectedly started');
+        if(exerciseCaptureVersion){report.stage='capture-version';save();const probe=require('../tests/browser-capture-version.cjs');report.captureVersion=await observedProbe(client,'('+probe.toString()+')()',report,'captureVersion');if(report.captureVersion?.status!=='passed')throw Error('Native capture version check failed');save();}
         if(exerciseEntryRestore){
             const mode=process.argv.includes('--entry-receipt-failure')?'receipt':process.argv.includes('--entry-hash-failure')?'hash':'flow';
             report.stage='protected-native-entry';save();const probe=require('../tests/browser-entry-restore.cjs');
@@ -326,7 +328,7 @@ async function check(profile, html) {
                 // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
                 if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
                 browser=spawn(browserFile,[
-                    '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
+                    '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
                     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
                     '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
                 ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});

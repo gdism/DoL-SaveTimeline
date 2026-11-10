@@ -104,6 +104,7 @@ function createNativeSaveCodec(host) {
             if (!state || !Array.isArray(state.history) || !state.history.length) return failure('ENGINE_NOT_READY', 'capture');
             if (!host.Config || !host.Config.saves || !host.Story || !host.LZString ||
                     typeof state.marshalForSave !== 'function') return failure('ENGINE_UNSUPPORTED', 'capture');
+            const gameVersion=host.StartConfig?.version,namespace=host.Config.saves.id;
             const before = stateSignature();
             if (state.variables.ironmanmode) return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'ironman path not validated' });
             if (typeof host.Config.saves.isAllowed === 'function' && !host.Config.saves.isAllowed()) {
@@ -112,10 +113,15 @@ function createNativeSaveCodec(host) {
             const count = state.history.length;
             const st = state.marshalForSave(count, true);
             if (!st || !st.history || st.history.length !== count || st.index !== state.activeIndex) throw new Error('capture history mismatch');
-            const envelope = { id: host.Config.saves.id, state: st, idx: state.qc };
+            const envelope = { id: namespace, state: st, idx: state.qc };
+            if(typeof gameVersion==='string'&&gameVersion){
+                // Only stamp this newly captured independent container; never mutate State or its marshal result.
+                envelope.state=Object.create(Object.getPrototypeOf(st),Object.getOwnPropertyDescriptors(st));
+                Object.defineProperty(envelope.state,'loadedVersion',{value:gameVersion,writable:true,enumerable:true,configurable:true});
+            }
             if (host.Config.saves.version) envelope.version = host.Config.saves.version;
             const encoded = encode(envelope, host.Story.domId);
-            if (stateSignature() !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
+            if (host.StartConfig?.version!==gameVersion||host.Config.saves.id!==namespace||stateSignature() !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
             return encoded;
         } catch (error) { return fail(error, 'capture'); }
     }
