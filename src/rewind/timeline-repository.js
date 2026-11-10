@@ -1,6 +1,19 @@
 function copyReconstructionBudget(value){
     const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxReads','maxPayloadBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite reconstruction budget required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxReads<1||b.maxReads>1000000||b.maxPayloadBytes<1||b.maxPayloadBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Reconstruction budget outside finite experiment range'),{code:'REQUEST_INVALID'});return b;
 }
+// Explicit policy only: no interval or reconstruction limits are inferred.
+function copyTimelinePolicy(value){
+    if(value===null)return null;
+    const d=Object.getOwnPropertyDescriptors(value||{}),keys=['everySteps','reconstructionBudget'];
+    if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set)||!Number.isSafeInteger(d.everySteps.value)||d.everySteps.value<1||d.everySteps.value>10000)throw Object.assign(Error('Explicit anchor interval and reconstruction budget required'),{code:'REQUEST_INVALID'});
+    const budget=copyReconstructionBudget(d.reconstructionBudget.value);
+    if(budget.maxReads<2*d.everySteps.value+1)throw Object.assign(Error('Read budget cannot cover one full anchor interval on an unbranched path'),{code:'REQUEST_INVALID'});
+    return {everySteps:d.everySteps.value,reconstructionBudget:budget};
+}
+function decideTimelineAnchor(policy,state,ordinal,root,explicit){
+    const active=policy?.value,force=root||explicit||!!active&&(!state||state.generation!==policy.generation||ordinal-state.ordinal>=active.everySteps);
+    return {force:force,state:force?{ordinal:ordinal,generation:policy?.generation??0}:state};
+}
 // Stage immutable data, verify its captured result, then publish the durable head.
 function createTimelineRepository(host,store){
     const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024;

@@ -1,5 +1,5 @@
 // Explicit source/capture capabilities. The observer tracks identity only; it is not an automatic recorder.
-function createTimelineService(host,getSession,pendingGuard,providedRepository){
+function createTimelineService(host,getSession,pendingGuard,providedRepository,getPolicy){
     const schema=createTimelineSchemas(host),moments=createMomentCodec(host),writers=new WeakMap(),captures=new WeakMap(),contexts=new Set(),controllers=new Set(),verifiedListeners=new Set();let disposed=false,repository=providedRepository;
     const repo=()=>repository||(repository=createTimelineRepository(host,createTimelineStore(host)));
     const now=()=>host.performance?.now?.()??Date.now();
@@ -53,12 +53,13 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository){
             const nativeHistory=schema.nativeHistory({maxStates:host.Config?.history?.maxStates,maxExpired:host.Config?.history?.maxExpired===Infinity?null:host.Config?.history?.maxExpired,qc:host.State.qc});
             const inspected=ctx.session.inspect();if(!inspected.ok||!schema.sameSource(inspected.value.source,ctx.source))issue('SOURCE_CHANGED','Source changed during synchronous moment capture');
             const handle=Object.freeze({captureId:host.crypto.randomUUID()}),previous=ctx.lastCapture;
+            const anchor=decideTimelineAnchor(getPolicy?.(),ctx.anchorState,ctx.captureCount,!previous,settings.anchor?.value===true);
             const request={nodeId:host.crypto.randomUUID(),profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,parentNodeId:previous?previous.request.nodeId:null,seq:ctx.captureCount+1,
                 capturedAt:new Date().toISOString(),source:schema.clone(inspected.value.source),capture:{momentId:info.momentId,parentMomentId:previous?previous.request.capture.momentId:null,ordinal:info.ordinal,origin:'observed-native-entry'},
-                forceAnchor:!previous||settings.anchor?.value===true,momentWire:result.value.wire,baseWire:previous?previous.request.momentWire:null,nativeHistory:nativeHistory};
+                forceAnchor:anchor.force,momentWire:result.value.wire,baseWire:previous?previous.request.momentWire:null,nativeHistory:nativeHistory};
             if(previous&&typeof request.baseWire!=='string')issue('CAPTURE_BASE_UNAVAILABLE','Previous independent moment no longer retained');
             const value={ctx:ctx,handle:handle,request:request,charCount:result.value.charCount,captureMs:now()-start,status:'captured',busy:false,prepared:null,receipt:null};
-            captures.set(handle,value);ctx.nativeCaptures.set(moment,handle);ctx.pending.add(value);ctx.lastCapture=value;ctx.captureCount++;
+            captures.set(handle,value);ctx.nativeCaptures.set(moment,handle);ctx.pending.add(value);ctx.lastCapture=value;ctx.captureCount++;ctx.anchorState=anchor.state;
             if(previous?.receipt){previous.request.momentWire=null;previous.request.baseWire=null;previous.prepared=null;}
             return ok(descriptor(value));
         }catch(error){return failureFrom(error,'capture-timeline-moment');}

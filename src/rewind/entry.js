@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let disposed = false;
+    let disposed = false,timelinePolicy=null,timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
@@ -11,10 +11,10 @@ function createRewindModule(adapter,host,options) {
     function diagnosticEvent(kind,details){try{runtimeDiagnosticsService?.record(kind,details);}catch(_){}}
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'rewind');return operations;}
     function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'rewind',snapshotCodec,session);return recoveryService;}
-    function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending());return timelineService;}
+    function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}));return timelineService;}
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session,diagnosticEvent);return recorder;}
     function startup(){if(!startupService)startupService=createTimelineStartup(host||{},recording,diagnosticEvent);return startupService;}
-    function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork());return historyService;}
+    function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}));return historyService;}
     function historyBackups(){if(!historyBackupService)historyBackupService=createHistoryBackupSource(host||{},()=>disposed,histories,options?.historicalBackups);return historyBackupService;}
     function historySlots(){if(!historySlotService)historySlotService=createHistorySlotSource(host||{},()=>disposed,histories);return historySlotService;}
     function historyBatches(){if(!historyBatchService)historyBatchService=createHistoryBatch(host||{},()=>disposed,session,histories,{slot:(s,b,o)=>historySlots().start(s.slotRef,s.revision,b,o),implicit:(s,b,o)=>historyBackups().start(s.selection,b,o)},()=>!!recorder?.hasPendingWork());return historyBatchService;}
@@ -41,11 +41,23 @@ function createRewindModule(adapter,host,options) {
         else{facts.recordingContinuationReady=false;facts.branchCreated=false;facts.branchInitializationCommitted=!!activated.details?.committed;facts.recordingCaptureReady=!!recording().inspect(fork).value?.capturing;facts.recordingError={code:activated.code,reason:activated.details?.reason||'Fork initialization unverified'};result.warnings.push({code:'FORK_INITIALIZATION_PENDING',reason:activated.details?.reason||activated.code});}
         return result;
     }
+    function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:false,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
+    function configureTimelinePolicy(value){
+        if(disposed)return failure('MODULE_DISPOSED','timeline-policy');
+        try{
+            const frozen=copyTimelinePolicy(value);if(!host?.Engine?.isIdle?.())return failure('ENGINE_NOT_IDLE','timeline-policy');
+            const acquired=session();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;
+            if(state.value.activeMutation||state.value.recoveryPending)return failure(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','timeline-policy');
+            timelinePolicy=frozen;timelinePolicyGeneration++;diagnosticEvent('timeline-policy-changed',{generation:timelinePolicyGeneration,policy:copyTimelinePolicy(frozen),affects:'future-captures-and-public-node-reads'});return inspectTimelinePolicy();
+        }catch(e){return failure(e.code||'REQUEST_INVALID','timeline-policy',{reason:e.message});}
+    }
     return Object.freeze({
         version: '0.1.0-m0',
         status: function () {
             return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry','retained-historical-window','explicit-native-save-history-source','revision-bound-native-slot-history-source','optional-verified-implicit-backup-history-source','explicit-finite-historical-source-batches'] });
         },
+        configureTimelinePolicy:configureTimelinePolicy,
+        inspectTimelinePolicy:inspectTimelinePolicy,
         enableRuntimeDiagnostics: function(budget){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().enable(budget);},
         recordRuntimeSnapshot: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().snapshot();},
         inspectRuntimeDiagnostics: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().inspect();},
@@ -66,7 +78,7 @@ function createRewindModule(adapter,host,options) {
         appendTimelineCapture: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','append-timeline-capture')):timeline().append(writer,capture,options);},
         inspectTimelineSource: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-source')):timeline().inspectSource(writer,options);},
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},
-        readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,options);},
+        readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?timelinePolicy?.reconstructionBudget:options.budget}));},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
         readTimelineReplayWindow: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-native-replay-window')):timeline().readReplayWindow(nodeId,options);},
         prepareTimelineRestore: prepareTimelineRestore,

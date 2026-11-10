@@ -7,7 +7,7 @@ function copyHistoryExtractionBudget(budget){
     return b;
 }
 // Explicit finite historical entry extraction. No active-state references or game writes.
-function createHistoryExtractionService(host,getSession,realtimePending,providedRepository){
+function createHistoryExtractionService(host,getSession,realtimePending,providedRepository,getPolicy){
     const schema=createTimelineSchemas(host),moments=createMomentCodec(host),snapshots=createSessionSnapshotCodec(host),bytes=createByteTools(host),jobs=new WeakMap(),owned=new Set();let disposed=false,repository=providedRepository;
     const now=()=>host.performance?.now?.()??Date.now(),repo=()=>repository||(repository=createTimelineRepository(host,createTimelineStore(host)));
     const error=(code,reason)=>failure(code,'historical-entry-extraction',{reason:reason});
@@ -42,13 +42,14 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
         const started=now();let wire=ctx.envelope.frames[ctx.verified];if(ctx.sourceKind==='native-save'){const encoded=createNativeHistorySource(host).frame(wire,ctx.envelope.random);if(!encoded.ok)return encoded;wire=encoded.value.wire;}const r=moments.decode(wire);ctx.extractionMs.last=now()-started;ctx.extractionMs.max=Math.max(ctx.extractionMs.max,ctx.extractionMs.last);ctx.extractionMs.total+=ctx.extractionMs.last;
         if(!r.ok)return r;const v=r.value,random=ctx.envelope.random;
         if(v.random.enabled!==random.enabled||v.random.seed!==random.seed||ctx.verified===ctx.envelope.index&&(v.moment.title!==ctx.envelope.activePassage||random.enabled&&random.pull<v.random.pull))return error('HISTORY_SOURCE_MISMATCH','Historical entry differs from its declared native source');
+        const anchor=decideTimelineAnchor(getPolicy?.(),ctx.anchorState,ctx.verified,ctx.verified===0,false);
         const seq=ctx.verified+1,momentId=host.crypto.randomUUID(),nodeId=host.crypto.randomUUID();ctx.current={request:{nodeId:nodeId,profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,parentNodeId:ctx.lastVerified?.nodeId||null,seq:seq,capturedAt:new Date().toISOString(),source:ctx.source,
-            capture:{momentId:momentId,parentMomentId:ctx.lastVerified?.momentId||null,ordinal:seq-1,origin:'historical-entry'},forceAnchor:false,momentWire:wire,baseWire:ctx.lastWire},prepared:null,state:'extracted',startedAt:now()};
+            capture:{momentId:momentId,parentMomentId:ctx.lastVerified?.momentId||null,ordinal:seq-1,origin:'historical-entry'},forceAnchor:anchor.force,momentWire:wire,baseWire:ctx.lastWire},prepared:null,state:'extracted',startedAt:now()};
         if(ctx.retainedWindow){
             ctx.current.request.nativeHistory=Object.assign({},ctx.nativeSettings,{qc:ctx.envelope.qc});
             if(seq===1)ctx.current.request.replayContextWire=createDataTools(host.JSON).stringify({format:'ab2-native-replay-context-v1',environment:ctx.environment,native:{prefixFrames:[],futureFrames:[],expired:ctx.envelope.expired,qc:ctx.envelope.qc,maxStates:ctx.nativeSettings.maxStates,maxExpired:ctx.nativeSettings.maxExpired,rootTitle:v.moment.title,rootRandom:v.random}});
         }
-        ctx.extracted++;return ok(null);
+        ctx.anchorState=anchor.state;ctx.extracted++;return ok(null);
     }
     async function pump(ctx){
         if(disposed||ctx.released||ctx.busy||!ctx.processing||ctx.complete)return;if(blocked(ctx)){schedule(ctx,ctx.budget.blockedPollMs);return;}
