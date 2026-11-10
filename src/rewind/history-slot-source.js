@@ -8,13 +8,13 @@ function createHistorySlotSource(host,isDisposed,getHistories){
         if(isDisposed())return failure('MODULE_DISPOSED','historical-slot-source');
         if(before!==env())return failure('ENVIRONMENT_MISMATCH','historical-slot-source');return result;
     }
-    async function start(slotRef,expectedRevision,budget){
+    async function start(slotRef,expectedRevision,budget,options){
         try{
             if(isDisposed())return failure('MODULE_DISPOSED','historical-slot-source');
             if(typeof expectedRevision!=='string'||!/^[0-9a-f]{64}$/.test(expectedRevision))return failure('REQUEST_INVALID','historical-slot-source',{reason:'Selected slot revision SHA-256 required'});
-            budget=copyHistoryExtractionBudget(budget);const before=env(),result=await reader.read(slotRef,expectedRevision);
+            budget=copyHistoryExtractionBudget(budget);if(options?.signal?.aborted)return failure('CANCELLED','historical-slot-source');const before=env(),result=await reader.read(slotRef,expectedRevision);
             if(isDisposed())return failure('MODULE_DISPOSED','historical-slot-source');
-            if(before!==env())return failure('ENVIRONMENT_MISMATCH','historical-slot-source');if(!result.ok)return result;
+            if(options?.signal?.aborted)return failure('CANCELLED','historical-slot-source');if(before!==env())return failure('ENVIRONMENT_MISMATCH','historical-slot-source');if(!result.ok)return result;
             const value=result.value;if(value.status!=='readable')return failure('SLOT_EMPTY','historical-slot-source',{slotRef:value.slotRef});
             const slot=Object.assign({},value.slotRef,{revision:value.revision}),started=getHistories().startNativeSave(value.text,budget,slot);
             if(started.ok)Object.assign(started.value,{sourceSlot:Object.assign({},slot),nativeTextSha256:value.sha256});return started;
