@@ -88,6 +88,7 @@ function createRewindModule(adapter,host,options) {
         startHistoricalInventory: function(request,budget){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().start(request,budget);},
         inspectHistoricalInventory: function(handle){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().inspect(handle);},
         readHistoricalInventoryPage: function(handle,query){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().page(handle,query);},
+        compareHistoricalInventories: function(before,after,query){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().compare(before,after,query);},
         cancelHistoricalInventory: function(handle){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().cancel(handle);},
         releaseHistoricalInventory: function(handle){return disposed?failure('MODULE_DISPOSED','historical-inventory'):inventories().release(handle);},
         startHistoricalBatch: function(sources,budget){return disposed?failure('MODULE_DISPOSED','historical-batch'):historyBatches().start(sources,budget);},

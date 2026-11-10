@@ -53,6 +53,26 @@ function createHistoryInventory(host,isDisposed,getSession,realtimePending,backu
     function page(h,query){const c=get(h);if(!c)return error('OPERATION_INVALID','Owned inventory capability required');try{const q=copy(query);if(!q||Object.keys(q).length!==2||Object.keys(q).some(k=>!['offset','limit'].includes(k))||!Number.isSafeInteger(q.offset)||q.offset<0||q.offset>c.rows.length||!Number.isSafeInteger(q.limit)||q.limit<1||q.limit>100)throw Error('Explicit offset and limit 1..100 required');const end=Math.min(c.rows.length,q.offset+q.limit);return ok({entries:c.rows.slice(q.offset,end).map(copy),nextOffset:end<c.rows.length?end:null,observed:c.rows.length,complete:c.complete});}catch(e){return error('REQUEST_INVALID',e.message);}}
     function cancel(h){const c=get(h);if(!c)return error('OPERATION_INVALID','Owned inventory capability required');c.processing=false;c.controller.abort();clear(c);return ok({cancelRequested:true,inFlight:c.busy,observationsRetained:true,storedDataDeleted:false});}
     function release(h){const c=get(h);if(!c)return error('OPERATION_INVALID','Owned inventory capability required');if(c.busy)return error('OPERATION_BUSY','Observe read completion before releasing inventory');cancel(h);jobs.delete(h);owned.delete(c);c.rows=[];c.refs=[];return ok({released:true,storedDataDeleted:false});}
+    function compare(before,after,query){
+        const a=get(before),b=get(after);if(!a||!b)return error('OPERATION_INVALID','Two owned inventory capabilities required');
+        if(!a.complete||!b.complete||a.busy||b.busy)return error('OPERATION_BUSY','Both inventory scans must finish before comparison');
+        if(data.stringify(a.environment)!==data.stringify(b.environment))return error('ENVIRONMENT_MISMATCH','Inventories describe different environments');
+        if(a.request.includeImplicit!==b.request.includeImplicit||data.stringify([...a.request.backends].sort())!==data.stringify([...b.request.backends].sort()))return error('SOURCE_SCOPE_MISMATCH','Inventories must explicitly cover the same source backends');
+        try{
+            const q=copy(query);if(!q||Object.keys(q).length!==3||Object.keys(q).some(k=>!['offset','limit','includeUnchanged'].includes(k))||!Number.isSafeInteger(q.offset)||q.offset<0||!Number.isSafeInteger(q.limit)||q.limit<1||q.limit>100||typeof q.includeUnchanged!=='boolean')throw Error('Explicit comparison offset, limit 1..100 and includeUnchanged required');
+            const amap=new Map(a.rows.map(r=>[r.key,r])),bmap=new Map(b.rows.map(r=>[r.key,r])),counts={added:0,removed:0,changed:0,unchanged:0,unknown:0},entries=[];
+            const available=(c,key)=>c.backends.some(r=>r.backend===(key.startsWith('implicit:')?'implicit':key.split(':')[1])&&r.status==='available');
+            for(const key of [...new Set([...amap.keys(),...bmap.keys()])].sort()){
+                const old=amap.get(key)||null,current=bmap.get(key)||null;let state;
+                if(!available(a,key)||!available(b,key)||old?.problem||current?.problem)state='unknown';
+                else if(old?.selection&&current?.selection)state=data.stringify(old.selection)===data.stringify(current.selection)?'unchanged':'changed';
+                else if(current?.selection)state='added';else if(old?.selection)state='removed';else state='unchanged';
+                counts[state]++;if(q.includeUnchanged||state!=='unchanged')entries.push({key:key,state:state,before:old?copy(old):null,after:current?copy(current):null,sourceIdentityAuthenticated:false});
+            }
+            if(q.offset>entries.length)throw Error('Comparison offset beyond observations');const end=Math.min(entries.length,q.offset+q.limit);
+            return ok({entries:entries.slice(q.offset,end),nextOffset:end<entries.length?end:null,counts:counts,total:entries.length,coverageKnown:a.backends.every(r=>r.status==='available')&&b.backends.every(r=>r.status==='available')&&counts.unknown===0,environment:copy(a.environment),backendObservations:{before:a.backends.map(copy),after:b.backends.map(copy)},atomicSnapshot:false,automaticActions:false});
+        }catch(e){return error('REQUEST_INVALID',e.message);}
+    }
     function dispose(){if(disposed)return;for(const c of owned){cancel(c.handle);jobs.delete(c.handle);}owned.clear();disposed=true;}
-    return Object.freeze({start:start,inspect:inspect,page:page,cancel:cancel,release:release,dispose:dispose});
+    return Object.freeze({start:start,inspect:inspect,page:page,compare:compare,cancel:cancel,release:release,dispose:dispose});
 }
