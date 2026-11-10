@@ -14,9 +14,25 @@ function decideTimelineAnchor(policy,state,ordinal,root,explicit){
     const active=policy?.value,force=root||explicit||!!active&&(!state||state.generation!==policy.generation||ordinal-state.ordinal>=active.everySteps);
     return {force:force,state:force?{ordinal:ordinal,generation:policy?.generation??0}:state};
 }
+// Contains only independently reconstructed, published strings and their immutable closure proof.
+function createVerifiedTimelineCache(host){
+    const raw=createDataTools(host.JSON),bytes=createByteTools(host),entries=new Map();let limits=null,size=0,hits=0,misses=0,released=0,oversized=0;
+    function remove(id){const entry=entries.get(id);if(!entry)return;size-=entry.size;entries.delete(id);released++;}
+    function trim(){while(limits&&(entries.size>limits.maxEntries||size>limits.maxEncodedBytes))remove(entries.keys().next().value);}
+    function inspect(){return {enabled:!!limits,limits:limits?Object.assign({},limits):null,entries:entries.size,encodedBytes:size,hits:hits,misses:misses,released:released,oversized:oversized,persistentDataDeleted:false,pendingInputsAffected:false};}
+    function configure(value){
+        if(value===null){for(const id of entries.keys())remove(id);limits=null;return inspect();}
+        const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxEntries','maxEncodedBytes'];
+        if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.maxEntries.value<1||d.maxEntries.value>10000||d.maxEncodedBytes.value<1||d.maxEncodedBytes.value>1073741824)throw Object.assign(Error('Explicit finite verified-cache count and encoded-byte limits required'),{code:'REQUEST_INVALID'});
+        limits=Object.fromEntries(keys.map(k=>[k,d[k].value]));trim();return inspect();
+    }
+    return {configure:configure,inspect:inspect,clear:()=>{for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
+        get:function(id){if(!limits)return null;const entry=entries.get(id);if(!entry){misses++;return null;}entries.delete(id);entries.set(id,entry);return entry.value;},
+        hit:()=>hits++,put:function(value){if(!limits)return;const count=bytes.bytes(raw.stringify(value)).length;remove(value.nodeId);if(count>limits.maxEncodedBytes){oversized++;return;}entries.set(value.nodeId,{value:value,size:count});size+=count;trim();}};
+}
 // Stage immutable data, verify its captured result, then publish the durable head.
 function createTimelineRepository(host,store){
-    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024;
+    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024,verifiedCache=createVerifiedTimelineCache(host);
     const withoutHash=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='recordSha256'));
     function cancelled(options){if(options?.signal?.aborted)schema.issue('Timeline operation cancelled','CANCELLED');if(options?.live&&!options.live())schema.issue('Timeline writer no longer active','OPERATION_INVALID');}
     function fail(error,phase,nodeId,committed,published){return failure(error.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof error.code==='string'?error.code:'TIMELINE_STORAGE_FAILED',phase,{nodeId:nodeId||null,committed:!!committed,publicationCommitted:!!published,verified:false,reason:error.message});}
@@ -162,7 +178,7 @@ function createTimelineRepository(host,store){
         return {budget:budget,check:check,beforeRead:function(){check('reads',1);reads++;},body:function(bytes,context){if(context)contexts++;else bodies++;size+=bytes;check('bytes');},metrics:()=>({metadataAndBodyReads:reads,bodyReads:bodies,contextBodyReads:contexts,payloadBytes:size,elapsedMs:Math.max(0,now()-start),budget:budget?Object.assign({},budget):null,budgetExceeded:exceeded})};
     }
     async function reconstruct(nodeId,options,account){
-        let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
+        let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],proof=[];let cached=null,collectProof=false;const traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
         const metrics=()=>({metadataAndBodyReads:reads,bodyReads:bodyReads,payloadBytes:payloadBytes,elapsedMs:Math.max(0,now()-started),budget:budget?Object.assign({},budget):null,budgetExceeded:budgetExceeded,cacheUsed:false});
         function checkBudget(kind,additional){if(account)return account.check(kind,additional);cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
         function beforeRead(){if(account){account.beforeRead();reads++;return;}checkBudget('time');checkBudget('reads',1);reads++;}
@@ -170,7 +186,7 @@ function createTimelineRepository(host,store){
         try{
             if(account)budget=account.budget;else if(options?.budget!==undefined)budget=copyReconstructionBudget(options.budget);
             if(!Number.isSafeInteger(traceLimit)||traceLimit<0||traceLimit>10000)schema.issue('Invalid diagnostic trace limit','REQUEST_INVALID');
-            cancelled(options);const target=await readNode(nodeId,false),wanted=target.node;
+            cancelled(options);collectProof=verifiedCache.enabled();cached=verifiedCache.get(nodeId);const target=await readNode(nodeId,false),wanted=target.node;
             if(wanted.source.namespace!==host.Config?.saves?.id||wanted.source.gameVersion!==(host.StartConfig?.version||null)||wanted.source.engineVersion!==(host.engineVersion||null))schema.issue('Timeline codec environment differs','ENVIRONMENT_MISMATCH');
             const anchor=await readNode(wanted.anchorNodeId,false);
             if(anchor.node.kind!=='anchor'||anchor.node.profileId!==wanted.profileId)schema.issue('Declared independent anchor invalid','DEPENDENCY_INVALID');
@@ -184,9 +200,8 @@ function createTimelineRepository(host,store){
             segments.reverse();if(segments[0].toSeq<anchor.node.seq)schema.issue('Anchor follows the selected target','DEPENDENCY_INVALID');
             let value=await readNode(anchor.node.nodeId,true,anchor.node.payloadBytes);
             if(value.node.recordSha256!==anchor.node.recordSha256)schema.issue('Anchor changed during reconstruction','WRITE_CONFLICT');
-            let wire=value.payload.wire,previous=value.node;const first=moments.decode(wire);if(!first.ok)schema.issue(first.details?.reason||first.code,first.code);
-            if(await schema.hash(wire)!==previous.resultSha256)schema.issue('Anchor result checksum mismatch','HASH_MISMATCH');
-            function observe(node,via){if(trace.length<traceLimit)trace.push({nodeId:node.nodeId,kind:node.kind,seq:node.seq,via:via,storage:store.storage,resultSha256:node.resultSha256});}
+            let wire=cached?cached.wire:value.payload.wire,previous=value.node;if(!cached){const first=moments.decode(wire);if(!first.ok)schema.issue(first.details?.reason||first.code,first.code);if(await schema.hash(wire)!==previous.resultSha256)schema.issue('Anchor result checksum mismatch','HASH_MISMATCH');}
+            function observe(node,via){if(cached){const expected=cached.proof[proof.length];if(!expected||expected.nodeId!==node.nodeId||expected.recordSha256!==node.recordSha256)schema.issue('Cached immutable closure differs from current persistent records','CACHE_STALE');}if(collectProof||cached)proof.push({nodeId:node.nodeId,recordSha256:node.recordSha256});if(trace.length<traceLimit)trace.push({nodeId:node.nodeId,kind:node.kind,seq:node.seq,via:via,storage:store.storage,resultSha256:node.resultSha256});}
             observe(previous,'node-id');
             for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
                 const segment=segments[segmentIndex],from=segmentIndex===0?previous.seq+1:1;
@@ -194,15 +209,16 @@ function createTimelineRepository(host,store){
                     checkBudget('time');if(budget){beforeRead();const metadata=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);value=await readNode(metadata.node.nodeId,true,metadata.node.payloadBytes);if(value.node.recordSha256!==metadata.node.recordSha256)schema.issue('Node changed after budget preflight','WRITE_CONFLICT');}else{beforeRead();value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);bodyReads++;payloadBytes+=value.node.payloadBytes;account?.body(value.node.payloadBytes);}checkBudget('time');
                     if(value.node.branchId!==segment.branch.branchId||value.node.seq!==seq||value.node.kind!=='delta'||value.node.anchorNodeId!==wanted.anchorNodeId)schema.issue('Indexed delta interval or anchor differs','DEPENDENCY_INVALID');
                     schema.parent(value.node,previous,value.branch);
-                    const applied=deltas.apply(wire,value.payload.wire);if(!applied.ok)schema.issue(applied.details?.reason||applied.code,applied.code);
-                    wire=applied.value.wire;if(await schema.hash(wire)!==value.node.resultSha256)schema.issue('Delta result checksum mismatch','HASH_MISMATCH');previous=value.node;observe(previous,'branch-seq-index');checkBudget('time');
+                    if(!cached){const applied=deltas.apply(wire,value.payload.wire);if(!applied.ok)schema.issue(applied.details?.reason||applied.code,applied.code);wire=applied.value.wire;if(await schema.hash(wire)!==value.node.resultSha256)schema.issue('Delta result checksum mismatch','HASH_MISMATCH');}previous=value.node;observe(previous,'branch-seq-index');checkBudget('time');
                 }
                 if(previous.nodeId!==segment.lastNodeId)schema.issue('Indexed branch interval ended at another node','DEPENDENCY_INVALID');
             }
             if(previous.nodeId!==wanted.nodeId||previous.recordSha256!==wanted.recordSha256||await schema.hash(wire)!==wanted.resultSha256)schema.issue('Target changed during reconstruction','WRITE_CONFLICT');
+            if(cached&&cached.proof.length!==proof.length)schema.issue('Cached dependency closure length changed','CACHE_STALE');
             const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);checkBudget('time');
-            return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:false,identity:'observed-source-unbound'});
-        }catch(error){const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
+            if(cached)verifiedCache.hit();else if(collectProof&&proof.length===bodyReads)verifiedCache.put({nodeId:nodeId,wire:wire,proof:proof});checkBudget('time');
+            return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:!!cached,deltaApplications:cached?0:Math.max(0,bodyReads-1),identity:'observed-source-unbound'});
+        }catch(error){if(cached&&!['CANCELLED','RECONSTRUCTION_BUDGET_EXCEEDED'].includes(error.code))verifiedCache.remove(nodeId);const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
     }
     async function close(ids,capability,options){
         let committed=false;
@@ -289,5 +305,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }

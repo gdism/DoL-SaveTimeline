@@ -41,6 +41,10 @@ function createRewindModule(adapter,host,options) {
         else{facts.recordingContinuationReady=false;facts.branchCreated=false;facts.branchInitializationCommitted=!!activated.details?.committed;facts.recordingCaptureReady=!!recording().inspect(fork).value?.capturing;facts.recordingError={code:activated.code,reason:activated.details?.reason||'Fork initialization unverified'};result.warnings.push({code:'FORK_INITIALIZATION_PENDING',reason:activated.details?.reason||activated.code});}
         return result;
     }
+    function configureTimelineCache(value){
+        if(disposed)return failure('MODULE_DISPOSED','timeline-cache');
+        try{if(!host?.Engine?.isIdle?.())return failure('ENGINE_NOT_IDLE','timeline-cache');const acquired=session();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;if(state.value.activeMutation||state.value.recoveryPending)return failure(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','timeline-cache');const configured=timeline().configureCache(value);diagnosticEvent('timeline-cache-changed',configured);return ok(configured);}catch(e){return failure(e.code||'REQUEST_INVALID','timeline-cache',{reason:e.message});}
+    }
     function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:false,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
     function configureTimelinePolicy(value){
         if(disposed)return failure('MODULE_DISPOSED','timeline-policy');
@@ -56,6 +60,9 @@ function createRewindModule(adapter,host,options) {
         status: function () {
             return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry','retained-historical-window','explicit-native-save-history-source','revision-bound-native-slot-history-source','optional-verified-implicit-backup-history-source','explicit-finite-historical-source-batches'] });
         },
+        configureTimelineCache:configureTimelineCache,
+        inspectTimelineCache:()=>disposed?failure('MODULE_DISPOSED','timeline-cache'):ok(timeline().inspectCache()),
+        clearTimelineCache:()=>disposed?failure('MODULE_DISPOSED','timeline-cache'):ok(timeline().clearCache()),
         configureTimelinePolicy:configureTimelinePolicy,
         inspectTimelinePolicy:inspectTimelinePolicy,
         enableRuntimeDiagnostics: function(budget){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().enable(budget);},
