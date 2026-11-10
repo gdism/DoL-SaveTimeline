@@ -116,7 +116,7 @@ function createBackupRepository(host, store, attachmentState) {
                 const record=plain(entry.record);
                 const intact=await hash(immutable(record))===record.recordSha256;
                 entries.push(intact?{backupId:record.backupId,createdAt:record.createdAt,status:record.status,
-                    recordSha256:record.recordSha256,
+                    recordSha256:record.recordSha256,payloadSha256:record.payloadSha256,
                     profileRef:record.profileRef,historyCount:record.historyCount,payloadBytes:record.payloadBytes,
                     reason:record.reason,pinned:record.pinned,revision:record.revision,sourceBackend:record.sourceBackend,
                     attachmentState:record.attachmentState,verification:'read-required'}:

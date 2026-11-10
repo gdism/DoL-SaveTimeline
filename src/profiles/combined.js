@@ -3,8 +3,9 @@ if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Backup') ||
     throw new Error('AutoBackup2 module already exists');
 }
 const backupHost = resolveGameHost();
-window.AutoBackup2Backup = createBackupModule(createGameAdapter(backupHost),createBackupServices(backupHost,'combined'),backupHost);
+const backupServices=createBackupServices(backupHost,'combined');
+window.AutoBackup2Backup = createBackupModule(createGameAdapter(backupHost),backupServices,backupHost);
 const rewindHost=resolveGameHost();
-window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost);
+window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost,{historicalBackups:Object.freeze({list:backupServices.list,read:backupServices.read})});
 
 window.AutoBackup2Rewind.enableAutomaticTimelineRecording();

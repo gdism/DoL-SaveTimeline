@@ -27,12 +27,12 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
         if(!ctx.envelope){
             const started=now(),r=ctx.sourceKind==='native-save'?createNativeHistorySource(host).prepare(ctx.sourceWire,ctx.budget):snapshots.inspectHistory(ctx.sourceWire);ctx.envelopeMs=now()-started;if(!r.ok)return r;
             if(r.value.frames.length>ctx.budget.maxFrames)return error('HISTORY_BUDGET_EXCEEDED','Explicit historical frame budget exceeded; input was not truncated');
-            ctx.envelope=r.value;if(ctx.sourceKind==='native-save')ctx.envelope.nativeSource.slot=ctx.nativeSlot;ctx.environment=r.value.environment;ctx.frozenFrames=r.value.frames.length;
+            ctx.envelope=r.value;if(ctx.sourceKind==='native-save'){ctx.envelope.nativeSource.slot=ctx.nativeSlot;if(ctx.nativeBackup)ctx.envelope.nativeSource.backup=ctx.nativeBackup;}ctx.environment=r.value.environment;ctx.frozenFrames=r.value.frames.length;
         }
         if(!ctx.sourceSha256){const started=now(),input=bytes.bytes(ctx.sourceWire);ctx.inputEncodeMs=now()-started;ctx.sourceSha256=await bytes.sha256(input);}
         if(!ctx.cap.leaseSha256)ctx.cap.leaseSha256=await schema.hash(ctx.secret);
         const source=Object.assign({sourceInstanceId:ctx.sourceInstanceId,generation:1,revision:0},ctx.environment,{identity:'observed-source-unbound'}),createdAt=ctx.createdAt;
-        const request={profile:{schemaVersion:ctx.sourceKind==='native-save'?3:2,profileId:ctx.profileId,identity:'observed-source-unbound',createdAt:createdAt,source:source,
+        const request={profile:{schemaVersion:ctx.sourceKind==='native-save'?(ctx.nativeBackup?4:3):2,profileId:ctx.profileId,identity:'observed-source-unbound',createdAt:createdAt,source:source,
             historyOrigin:{kind:ctx.sourceKind==='native-save'?'native-save-history-entries':'session-history-entries',snapshotSha256:ctx.sourceSha256,frameCount:ctx.frozenFrames,activeIndex:ctx.envelope.index,expiredTitleCount:ctx.envelope.expiredTitleCount,activeOverlay:'not-imported',nativeReplayContext:ctx.retainedWindow?'retained-window-v1':'unavailable',...(ctx.sourceKind==='native-save'?{nativeSource:ctx.envelope.nativeSource}:{} )}},
             branch:{schemaVersion:1,branchId:ctx.branchId,profileId:ctx.profileId,parentBranchId:null,forkNodeId:null,writerId:ctx.writerId,status:'open',revision:0,headRevision:0,headNodeId:null,headSeq:0,headResultSha256:null,pendingNodeId:null,createdAt:createdAt},
             writer:{schemaVersion:1,writerId:ctx.writerId,profileId:ctx.profileId,branchId:ctx.branchId,ownerId:ctx.ownerId,leaseSha256:ctx.cap.leaseSha256,source:schema.clone(source),epoch:1,status:'active',revision:1,createdAt:createdAt}};
@@ -68,8 +68,8 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
         finally{ctx.unitMs.last=now()-start;ctx.unitMs.max=Math.max(ctx.unitMs.max,ctx.unitMs.last);ctx.unitMs.total+=ctx.unitMs.last;ctx.busy=false;ctx.controller=null;if(disposed||ctx.released){ctx.sourceWire=null;ctx.envelope=null;ctx.current=null;ctx.lastWire=null;ctx.secret=null;}else schedule(ctx,ctx.budget.delayMs);}
     }
     function startWindow(sourceWire,budget){return start(sourceWire,budget,true);}
-    function startNativeSave(sourceWire,budget,nativeSlot){return start(sourceWire,budget,true,'native-save',nativeSlot);}
-    function start(sourceWire,budget,retainedWindow,sourceKind,nativeSlot){
+    function startNativeSave(sourceWire,budget,nativeSlot,nativeBackup){return start(sourceWire,budget,true,'native-save',nativeSlot,nativeBackup);}
+    function start(sourceWire,budget,retainedWindow,sourceKind,nativeSlot,nativeBackup){
         if(disposed)return error('MODULE_DISPOSED','History extraction disposed');
         try{
             const nativeSettings=retainedWindow?schema.nativeHistory({maxStates:host.Config?.history?.maxStates,maxExpired:host.Config?.history?.maxExpired===Infinity?null:host.Config?.history?.maxExpired,qc:1}):null;
@@ -78,7 +78,7 @@ function createHistoryExtractionService(host,getSession,realtimePending,provided
             if(!host.setTimeout||!host.clearTimeout||!host.AbortController)return error('ENGINE_UNSUPPORTED','Cancellable task scheduling unavailable');
             if(owned.size>=4)return error('OPERATION_BUSY','Release an owned finite historical task before starting another');
             const acquired=getSession();if(!acquired.ok)return acquired;const s=acquired.value.inspect();if(!s.ok||s.value.disposed)return error('MODULE_DISPOSED','Historical creator owner unavailable');
-            const handle=Object.freeze({historyCapabilityId:host.crypto.randomUUID()}),ctx={nativeSlot:nativeSlot?schema.clone(nativeSlot):null,sourceKind:sourceKind||'session',retainedWindow:!!retainedWindow,nativeSettings:nativeSettings,handle:handle,session:acquired.value,ownerId:s.value.ownerId,sourceWire:sourceWire,budget:Object.assign({},budget),profileId:host.crypto.randomUUID(),branchId:host.crypto.randomUUID(),writerId:host.crypto.randomUUID(),sourceInstanceId:host.crypto.randomUUID(),secret:host.crypto.randomUUID()+':'+host.crypto.randomUUID(),createdAt:new Date().toISOString(),environment:null,envelope:null,sourceSha256:null,cap:null,
+            const handle=Object.freeze({historyCapabilityId:host.crypto.randomUUID()}),ctx={nativeBackup:nativeBackup?schema.clone(nativeBackup):null,nativeSlot:nativeSlot?schema.clone(nativeSlot):null,sourceKind:sourceKind||'session',retainedWindow:!!retainedWindow,nativeSettings:nativeSettings,handle:handle,session:acquired.value,ownerId:s.value.ownerId,sourceWire:sourceWire,budget:Object.assign({},budget),profileId:host.crypto.randomUUID(),branchId:host.crypto.randomUUID(),writerId:host.crypto.randomUUID(),sourceInstanceId:host.crypto.randomUUID(),secret:host.crypto.randomUUID()+':'+host.crypto.randomUUID(),createdAt:new Date().toISOString(),environment:null,envelope:null,sourceSha256:null,cap:null,
                 timer:null,busy:false,controller:null,processing:true,released:false,complete:false,initialized:false,initializationCommitted:false,problem:null,current:null,lastWire:null,lastVerified:null,frozenFrames:null,extracted:0,verified:0,waitingFor:null,gameDeferrals:0,mutationDeferrals:0,realtimeDeferrals:0,unitsStarted:0,envelopeMs:null,extractionMs:{last:0,max:0,total:0},unitMs:{last:0,max:0,total:0},commitMs:{last:0,max:0,total:0}};
             ctx.cap={writerId:ctx.writerId,ownerId:ctx.ownerId,leaseSha256:null};jobs.set(handle,ctx);owned.add(ctx);schedule(ctx,ctx.budget.delayMs);
             return ok({history:handle,profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,inputFrozen:true,entryFramesValidated:false,defaultStartup:false});
