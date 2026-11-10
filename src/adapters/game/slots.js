@@ -161,5 +161,30 @@ function createSlotReader(host) {
             return ok(result);
         } catch(e) { return asFailure(e, 'enumerate-slots'); }
     }
-    return Object.freeze({enumerate:enumerate, read:read});
+    // Discover positions without encoding/decoding their bodies. The native IDB API still reads a bulk array.
+    async function references(backends){
+        try{
+            backends=data.parsePlain(data.stringify(data.nativeData(backends)),65536);
+            if(!Array.isArray(backends)||!backends.length||new Set(backends).size!==backends.length||backends.some(b=>!['idb','legacy'].includes(b)))error('SLOT_READ_FAILED','Explicit backend list required');
+            const result={backends:[],references:[]};
+            for(const backend of backends){
+                try{
+                    let refs;
+                    if(backend==='idb'){
+                        if(typeof host.idb?.getAllSaves!=='function'||typeof host.idb?.getSaveDetails!=='function')error('ENGINE_UNSUPPORTED','IDB reference inventory unavailable');
+                        const all=await host.idb.getAllSaves(),details=await host.idb.getSaveDetails();
+                        if(!Array.isArray(all)||!Array.isArray(details)||all.length>maxSlots||details.length>maxSlots)error('SLOT_READ_FAILED','Invalid IDB inventory');
+                        const ids=rows=>rows.map(row=>{const d=row&&Object.getOwnPropertyDescriptor(row,'slot');if(!d||d.get||d.set)error('SLOT_READ_FAILED','Invalid slot descriptor');return ref('idb',d.value);});
+                        const a=ids(all),b=ids(details);if(new Set(a.map(r=>r.id)).size!==a.length||new Set(b.map(r=>r.id)).size!==b.length)error('SLOT_READ_FAILED','Duplicate native slot');
+                        refs=[...new Map(a.concat(b).map(r=>[r.id,r])).values()];
+                    }else{
+                        const slots=host.Save?.slots;if(!slots||typeof slots.get!=='function'||!Number.isSafeInteger(slots.length)||slots.length<0||slots.length>maxSlots)error('ENGINE_UNSUPPORTED','Legacy reference inventory unavailable');
+                        refs=Array.from({length:slots.length},(_,n)=>ref('legacy',n));if(typeof host.Save?.autosave?.get==='function')refs.unshift({backend:'legacy',kind:'auto',id:'auto'});
+                    }
+                    result.backends.push({backend:backend,status:'available'});result.references.push(...refs);
+                }catch(e){result.backends.push({backend:backend,status:'failed',error:asFailure(e,'slot-references')});}
+            }return ok(result);
+        }catch(e){return asFailure(e,'slot-references');}
+    }
+    return Object.freeze({enumerate:enumerate, read:read,references:references});
 }

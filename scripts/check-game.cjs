@@ -4,6 +4,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
 const { spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const [gameArg, buildArg, outArg, toolArg] = process.argv.slice(2);
+const exerciseHistoryInventory = process.argv.includes('--history-inventory');
 const exerciseHistoryBatch = process.argv.includes('--history-batch');
 const exerciseImplicitHistory = process.argv.includes('--implicit-history');
 const exerciseCaptureVersion = process.argv.includes('--capture-version');
@@ -314,6 +315,7 @@ async function check(profile, html) {
             report.timelineRecorder=await client.evaluate('('+exercise.toString()+')()');
             if(report.timelineRecorder?.status!=='passed')throw Error('Native-step automatic producer checks failed');save();
         }
+        if(exerciseHistoryInventory){report.stage='historyInventory';save();const exercise=require('../tests/browser-history-inventory.cjs');report.historyInventory=await observedProbe(client,'('+exercise.toString()+')()',report,'historyInventory');if(report.historyInventory?.status!=='passed')throw Error('Incremental historical inventory checks failed');save();}
         if(exerciseTimeline||exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory||exerciseImplicitHistory||exerciseHistoryBatch){
             const key=exerciseHistoryBatch?'historyBatch':exerciseImplicitHistory?'implicitHistory':exerciseSlotHistory?'slotHistory':exerciseNativeHistory?'nativeHistory':exerciseHistoricalWindow?'historicalWindow':exerciseSourceController?'sourceController':exerciseTimelineFork?'timelineFork':'timeline',restartKey=key+'Restart',resumeKey=key+'Resume';
             report.stage=key;save();const exercise=require(exerciseHistoryBatch?'../tests/browser-history-batch.cjs':exerciseImplicitHistory?'../tests/browser-implicit-history.cjs':exerciseSlotHistory?'../tests/browser-slot-history.cjs':exerciseNativeHistory?'../tests/browser-native-history.cjs':exerciseHistoricalWindow?'../tests/browser-historical-window.cjs':exerciseSourceController?'../tests/browser-source-controller.cjs':exerciseTimelineFork?'../tests/browser-timeline-fork.cjs':'../tests/browser-timeline.cjs');
