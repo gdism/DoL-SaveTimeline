@@ -1,9 +1,10 @@
 // Event-driven default recording. This owns only readiness and its own source controller.
-function createTimelineStartup(host,getRecorder){
+function createTimelineStartup(host,getRecorder,notify){
+    const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
     let phase='inactive',enabled=false,disposed=false,start=null,controller=null,problem=null,jqBound=false,domBound=false,reason=null;
     const namespace='.ab2AutomaticTimeline',domEvents=['DOMContentLoaded','readystatechange'];
     function detach(){if(jqBound){host.jQuery(host.document).off(namespace);jqBound=false;}if(domBound){for(const e of domEvents)host.document.removeEventListener(e,ready);domBound=false;}}
-    function fail(result){phase='failed';problem={code:result.code,phase:result.phase,details:result.details||{}};detach();}
+    function fail(result){emit('startup-failed',{code:result.code,phase:result.phase});phase='failed';problem={code:result.code,phase:result.phase,details:result.details||{}};detach();}
     function bind(){
         if(!jqBound&&host.document&&typeof host.jQuery==='function'){
             const target=host.jQuery(host.document);for(const type of ['storyready','passageinit','historyupdate','passageend'])target.on(':'+type+namespace,()=>attempt(type));jqBound=true;
@@ -21,7 +22,7 @@ function createTimelineStartup(host,getRecorder){
             else if(host.Engine.isIdle()&&Array.isArray(host.State.history)&&host.State.history.length)result=recorder.startSourceController();
             else result=recorder.armSourceController();
             if(!result.ok){fail(result);return;}
-            start=result.value.start||null;controller=result.value.controller||null;phase=controller?'controlling':'armed';detach();
+            start=result.value.start||null;controller=result.value.controller||null;phase=controller?'controlling':'armed';detach();emit('startup',{phase:phase,trigger:trigger});
         }catch(e){fail(failure(e.code||'AUTOMATIC_START_FAILED','automatic-timeline-start',{reason:e.message}));}
     }
     function inspect(){

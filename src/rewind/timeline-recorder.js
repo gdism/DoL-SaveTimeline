@@ -1,5 +1,6 @@
 // Explicitly started native-step producer. Product startup/fork policy is separate.
-function createTimelineRecorder(host,timeline,getSession){
+function createTimelineRecorder(host,timeline,getSession,notify){
+    const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
     const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap(),sourceControllers=new WeakMap();let disposed=false,activeNativeStart=null,activeSourceController=null;
     const now=()=>host.performance?.now?.()??Date.now();
     function error(code,reason){return failure(code,'timeline-recording',{reason:reason});}
@@ -8,7 +9,7 @@ function createTimelineRecorder(host,timeline,getSession){
     function clearTimer(ctx){if(ctx.timer!==null){host.clearTimeout(ctx.timer);ctx.timer=null;}}
     function detach(ctx){host.jQuery(host.document).off(ctx.namespace);}
     function queueWakeOnly(ctx){detach(ctx);host.jQuery(host.document).on(':passageend'+ctx.namespace,()=>schedule(ctx));}
-    function block(ctx,result,admission){if(admission){ctx.processingBeforeAdmissionStop=ctx.processing;if(!ctx.processing&&ctx.problem)ctx.processingFailure=ctx.problem;}ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);wakeSealed();}
+    function block(ctx,result,admission){emit('recording-failed',{code:result.code,phase:result.phase,profileId:ctx.profileId,branchId:ctx.branchId,captured:ctx.captured,verified:ctx.verified,pending:pending(ctx),pendingLogicalInputBytes:ctx.inputBytes,oldestPendingAgeMs:pending(ctx)?Math.max(0,now()-ctx.queue[ctx.head].queuedAt):0,lastAvailable:ctx.lastVerified});if(admission){ctx.processingBeforeAdmissionStop=ctx.processing;if(!ctx.processing&&ctx.problem)ctx.processingFailure=ctx.problem;}ctx.problem={code:result.code,phase:result.phase,details:result.details||{}};ctx.processing=false;if(admission){ctx.capturing=false;detach(ctx);}clearTimer(ctx);wakeSealed();}
     const unsubscribeVerified=timeline.onVerified(()=>{for(const ctx of owned)if(ctx.waitingForParent)schedule(ctx);});
     function dependencyWaiting(ctx){const r=timeline.inspectDependency(ctx.writer);return r.ok&&r.value.waiting;}
     function currentWork(){return [...owned].some(ctx=>!ctx.sealed&&(ctx.busy||ctx.processing&&!dependencyWaiting(ctx)&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized)));}
@@ -89,7 +90,7 @@ function createTimelineRecorder(host,timeline,getSession){
         try{
             enqueue(ctx,value.initialCapture);
             host.jQuery(host.document).on(':historyupdate'+ctx.namespace,()=>onHistory(ctx)).on(':passageend'+ctx.namespace,()=>schedule(ctx));
-            records.set(handle,ctx);owned.add(ctx);schedule(ctx);
+            records.set(handle,ctx);owned.add(ctx);schedule(ctx);emit('recording-started',{profileId:ctx.profileId,branchId:ctx.branchId,nodeId:value.initialCapture.nodeId});
             return ok({recording:handle,writer:value.writer,profileId:value.profileId,branchId:value.branchId,writerId:value.writerId,initialNodeId:value.initialCapture.nodeId,forkNodeId:value.forkNodeId||null,parentBranchId:value.parentBranchId||null,navigationAnchor:!!value.navigationAnchor,automaticNativeSteps:true,defaultStartup:false});
         }catch(e){ctx.capturing=false;ctx.processing=false;clearTimer(ctx);detach(ctx);void timeline.close(ctx.writer);return error(e.code||'RECORDING_START_FAILED',e.message);}
     }
@@ -293,6 +294,7 @@ function createTimelineRecorder(host,timeline,getSession){
     }
     function cancel(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
+        emit('recording-cancelled',{profileId:ctx.profileId,branchId:ctx.branchId,pending:pending(ctx),lastAvailable:ctx.lastVerified});
         ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();
         wakeSealed();return ok({cancelRequested:true,inFlight:ctx.busy,capturing:false,pending:pending(ctx),storedDataDeleted:false,latePublicationMayAlreadyHaveOccurred:ctx.busy});
     }
@@ -304,6 +306,7 @@ function createTimelineRecorder(host,timeline,getSession){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         if(ctx.busy)return error('OPERATION_BUSY','Previous attempt still in flight');
         if(ctx.restoredFork&&!ctx.receiptVerified)return error('RECOVERY_PENDING','Fork publication is held for an unverified restore receipt');
+        emit('recording-retry',{profileId:ctx.profileId,branchId:ctx.branchId,pending:pending(ctx),lastAvailable:ctx.lastVerified});
         // Only the original frozen queue resumes. Missing game steps are never fabricated.
         if(!ctx.capturing)queueWakeOnly(ctx);
         ctx.processing=true;ctx.problem=null;schedule(ctx);return ok({scheduled:true,pending:pending(ctx),capturing:ctx.capturing,automaticRetry:false});
