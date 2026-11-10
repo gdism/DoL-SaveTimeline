@@ -155,14 +155,20 @@ function createTimelineRepository(host,store){
         }catch(error){return fail(error,'commit-timeline-node',prepared?.node?.nodeId,committed,published);}
     }
     async function inspect(nodeId,options){try{const value=await load(nodeId,false,false,options);return ok({node:value.node,job:value.job,committed:true,verifiedAtCommit:value.job.phase==='verified',payloadRead:false,identity:'observed-source-unbound'});}catch(error){return fail(error,'inspect-timeline-node',nodeId,false,false);}}
-    async function reconstruct(nodeId,options){
+    // One window owns one counter across its headers, context and nested node closures.
+    function readAccount(options){
+        const budget=options?.budget===undefined?null:copyReconstructionBudget(options.budget),now=()=>host.performance?.now?.()??Date.now(),start=now();let reads=0,bodies=0,contexts=0,size=0,exceeded=null;
+        function check(kind,extra){cancelled(options);if(!budget)return;if(now()-start>budget.maxMs){exceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(extra||0)>budget.maxReads||kind==='bytes'&&size+(extra||0)>budget.maxPayloadBytes){exceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
+        return {budget:budget,check:check,beforeRead:function(){check('reads',1);reads++;},body:function(bytes,context){if(context)contexts++;else bodies++;size+=bytes;check('bytes');},metrics:()=>({metadataAndBodyReads:reads,bodyReads:bodies,contextBodyReads:contexts,payloadBytes:size,elapsedMs:Math.max(0,now()-start),budget:budget?Object.assign({},budget):null,budgetExceeded:exceeded})};
+    }
+    async function reconstruct(nodeId,options,account){
         let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
         const metrics=()=>({metadataAndBodyReads:reads,bodyReads:bodyReads,payloadBytes:payloadBytes,elapsedMs:Math.max(0,now()-started),budget:budget?Object.assign({},budget):null,budgetExceeded:budgetExceeded,cacheUsed:false});
-        function checkBudget(kind,additional){cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
-        function beforeRead(){checkBudget('time');checkBudget('reads',1);reads++;}
-        async function readNode(id,body,declaredBytes){if(body)checkBudget('bytes',declaredBytes||0);beforeRead();const v=await load(id,body,true,options);if(body){bodyReads++;payloadBytes+=v.node.payloadBytes;checkBudget('bytes');}checkBudget('time');return v;}
+        function checkBudget(kind,additional){if(account)return account.check(kind,additional);cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
+        function beforeRead(){if(account){account.beforeRead();reads++;return;}checkBudget('time');checkBudget('reads',1);reads++;}
+        async function readNode(id,body,declaredBytes){if(body)checkBudget('bytes',declaredBytes||0);beforeRead();const v=await load(id,body,true,options);if(body){bodyReads++;payloadBytes+=v.node.payloadBytes;account?.body(v.node.payloadBytes);checkBudget('bytes');}checkBudget('time');return v;}
         try{
-            if(options?.budget!==undefined)budget=copyReconstructionBudget(options.budget);
+            if(account)budget=account.budget;else if(options?.budget!==undefined)budget=copyReconstructionBudget(options.budget);
             if(!Number.isSafeInteger(traceLimit)||traceLimit<0||traceLimit>10000)schema.issue('Invalid diagnostic trace limit','REQUEST_INVALID');
             cancelled(options);const target=await readNode(nodeId,false),wanted=target.node;
             if(wanted.source.namespace!==host.Config?.saves?.id||wanted.source.gameVersion!==(host.StartConfig?.version||null)||wanted.source.engineVersion!==(host.engineVersion||null))schema.issue('Timeline codec environment differs','ENVIRONMENT_MISMATCH');
@@ -185,7 +191,7 @@ function createTimelineRepository(host,store){
             for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
                 const segment=segments[segmentIndex],from=segmentIndex===0?previous.seq+1:1;
                 for(let seq=from;seq<=segment.toSeq;seq++){
-                    checkBudget('time');if(budget){beforeRead();const metadata=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);value=await readNode(metadata.node.nodeId,true,metadata.node.payloadBytes);if(value.node.recordSha256!==metadata.node.recordSha256)schema.issue('Node changed after budget preflight','WRITE_CONFLICT');}else{beforeRead();value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);bodyReads++;payloadBytes+=value.node.payloadBytes;}checkBudget('time');
+                    checkBudget('time');if(budget){beforeRead();const metadata=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);value=await readNode(metadata.node.nodeId,true,metadata.node.payloadBytes);if(value.node.recordSha256!==metadata.node.recordSha256)schema.issue('Node changed after budget preflight','WRITE_CONFLICT');}else{beforeRead();value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);bodyReads++;payloadBytes+=value.node.payloadBytes;account?.body(value.node.payloadBytes);}checkBudget('time');
                     if(value.node.branchId!==segment.branch.branchId||value.node.seq!==seq||value.node.kind!=='delta'||value.node.anchorNodeId!==wanted.anchorNodeId)schema.issue('Indexed delta interval or anchor differs','DEPENDENCY_INVALID');
                     schema.parent(value.node,previous,value.branch);
                     const applied=deltas.apply(wire,value.payload.wire);if(!applied.ok)schema.issue(applied.details?.reason||applied.code,applied.code);
@@ -210,23 +216,26 @@ function createTimelineRepository(host,store){
     }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
     async function readReplayWindow(nodeId,options){
-        let headerReads=0;const segments=[],bodies=[];
+        let headerReads=0,account;const segments=[],bodies=[];
+        async function nodeRead(id,body,declaredBytes){if(body)account.check('bytes',declaredBytes||0);account.beforeRead();const value=await load(id,body,true,options);if(body)account.body(value.node.payloadBytes);account.check('time');return value;}
+        async function indexedRead(branchId,seq){account.beforeRead();const value=await bundle(await store.readNodeAt(branchId,seq,false,options?.signal),false,true);account.check('time');return value;}
+        const metrics=()=>account?.metrics()||{metadataAndBodyReads:0,bodyReads:0,contextBodyReads:0,payloadBytes:0,budget:null,budgetExceeded:null};
         try{
-            cancelled(options);const target=await load(nodeId,false,true,options);headerReads++;let end=target;const branches=new Set();
+            account=readAccount(options);cancelled(options);const target=await nodeRead(nodeId,false);headerReads++;let end=target;const branches=new Set();
             function environment(node){if(['namespace','gameVersion','engineVersion'].some(k=>node.source[k]!==target.node.source[k]))schema.issue('Replay lineage crosses an unsupported environment','ENVIRONMENT_MISMATCH');}
             for(;;){
                 cancelled(options);if(branches.has(end.node.branchId))schema.issue('Replay branch cycle','DEPENDENCY_INVALID');branches.add(end.node.branchId);environment(end.node);
-                const first=end.node.seq===1?end:await bundle(await store.readNodeAt(end.node.branchId,1,false,options?.signal),false,true);if(end.node.seq!==1)headerReads++;
+                const first=end.node.seq===1?end:await indexedRead(end.node.branchId,1);if(end.node.seq!==1)headerReads++;
                 if(first.node.seq!==1||first.node.branchId!==end.node.branchId||first.node.profileId!==target.node.profileId)schema.issue('Replay branch beginning unavailable','DEPENDENCY_INVALID');
                 segments.push({branch:first.branch,toSeq:end.node.seq,lastNodeId:end.node.nodeId,first:first});
                 if(replayRoot(first.node)){
                     // A navigation anchor resets the native window, not the durable ancestry.
-                    if(first.node.parentNodeId!==null){const parent=await load(first.node.parentNodeId,false,true,options);headerReads++;schema.parent(first.node,parent.node,first.branch);}
+                    if(first.node.parentNodeId!==null){const parent=await nodeRead(first.node.parentNodeId,false);headerReads++;schema.parent(first.node,parent.node,first.branch);}
                     break;
                 }
-                const parent=await load(first.node.parentNodeId,false,true,options);headerReads++;schema.parent(first.node,parent.node,first.branch);end=parent;
+                const parent=await nodeRead(first.node.parentNodeId,false);headerReads++;schema.parent(first.node,parent.node,first.branch);end=parent;
             }
-            segments.reverse();const rootId=segments[0].first.node.nodeId,root=await load(rootId,true,true,options),record=await store.readReplayContext(rootId),context=await verifyReplayContext(record,root.node,root.payload.wire);
+            segments.reverse();const rootId=segments[0].first.node.nodeId,root=await nodeRead(rootId,true,segments[0].first.node.payloadBytes);account.beforeRead();const record=await store.readReplayContext(rootId,options?.signal);account.check('time');const context=await verifyReplayContext(record,root.node,root.payload.wire);account.body(record.payloadBytes,true);
             const raw=createDataTools(host.JSON),rawContext=raw.parse(record.wire),rootMoment=moments.decode(root.payload.wire);if(!rootMoment.ok)schema.issue(rootMoment.details?.reason||rootMoment.code,rootMoment.code);
             let history=context.prefixFrames.map((frame,i)=>({title:frame.title,wire:rawContext.native.prefixFrames[i],storage:'root-context'}));
             history.push({title:rootMoment.value.moment.title,wire:root.payload.wire,nodeId:rootId,storage:'indexeddb-root'});let index=history.length-1;
@@ -238,7 +247,7 @@ function createTimelineRepository(host,store){
                 if(root.node.schemaVersion!==2||context.prefixFrames.length||context.futureFrames.length||context.expired.length!==origin.expiredTitleCount||segment.toSeq>origin.frameCount)schema.issue('Retained historical window binding differs','REPLAY_ROOT_MISMATCH');
                 history=[];let predecessor=null,selected=null;
                 for(let seq=1;seq<=origin.frameCount;seq++){
-                    cancelled(options);const value=seq===1?root:await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);if(seq!==1)headerReads++;
+                    cancelled(options);const value=seq===1?root:await indexedRead(segment.branch.branchId,seq);if(seq!==1)headerReads++;
                     const node=value.node;environment(node);
                     if(node.schemaVersion!==2||node.seq!==seq||node.branchId!==root.node.branchId||node.profileId!==root.node.profileId||node.capture.origin!=='historical-entry'||!schema.sameSource(node.source,root.node.source)||raw.stringify(node.nativeHistory)!==raw.stringify(root.node.nativeHistory))schema.issue('Retained historical entry or settings differ','DEPENDENCY_INVALID');
                     if(predecessor)schema.parent(node,predecessor,value.branch);
@@ -250,7 +259,7 @@ function createTimelineRepository(host,store){
             for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
                 const segment=segments[segmentIndex];
                 for(let seq=segmentIndex===0?(retained?segment.toSeq+1:2):1;seq<=segment.toSeq;seq++){
-                    cancelled(options);const value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);headerReads++;const node=value.node;environment(node);
+                    cancelled(options);const value=await indexedRead(segment.branch.branchId,seq);headerReads++;const node=value.node;environment(node);
                     if(node.seq!==seq||node.branchId!==segment.branch.branchId)schema.issue('Replay node interval differs or cycles','DEPENDENCY_INVALID');schema.parent(node,previous,value.branch);
                     if(node.schemaVersion!==2)schema.issue('Historical node lacks captured per-step native history settings','REPLAY_STEP_CONTEXT_UNAVAILABLE');
                     const settings=node.nativeHistory;history=history.slice(0,index+1);history.push({title:node.title,nodeId:node.nodeId,storage:'indexeddb-node'});
@@ -262,23 +271,23 @@ function createTimelineRepository(host,store){
             if(previous.nodeId!==target.node.nodeId||previous.recordSha256!==target.node.recordSha256)schema.issue('Replay target changed during metadata reconstruction','WRITE_CONFLICT');
             const decodedFrames=[],frameSources=[];let targetMoment=null,targetWire=null;
             for(const frame of history){
-                cancelled(options);let wire=frame.wire,decoded;
+                account.check('time');let wire=frame.wire,decoded;
                 if(wire){const parsed=moments.decode(wire);if(!parsed.ok)schema.issue(parsed.details?.reason||parsed.code,parsed.code);decoded=parsed.value;}
-                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0});if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
+                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0},account);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
                 if(decoded.moment.title!==frame.title)schema.issue('Replay window title differs from captured metadata','HASH_MISMATCH');
                 if(frame.nodeId===nodeId){targetMoment=decoded;targetWire=wire;}decodedFrames.push(decoded.moment);frameSources.push({nodeId:frame.nodeId||null,storage:frame.storage});
             }
             if(!targetMoment||await schema.hash(targetWire)!==target.node.resultSha256)schema.issue('Replay window does not contain the exact selected target','HASH_MISMATCH');
-            const frames=[];for(const moment of decodedFrames){const encoded=moments.encode(moment,{enabled:targetMoment.random.enabled,seed:targetMoment.random.seed,pull:targetMoment.random.enabled?Object.getOwnPropertyDescriptor(moment,'pull')?.value:null});if(!encoded.ok)schema.issue(encoded.details?.reason||encoded.code,encoded.code);frames.push(encoded.value.wire);}
+            const frames=[];for(const moment of decodedFrames){account.check('time');const encoded=moments.encode(moment,{enabled:targetMoment.random.enabled,seed:targetMoment.random.seed,pull:targetMoment.random.enabled?Object.getOwnPropertyDescriptor(moment,'pull')?.value:null});if(!encoded.ok)schema.issue(encoded.details?.reason||encoded.code,encoded.code);frames.push(encoded.value.wire);}
             if(frames[index]!==targetWire)schema.issue('Replay selected moment changed during canonical window encoding','HASH_MISMATCH');
             const env={namespace:target.node.source.namespace,gameVersion:target.node.source.gameVersion,engineVersion:target.node.source.engineVersion};
             if(env.namespace!==host.Config?.saves?.id||env.gameVersion!==(host.StartConfig?.version||null)||env.engineVersion!==(host.engineVersion||null))schema.issue('Current environment differs from replay window','ENVIRONMENT_MISMATCH');
             const artifact={format:'ab2-native-entry-window-v1',environment:env,native:{frames:frames,index:index,expired:expired,qc:qc},target:{nodeId:target.node.nodeId,profileId:target.node.profileId,branchId:target.node.branchId,recordSha256:target.node.recordSha256,resultSha256:target.node.resultSha256,rootNodeId:rootId,rootContextSha256:record.payloadSha256}};
-            const wire=raw.stringify(artifact);if(wire.length>64*1024*1024)schema.issue('Native replay window exceeds parser limit','REPLAY_WINDOW_LIMIT');cancelled(options);
+            const wire=raw.stringify(artifact);if(wire.length>64*1024*1024)schema.issue('Native replay window exceeds parser limit','REPLAY_WINDOW_LIMIT');account.check('time');
             const nativeState={history:decodedFrames,index:index,expired:expired,idx:qc};if(targetMoment.random.enabled)nativeState.seed=targetMoment.random.seed;
             return ok({format:artifact.format,wire:wire,nativeState:nativeState,random:targetMoment.random,environment:env,target:target.node,rootNodeId:rootId,rootContextSha256:record.payloadSha256,
-                frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
-        }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
+                ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
+        }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
     return Object.freeze({initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }

@@ -60,7 +60,7 @@ function createTimelineStore(host){
             t.many(sourceItems(node).concat([['job','jobs',node.nodeId],...(body?[['payload','payloads',node.nodeId]]:[])]),context=>t.done(Object.assign({node:node},context)));
         }catch(error){t.fail(error);}};
     });}
-    function readReplayContext(rootNodeId){return transaction('readonly',null,t=>t.many([['replayContext','replayContexts',rootNodeId]],r=>t.done(r.replayContext)));}
+    function readReplayContext(rootNodeId,signal){return transaction('readonly',signal,t=>t.many([['replayContext','replayContexts',rootNodeId]],r=>t.done(r.replayContext)));}
     function requireLive(live){if(live&&!live())throw error('OPERATION_INVALID','Timeline owner/capture no longer active');}
     function requireSource(current,expected,cap,live){
         requireLive(live);

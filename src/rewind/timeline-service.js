@@ -224,6 +224,6 @@ function createTimelineService(host,getSession,pendingGuard,providedRepository,g
         inspectNode:(nodeId,options)=>controlled(options,signal=>repo().inspect(nodeId,{signal:signal})),
         reconstruct:(nodeId,options)=>controlled(options,signal=>repo().reconstruct(nodeId,{signal:signal,traceLimit:options?.traceLimit,budget:options?.budget})),
         readReplayContext:(nodeId,options)=>controlled(options,signal=>repo().readReplayContext(nodeId,{signal:signal})),
-        readReplayWindow:(nodeId,options)=>controlled(options,signal=>repo().readReplayWindow(nodeId,{signal:signal})),
+        readReplayWindow:(nodeId,options)=>controlled(options,signal=>repo().readReplayWindow(nodeId,{signal:signal,budget:options?.budget})),
         dispose:function(){disposed=true;verifiedListeners.clear();for(const controller of controllers)controller.abort();for(const ctx of contexts){ctx.live=false;ctx.admission=false;detach(ctx);for(const request of ctx.pending){request.request.momentWire=null;request.request.baseWire=null;request.request.replayContextWire=null;request.prepared=null;}if(ctx.lastCapture){ctx.lastCapture.request.momentWire=null;ctx.lastCapture.request.baseWire=null;ctx.lastCapture.request.replayContextWire=null;}if(ctx.forkTarget){ctx.forkTarget.baseWire=null;ctx.forkTarget.observedParent=null;}ctx.secret=null;}contexts.clear();}});
 }
