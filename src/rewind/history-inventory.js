@@ -73,6 +73,8 @@ function createHistoryInventory(host,isDisposed,getSession,realtimePending,backu
             return ok({entries:entries.slice(q.offset,end),nextOffset:end<entries.length?end:null,counts:counts,total:entries.length,coverageKnown:a.backends.every(r=>r.status==='available')&&b.backends.every(r=>r.status==='available')&&counts.unknown===0,environment:copy(a.environment),backendObservations:{before:a.backends.map(copy),after:b.backends.map(copy)},atomicSnapshot:false,automaticActions:false});
         }catch(e){return error('REQUEST_INVALID',e.message);}
     }
+    // Private immutable metadata lease; not exported by the public module. No native body is retained.
+    function acquire(h){const c=get(h);if(!c)return error('OPERATION_INVALID','Owned inventory required');const status=inspect(h);if(!status.value.complete||!status.value.coverageComplete||c.busy)return error('INVENTORY_INCOMPLETE','Complete inventory without unknown coverage required');const rows=c.rows;return ok(Object.freeze({environment:copy(c.environment),total:rows.length,page:(offset,limit)=>rows.slice(offset,offset+limit).map(copy)}));}
     function dispose(){if(disposed)return;for(const c of owned){cancel(c.handle);jobs.delete(c.handle);}owned.clear();disposed=true;}
-    return Object.freeze({start:start,inspect:inspect,page:page,compare:compare,cancel:cancel,release:release,dispose:dispose});
+    return Object.freeze({start:start,inspect:inspect,page:page,compare:compare,acquire:acquire,cancel:cancel,release:release,dispose:dispose});
 }
