@@ -1,3 +1,6 @@
+function copyReconstructionBudget(value){
+    const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxReads','maxPayloadBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite reconstruction budget required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxReads<1||b.maxReads>1000000||b.maxPayloadBytes<1||b.maxPayloadBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Reconstruction budget outside finite experiment range'),{code:'REQUEST_INVALID'});return b;
+}
 // Stage immutable data, verify its captured result, then publish the durable head.
 function createTimelineRepository(host,store){
     const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024;
@@ -140,42 +143,47 @@ function createTimelineRepository(host,store){
     }
     async function inspect(nodeId,options){try{const value=await load(nodeId,false,false,options);return ok({node:value.node,job:value.job,committed:true,verifiedAtCommit:value.job.phase==='verified',payloadRead:false,identity:'observed-source-unbound'});}catch(error){return fail(error,'inspect-timeline-node',nodeId,false,false);}}
     async function reconstruct(nodeId,options){
-        let reads=0;const trace=[],traceLimit=options?.traceLimit??1000;
+        let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
+        const metrics=()=>({metadataAndBodyReads:reads,bodyReads:bodyReads,payloadBytes:payloadBytes,elapsedMs:Math.max(0,now()-started),budget:budget?Object.assign({},budget):null,budgetExceeded:budgetExceeded,cacheUsed:false});
+        function checkBudget(kind,additional){cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
+        function beforeRead(){checkBudget('time');checkBudget('reads',1);reads++;}
+        async function readNode(id,body,declaredBytes){if(body)checkBudget('bytes',declaredBytes||0);beforeRead();const v=await load(id,body,true,options);if(body){bodyReads++;payloadBytes+=v.node.payloadBytes;checkBudget('bytes');}checkBudget('time');return v;}
         try{
+            if(options?.budget!==undefined)budget=copyReconstructionBudget(options.budget);
             if(!Number.isSafeInteger(traceLimit)||traceLimit<0||traceLimit>10000)schema.issue('Invalid diagnostic trace limit','REQUEST_INVALID');
-            cancelled(options);const target=await load(nodeId,false,true,options),wanted=target.node;reads++;
+            cancelled(options);const target=await readNode(nodeId,false),wanted=target.node;
             if(wanted.source.namespace!==host.Config?.saves?.id||wanted.source.gameVersion!==(host.StartConfig?.version||null)||wanted.source.engineVersion!==(host.engineVersion||null))schema.issue('Timeline codec environment differs','ENVIRONMENT_MISMATCH');
-            const anchor=await load(wanted.anchorNodeId,false,true,options);reads++;
+            const anchor=await readNode(wanted.anchorNodeId,false);
             if(anchor.node.kind!=='anchor'||anchor.node.profileId!==wanted.profileId)schema.issue('Declared independent anchor invalid','DEPENDENCY_INVALID');
             const segments=[{branch:target.branch,toSeq:wanted.seq,lastNodeId:wanted.nodeId}],seen=new Set();let current=target;
             while(current.branch.branchId!==anchor.node.branchId){
                 cancelled(options);if(seen.has(current.branch.branchId)||!current.branch.parentBranchId||!current.branch.forkNodeId)schema.issue('Branch ancestor cycle or missing fork','DEPENDENCY_INVALID');seen.add(current.branch.branchId);
-                const fork=await load(current.branch.forkNodeId,false,true,options);reads++;
+                const fork=await readNode(current.branch.forkNodeId,false);
                 if(fork.node.profileId!==wanted.profileId||fork.node.branchId!==current.branch.parentBranchId)schema.issue('Fork belongs to another profile/branch','DEPENDENCY_INVALID');
                 segments.push({branch:fork.branch,toSeq:fork.node.seq,lastNodeId:fork.node.nodeId});current=fork;
             }
             segments.reverse();if(segments[0].toSeq<anchor.node.seq)schema.issue('Anchor follows the selected target','DEPENDENCY_INVALID');
-            let value=await load(anchor.node.nodeId,true,true,options);reads++;
+            let value=await readNode(anchor.node.nodeId,true,anchor.node.payloadBytes);
             if(value.node.recordSha256!==anchor.node.recordSha256)schema.issue('Anchor changed during reconstruction','WRITE_CONFLICT');
-            let wire=value.payload.wire,previous=value.node,bodyReads=1;const first=moments.decode(wire);if(!first.ok)schema.issue(first.details?.reason||first.code,first.code);
+            let wire=value.payload.wire,previous=value.node;const first=moments.decode(wire);if(!first.ok)schema.issue(first.details?.reason||first.code,first.code);
             if(await schema.hash(wire)!==previous.resultSha256)schema.issue('Anchor result checksum mismatch','HASH_MISMATCH');
             function observe(node,via){if(trace.length<traceLimit)trace.push({nodeId:node.nodeId,kind:node.kind,seq:node.seq,via:via,storage:store.storage,resultSha256:node.resultSha256});}
             observe(previous,'node-id');
             for(let segmentIndex=0;segmentIndex<segments.length;segmentIndex++){
                 const segment=segments[segmentIndex],from=segmentIndex===0?previous.seq+1:1;
                 for(let seq=from;seq<=segment.toSeq;seq++){
-                    cancelled(options);value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);reads++;bodyReads++;
+                    checkBudget('time');if(budget){beforeRead();const metadata=await bundle(await store.readNodeAt(segment.branch.branchId,seq,false,options?.signal),false,true);value=await readNode(metadata.node.nodeId,true,metadata.node.payloadBytes);if(value.node.recordSha256!==metadata.node.recordSha256)schema.issue('Node changed after budget preflight','WRITE_CONFLICT');}else{beforeRead();value=await bundle(await store.readNodeAt(segment.branch.branchId,seq,true,options?.signal),true,true);bodyReads++;payloadBytes+=value.node.payloadBytes;}checkBudget('time');
                     if(value.node.branchId!==segment.branch.branchId||value.node.seq!==seq||value.node.kind!=='delta'||value.node.anchorNodeId!==wanted.anchorNodeId)schema.issue('Indexed delta interval or anchor differs','DEPENDENCY_INVALID');
                     schema.parent(value.node,previous,value.branch);
                     const applied=deltas.apply(wire,value.payload.wire);if(!applied.ok)schema.issue(applied.details?.reason||applied.code,applied.code);
-                    wire=applied.value.wire;if(await schema.hash(wire)!==value.node.resultSha256)schema.issue('Delta result checksum mismatch','HASH_MISMATCH');previous=value.node;observe(previous,'branch-seq-index');
+                    wire=applied.value.wire;if(await schema.hash(wire)!==value.node.resultSha256)schema.issue('Delta result checksum mismatch','HASH_MISMATCH');previous=value.node;observe(previous,'branch-seq-index');checkBudget('time');
                 }
                 if(previous.nodeId!==segment.lastNodeId)schema.issue('Indexed branch interval ended at another node','DEPENDENCY_INVALID');
             }
             if(previous.nodeId!==wanted.nodeId||previous.recordSha256!==wanted.recordSha256||await schema.hash(wire)!==wanted.resultSha256)schema.issue('Target changed during reconstruction','WRITE_CONFLICT');
-            const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);cancelled(options);
-            return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,metadataAndBodyReads:reads,bodyReads:bodyReads,trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:false,identity:'observed-source-unbound'});
-        }catch(error){const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{metadataAndBodyReads:reads,trace:trace,cacheUsed:false});return result;}
+            const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);checkBudget('time');
+            return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:false,identity:'observed-source-unbound'});
+        }catch(error){const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
     }
     async function close(ids,capability,options){
         let committed=false;
