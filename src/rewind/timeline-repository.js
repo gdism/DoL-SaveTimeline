@@ -32,7 +32,7 @@ function createVerifiedTimelineCache(host){
 }
 // Stage immutable data, verify its captured result, then publish the durable head.
 function createTimelineRepository(host,store){
-    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024,verifiedCache=createVerifiedTimelineCache(host);
+    const schema=createTimelineSchemas(host),bytes=createByteTools(host),moments=createMomentCodec(host),deltas=createMomentDeltaCodec(host),replay=createReplayContextCodec(host),maxChars=32*1024*1024,verifiedCache=createVerifiedTimelineCache(host),catalogCursors=new WeakMap();
     const withoutHash=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='recordSha256'));
     function cancelled(options){if(options?.signal?.aborted)schema.issue('Timeline operation cancelled','CANCELLED');if(options?.live&&!options.live())schema.issue('Timeline writer no longer active','OPERATION_INVALID');}
     function fail(error,phase,nodeId,committed,published){return failure(error.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof error.code==='string'?error.code:'TIMELINE_STORAGE_FAILED',phase,{nodeId:nodeId||null,committed:!!committed,publicationCommitted:!!published,verified:false,reason:error.message});}
@@ -230,6 +230,40 @@ function createTimelineRepository(host,store){
             if(verified.branch.recordSha256!==branch.recordSha256||verified.writer.recordSha256!==writer.recordSha256)schema.issue('Writer close readback changed','WRITE_CONFLICT');return ok({closed:true,committed:true,pendingNodeId:verified.branch.pendingNodeId});
         }catch(error){return fail(error,'close-timeline-writer',null,committed,false);}
     }
+    function catalogQuery(query,kind){
+        const d=Object.getOwnPropertyDescriptors(query||{}),keys=kind==='nodes'?['branchId','limit','cursor']:['limit','cursor'];
+        if(Reflect.ownKeys(d).some(k=>!keys.includes(k))||Object.values(d).some(v=>v.get||v.set)||!Number.isSafeInteger(d.limit?.value)||d.limit.value<1||d.limit.value>50)schema.issue('Explicit bounded metadata page required','REQUEST_INVALID');
+        const q={limit:d.limit.value,cursor:d.cursor?.value??null};if(kind==='nodes'){q.branchId=d.branchId?.value;schema.id(q.branchId);}
+        if(q.cursor!==null){const state=catalogCursors.get(q.cursor);if(!state||state.kind!==kind||state.limit!==q.limit||kind==='nodes'&&state.branchId!==q.branchId)schema.issue('Owned cursor with the original query required','REQUEST_INVALID');q.state=state;}
+        return q;
+    }
+    function catalogEnvironment(){const e={namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null};if(typeof e.namespace!=='string'||!e.namespace)schema.issue('Current game namespace unavailable','ENGINE_NOT_READY');return e;}
+    function catalogCurrent(e,options){cancelled(options);const current=catalogEnvironment();if(Object.keys(e).some(k=>e[k]!==current[k]))schema.issue('Catalog environment changed','ENVIRONMENT_MISMATCH');}
+    function catalogCursor(state){const cursor=Object.freeze({timelinePage:true});catalogCursors.set(cursor,state);return cursor;}
+    async function listBranches(query,options){
+        try{
+            const q=catalogQuery(query,'branches'),env=q.state?.environment||catalogEnvironment();catalogCurrent(env,options);
+            const page=await store.readBranchPage(q.state?.afterId||null,q.limit,options?.signal),rows=[];let excluded=0;
+            for(const raw of page.rows){catalogCurrent(env,options);schema.id(raw.branchId);try{const ctx=await context(await store.readBranch(raw.branchId,options?.signal),true);if(ctx.profile.source.namespace!==env.namespace){excluded++;continue;}const compatible=ctx.writer.source.gameVersion===env.gameVersion&&ctx.writer.source.engineVersion===env.engineVersion;
+                    rows.push({branchId:ctx.branch.branchId,profileId:ctx.profile.profileId,parentBranchId:ctx.branch.parentBranchId,forkNodeId:ctx.branch.forkNodeId,headNodeId:ctx.branch.headNodeId,headSeq:ctx.branch.headSeq,pendingNodeId:ctx.branch.pendingNodeId,status:ctx.branch.status,createdAt:ctx.branch.createdAt,sourceKind:ctx.profile.historyOrigin?.kind||'observed-native-entries',retainedFrames:ctx.profile.historyOrigin?.frameCount||null,metadataVerified:true,payloadRead:false,restorationVerified:false,compatible:compatible,code:compatible?null:'ENVIRONMENT_MISMATCH',identity:'observed-source-unbound'});
+                }catch(e){if(e.code==='CANCELLED')throw e;rows.push({branchId:raw.branchId,metadataVerified:false,payloadRead:false,restorationVerified:false,compatible:false,code:e.code||'TIMELINE_STORAGE_FAILED'});}}
+            catalogCurrent(env,options);return ok({rows:rows,scanned:page.rows.length,excludedOtherNamespaces:excluded,nextCursor:page.more?catalogCursor({kind:'branches',limit:q.limit,afterId:page.rows.at(-1).branchId,environment:env}):null,payloadRead:false,atomicSnapshot:false});
+        }catch(e){return fail(e,'list-timeline-branches',null,false,false);}
+    }
+    async function listNodes(query,options){
+        try{
+            const q=catalogQuery(query,'nodes'),env=q.state?.environment||catalogEnvironment();catalogCurrent(env,options);const ctx=await context(await store.readBranch(q.branchId,options?.signal),true);
+            if(['namespace','gameVersion','engineVersion'].some(k=>ctx.writer.source[k]!==env[k]))schema.issue('Branch belongs to another game environment','ENVIRONMENT_MISMATCH');
+            const head=ctx.branch.headNodeId?await load(ctx.branch.headNodeId,false,true,options):null;
+            if(ctx.branch.headSeq>0&&(!head||head.node.branchId!==q.branchId||head.node.seq!==ctx.branch.headSeq||head.node.resultSha256!==ctx.branch.headResultSha256))schema.issue('Verified head metadata differs from branch','WRITE_CONFLICT');
+            const state=q.state||{kind:'nodes',limit:q.limit,branchId:q.branchId,profileId:ctx.profile.profileId,writerId:ctx.writer.writerId,source:schema.clone(ctx.writer.source),headSeq:ctx.branch.headSeq,headNodeId:head?.node.nodeId||null,headRecordSha256:head?.node.recordSha256||null,afterSeq:0,environment:env};
+            if(ctx.branch.profileId!==state.profileId||ctx.branch.writerId!==state.writerId||!schema.sameSource(ctx.writer.source,state.source)||ctx.branch.headSeq<state.headSeq)schema.issue('Frozen branch identity or verified prefix changed','WRITE_CONFLICT');
+            if(state.headNodeId){const frozen=await load(state.headNodeId,false,true,options);if(frozen.node.recordSha256!==state.headRecordSha256)schema.issue('Frozen prefix head changed','WRITE_CONFLICT');}
+            const rows=[],last=Math.min(state.headSeq,state.afterSeq+q.limit);
+            for(let seq=state.afterSeq+1;seq<=last;seq++){catalogCurrent(env,options);const value=await bundle(await store.readNodeAt(q.branchId,seq,false,options?.signal),false,true),n=value.node;if(n.branchId!==q.branchId||n.seq!==seq||n.profileId!==state.profileId||n.writerId!==state.writerId||!schema.sameSource(n.source,state.source))schema.issue('Recorded step index or identity differs','DEPENDENCY_INVALID');rows.push({nodeId:n.nodeId,branchId:n.branchId,profileId:n.profileId,seq:n.seq,title:n.schemaVersion===2?n.title:null,capturedAt:n.capturedAt,recordSha256:n.recordSha256,resultSha256:n.resultSha256,kind:n.kind,metadataVerified:true,verifiedAtCommit:true,payloadRead:false,restorationVerified:false});}
+            catalogCurrent(env,options);return ok({rows:rows,nextCursor:last<state.headSeq?catalogCursor(Object.assign({},state,{afterSeq:last})):null,frozenThroughSeq:state.headSeq,headAdvanced:ctx.branch.headSeq>state.headSeq,payloadRead:false,restorationVerified:false});
+        }catch(e){return fail(e,'list-timeline-nodes',null,false,false);}
+    }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
     async function readReplayWindow(nodeId,options){
         let headerReads=0,account;const segments=[],bodies=[];
@@ -305,5 +339,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }

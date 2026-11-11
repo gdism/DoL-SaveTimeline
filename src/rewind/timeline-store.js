@@ -50,6 +50,11 @@ function createTimelineStore(host){
     const sourceItems=value=>[['profile','profiles',value.profileId],['branch','branches',value.branchId],['writer','writers',value.writerId]];
     const sourceIds=value=>({profileId:value.profile.profileId,branchId:value.branch.branchId,writerId:value.writer.writerId});
     function readSource(ids,signal){return transaction('readonly',signal,t=>t.many(sourceItems(ids),t.done));}
+    function readBranch(branchId,signal){return transaction('readonly',signal,t=>t.many([['branch','branches',branchId]],r=>{if(!r.branch){t.done(r);return;}t.many(sourceItems(r.branch),t.done);}));}
+    function readBranchPage(afterId,limit,signal){return transaction('readonly',signal,t=>{
+        const rows=[],range=afterId===null?null:host.IDBKeyRange.lowerBound(afterId,true),q=t.tx.objectStore('branches').openCursor(range);
+        q.onsuccess=()=>{try{const c=q.result;if(!c){t.done({rows:rows,more:false});return;}if(rows.length===limit){t.done({rows:rows,more:true});return;}rows.push(c.value);c.continue();}catch(e){t.fail(e);}};
+    });}
     function readNode(nodeId,body,signal){return transaction('readonly',signal,t=>t.many([['node','nodes',nodeId],['job','jobs',nodeId],...(body?[['payload','payloads',nodeId]]:[])],result=>{
         if(!result.node){t.done(result);return;}
         t.many(sourceItems(result.node),context=>t.done(Object.assign(result,context)));
@@ -109,5 +114,5 @@ function createTimelineStore(host){
         if(nextBranch.status!=='closed'||nextWriter.status!=='closed'||nextBranch.revision!==current.branch.revision+1||nextWriter.revision!==current.writer.revision+1||!unchanged(nextWriter,current.writer,['status','revision','recordSha256'])||!unchanged(nextBranch,current.branch,['status','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid timeline closure');
         t.tx.objectStore('writers').put(nextWriter);t.tx.objectStore('branches').put(nextBranch);t.done({closed:true});
     }));}
-    return Object.freeze({name:name,storage:'indexeddb',readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
+    return Object.freeze({name:name,storage:'indexeddb',readBranch:readBranch,readBranchPage:readBranchPage,readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
 }

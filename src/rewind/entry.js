@@ -84,6 +84,8 @@ function createRewindModule(adapter,host,options) {
         captureTimelineMoment: function(writer,options){return disposed?failure('MODULE_DISPOSED','capture-timeline-moment'):timeline().capture(writer,options);},
         appendTimelineCapture: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','append-timeline-capture')):timeline().append(writer,capture,options);},
         inspectTimelineSource: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-source')):timeline().inspectSource(writer,options);},
+        listTimelineBranches:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listBranches(query,options),
+        listTimelineNodes:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listNodes(query,options),
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},
         readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?timelinePolicy?.reconstructionBudget:options.budget}));},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
