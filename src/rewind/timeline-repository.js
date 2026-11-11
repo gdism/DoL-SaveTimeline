@@ -284,6 +284,24 @@ function createTimelineRepository(host,store){
             catalogCurrent(env,options);return ok({rows:rows,unavailable:unavailable,scanned:page.rows.length,excludedOtherNamespaces:excluded,selection:selection,nextCursor:page.more?catalogCursor({kind:'historical-sources',limit:q.limit,afterId:page.rows.at(-1).branchId,environment:env,selectionKey:key}):null,payloadRead:false,coverageVerified:false,atomicSnapshot:false});
         }catch(e){return fail(e,'list-historical-source-records',null,false,false);}
     }
+    async function verifyHistorySource(input,branchId,options){
+        let account;
+        try{
+            const selection=copyHistoricalSourceSelection(host,input),budget=copyReconstructionBudget(options?.budget),opts={signal:options?.signal,budget:budget},env=catalogEnvironment();schema.id(branchId);catalogCurrent(env,opts);account=readAccount(opts);
+            account.beforeRead();const ctx=await context(await store.readBranch(branchId,opts.signal),true);account.check('time');
+            if(['namespace','gameVersion','engineVersion'].some(k=>ctx.writer.source[k]!==env[k]))schema.issue('Historical source environment differs','ENVIRONMENT_MISMATCH');
+            if(ctx.branch.parentBranchId!==null||!historySourceMatches(ctx.profile,selection))schema.issue('Historical branch belongs to another exact source selection','SOURCE_CHANGED');
+            const o=ctx.profile.historyOrigin;
+            if(o.nativeReplayContext!=='retained-window-v1'||ctx.branch.headSeq!==o.frameCount||!ctx.branch.headNodeId||ctx.branch.pendingNodeId!==null)schema.issue('Historical source is not a fully published retained window','HISTORY_COVERAGE_INCOMPLETE');
+            account.beforeRead();const head=await bundle(await store.readNodeAt(branchId,o.frameCount,false,opts.signal),false,true);account.check('time');
+            if(head.node.nodeId!==ctx.branch.headNodeId||head.node.resultSha256!==ctx.branch.headResultSha256||head.node.profileId!==ctx.profile.profileId||head.node.capture.origin!=='historical-entry')schema.issue('Historical verified head differs','WRITE_CONFLICT');
+            const window=await readReplayWindow(head.node.nodeId,opts,account);if(!window.ok)return window;
+            if(window.value.nativeState.history.length!==o.frameCount||window.value.target.recordSha256!==head.node.recordSha256)schema.issue('Historical retained frame coverage differs','DEPENDENCY_INVALID');
+            account.beforeRead();const after=await context(await store.readBranch(branchId,opts.signal),true);account.check('time');catalogCurrent(env,opts);
+            if(after.profile.recordSha256!==ctx.profile.recordSha256||after.branch.recordSha256!==ctx.branch.recordSha256)schema.issue('Historical source changed during verification','WRITE_CONFLICT');
+            return ok({selection:selection,profileId:ctx.profile.profileId,branchId:branchId,profileRecordSha256:ctx.profile.recordSha256,branchRecordSha256:ctx.branch.recordSha256,sourceSha256:o.snapshotSha256,verified:o.frameCount,frozenFrames:o.frameCount,lastVerified:{nodeId:head.node.nodeId,seq:head.node.seq,momentId:head.node.capture.momentId,resultSha256:head.node.resultSha256},rootNodeId:window.value.rootNodeId,rootContextSha256:window.value.rootContextSha256,coverageVerified:true,sourceIdentityAuthenticated:false,writerAdopted:false,stateApplied:false,...account.metrics()});
+        }catch(e){const r=fail(e,'verify-historical-source-record',null,false,false);Object.assign(r.details,account?.metrics()||{},{stateApplied:false});return r;}
+    }
     async function listNodes(query,options){
         try{
             const q=catalogQuery(query,'nodes'),env=q.state?.environment||catalogEnvironment();catalogCurrent(env,options);const ctx=await context(await store.readBranch(q.branchId,options?.signal),true);
@@ -299,13 +317,13 @@ function createTimelineRepository(host,store){
         }catch(e){return fail(e,'list-timeline-nodes',null,false,false);}
     }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
-    async function readReplayWindow(nodeId,options){
+    async function readReplayWindow(nodeId,options,sharedAccount){
         let headerReads=0,account;const segments=[],bodies=[];
         async function nodeRead(id,body,declaredBytes){if(body)account.check('bytes',declaredBytes||0);account.beforeRead();const value=await load(id,body,true,options);if(body)account.body(value.node.payloadBytes);account.check('time');return value;}
         async function indexedRead(branchId,seq){account.beforeRead();const value=await bundle(await store.readNodeAt(branchId,seq,false,options?.signal),false,true);account.check('time');return value;}
         const metrics=()=>account?.metrics()||{metadataAndBodyReads:0,bodyReads:0,contextBodyReads:0,payloadBytes:0,budget:null,budgetExceeded:null};
         try{
-            account=readAccount(options);cancelled(options);const target=await nodeRead(nodeId,false);headerReads++;let end=target;const branches=new Set();
+            account=sharedAccount||readAccount(options);cancelled(options);const target=await nodeRead(nodeId,false);headerReads++;let end=target;const branches=new Set();
             function environment(node){if(['namespace','gameVersion','engineVersion'].some(k=>node.source[k]!==target.node.source[k]))schema.issue('Replay lineage crosses an unsupported environment','ENVIRONMENT_MISMATCH');}
             for(;;){
                 cancelled(options);if(branches.has(end.node.branchId))schema.issue('Replay branch cycle','DEPENDENCY_INVALID');branches.add(end.node.branchId);environment(end.node);
@@ -373,5 +391,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }
