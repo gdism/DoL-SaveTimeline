@@ -3,7 +3,7 @@ function createRewindModule(adapter,host,options) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
-    let restoreUIService;
+    let restoreUIService,historicalPacingService;
     let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService,historyBackupService,historyBatchService,historyInventoryService,historyInventoryExtractionService,runtimeDiagnosticsService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -15,7 +15,8 @@ function createRewindModule(adapter,host,options) {
     function timeline(){if(!timelineService)timelineService=createTimelineService(host||{JSON:JSON},session,()=>recovery().pending(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}));return timelineService;}
     function recording(){if(!recorder)recorder=createTimelineRecorder(host||{},timeline(),session,diagnosticEvent);return recorder;}
     function startup(){if(!startupService)startupService=createTimelineStartup(host||{},recording,diagnosticEvent);return startupService;}
-    function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}));return historyService;}
+    function historicalPacing(){return historicalPacingService||(historicalPacingService=createHistoricalPacing());}
+    function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}),()=>historicalPacing().inspect().value);return historyService;}
     function historyBackups(){if(!historyBackupService)historyBackupService=createHistoryBackupSource(host||{},()=>disposed,histories,options?.historicalBackups);return historyBackupService;}
     function historySlots(){if(!historySlotService)historySlotService=createHistorySlotSource(host||{},()=>disposed,histories);return historySlotService;}
     function historyBatches(){if(!historyBatchService)historyBatchService=createHistoryBatch(host||{},()=>disposed,session,histories,{slot:(s,b,o)=>historySlots().start(s.slotRef,s.revision,b,o),implicit:(s,b,o)=>historyBackups().start(s.selection,b,o)},()=>!!recorder?.hasPendingWork());return historyBatchService;}
@@ -121,6 +122,8 @@ function createRewindModule(adapter,host,options) {
         sealTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().seal(handle);},
         retryTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().retry(handle);},
         readPendingTimelineCapture: function(handle,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-recording')):recording().readPending(handle,nodeId,options);},
+        inspectHistoricalPacing:()=>disposed?failure('MODULE_DISPOSED','historical-pacing'):historicalPacing().inspect(),
+        configureHistoricalPacing:function(value){if(disposed)return failure('MODULE_DISPOSED','historical-pacing');const r=historicalPacing().configure(value);if(r.ok){r.value.rescheduled=historyService?.refreshPacing().value.rescheduled||0;diagnosticEvent('historical-pacing',r.value);}return r;},
         startInventoryHistoryExtraction: function(inventory,budget,reuse){return disposed?failure('MODULE_DISPOSED','inventory-history-extraction'):inventoryExtractions().start(inventory,budget,reuse);},
         inspectInventoryHistoryExtraction: function(handle){return disposed?failure('MODULE_DISPOSED','inventory-history-extraction'):inventoryExtractions().inspect(handle);},
         readInventoryHistoryReceipts: function(handle,query){return disposed?failure('MODULE_DISPOSED','inventory-history-extraction'):inventoryExtractions().receipts(handle,query);},
