@@ -88,6 +88,7 @@ function createRewindModule(adapter,host,options) {
         inspectTimelineSource: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-source')):timeline().inspectSource(writer,options);},
         inspectRestoreUI:()=>disposed?failure('MODULE_DISPOSED','restore-ui'):ok({installed:!!restoreUIService?.installed,...(restoreUIService?.inspect?.()||{})}),
         installRestoreUI:function(){if(disposed)return failure('MODULE_DISPOSED','restore-ui');if(!restoreUIService)restoreUIService=installTimelineRestoreUI(host,apiForRestoreUI);return ok({installed:restoreUIService.installed});},
+        listHistoricalSourceRecords:(selection,query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-source-records')):timeline().listHistorySources(selection,query,options),
         listTimelineBranches:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listBranches(query,options),
         listTimelineNodes:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listNodes(query,options),
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},

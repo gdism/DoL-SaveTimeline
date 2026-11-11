@@ -1,3 +1,18 @@
+// Exact observed source location/revision; never a character identity or writer capability.
+function copyHistoricalSourceSelection(host,input){
+    const schema=createTimelineSchemas(host),v=schema.clone(input),sha=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x),bad=()=>{throw Object.assign(Error('Exact historical slot or normal-backup selection required'),{code:'REQUEST_INVALID'});};
+    const fields=(x,keys)=>x&&Object.keys(x).length===keys.length&&Object.keys(x).every(k=>keys.includes(k));
+    if(v?.kind==='slot'&&fields(v,['kind','slotRef','revision'])&&sha(v.revision)){
+        const r=v.slotRef;if(!fields(r,['backend','kind','id'])||!['idb','legacy'].includes(r.backend)||typeof r.id!=='string')bad();
+        const legacyAuto=r.backend==='legacy'&&r.kind==='auto'&&r.id==='auto',n=Number(r.id);
+        if(!legacyAuto&&(!Number.isSafeInteger(n)||n<0||n>=10000||String(n)!==r.id||r.kind!==(r.backend==='idb'&&n===0?'auto':'manual')))bad();
+        return {kind:'slot',slotRef:{backend:r.backend,kind:r.kind,id:r.id},revision:v.revision};
+    }
+    if(v?.kind==='implicit'&&fields(v,['kind','selection'])){
+        const b=v.selection;if(!fields(b,['backupId','recordSha256','payloadSha256','revision'])||!sha(b.recordSha256)||!sha(b.payloadSha256)||!Number.isSafeInteger(b.revision)||b.revision<1)bad();schema.id(b.backupId);
+        return {kind:'implicit',selection:{backupId:b.backupId,recordSha256:b.recordSha256,payloadSha256:b.payloadSha256,revision:b.revision}};
+    }bad();
+}
 function copyReconstructionBudget(value){
     const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxReads','maxPayloadBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite reconstruction budget required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxReads<1||b.maxReads>1000000||b.maxPayloadBytes<1||b.maxPayloadBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Reconstruction budget outside finite experiment range'),{code:'REQUEST_INVALID'});return b;
 }
@@ -250,6 +265,25 @@ function createTimelineRepository(host,store){
             catalogCurrent(env,options);return ok({rows:rows,scanned:page.rows.length,excludedOtherNamespaces:excluded,nextCursor:page.more?catalogCursor({kind:'branches',limit:q.limit,afterId:page.rows.at(-1).branchId,environment:env}):null,payloadRead:false,atomicSnapshot:false});
         }catch(e){return fail(e,'list-timeline-branches',null,false,false);}
     }
+    function historySourceMatches(profile,selection){
+        const o=profile.historyOrigin,n=o?.nativeSource;if(!o||profile.schemaVersion<3||o.kind!=='native-save-history-entries'||!n)return false;
+        if(selection.kind==='slot'){const r=n.slot,w=selection.slotRef;return profile.schemaVersion===3&&r&&r.backend===w.backend&&r.kind===w.kind&&r.id===w.id&&r.revision===selection.revision;}
+        const b=n.backup,w=selection.selection;return profile.schemaVersion===4&&n.slot===null&&b&&['backupId','recordSha256','payloadSha256','revision'].every(k=>b[k]===w[k])&&o.snapshotSha256===w.payloadSha256;
+    }
+    async function listHistorySources(input,query,options){
+        try{
+            const selection=copyHistoricalSourceSelection(host,input),key=JSON.stringify(selection),q=catalogQuery(query,'historical-sources'),env=q.state?.environment||catalogEnvironment();
+            if(q.state&&q.state.selectionKey!==key)schema.issue('Cursor belongs to another source selection','REQUEST_INVALID');catalogCurrent(env,options);
+            const page=await store.readBranchPage(q.state?.afterId||null,q.limit,options?.signal),rows=[],unavailable=[];let excluded=0;
+            for(const raw of page.rows){catalogCurrent(env,options);schema.id(raw.branchId);try{
+                const ctx=await context(await store.readBranch(raw.branchId,options?.signal),true);if(ctx.profile.source.namespace!==env.namespace){excluded++;continue;}
+                if(ctx.branch.parentBranchId!==null||!historySourceMatches(ctx.profile,selection))continue;
+                const o=ctx.profile.historyOrigin,compatible=ctx.writer.source.gameVersion===env.gameVersion&&ctx.writer.source.engineVersion===env.engineVersion;
+                rows.push({branchId:ctx.branch.branchId,profileId:ctx.profile.profileId,profileRecordSha256:ctx.profile.recordSha256,headNodeId:ctx.branch.headNodeId,headSeq:ctx.branch.headSeq,pendingNodeId:ctx.branch.pendingNodeId,sourceSha256:o.snapshotSha256,frozenFrames:o.frameCount,retainedWindow:o.nativeReplayContext==='retained-window-v1',compatible:compatible,code:compatible?null:'ENVIRONMENT_MISMATCH',metadataVerified:true,payloadRead:false,coverageVerified:false,sourceIdentityAuthenticated:false});
+            }catch(e){if(e.code==='CANCELLED')throw e;unavailable.push({branchId:raw.branchId,code:e.code||'TIMELINE_STORAGE_FAILED'});}}
+            catalogCurrent(env,options);return ok({rows:rows,unavailable:unavailable,scanned:page.rows.length,excludedOtherNamespaces:excluded,selection:selection,nextCursor:page.more?catalogCursor({kind:'historical-sources',limit:q.limit,afterId:page.rows.at(-1).branchId,environment:env,selectionKey:key}):null,payloadRead:false,coverageVerified:false,atomicSnapshot:false});
+        }catch(e){return fail(e,'list-historical-source-records',null,false,false);}
+    }
     async function listNodes(query,options){
         try{
             const q=catalogQuery(query,'nodes'),env=q.state?.environment||catalogEnvironment();catalogCurrent(env,options);const ctx=await context(await store.readBranch(q.branchId,options?.signal),true);
@@ -339,5 +373,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }
