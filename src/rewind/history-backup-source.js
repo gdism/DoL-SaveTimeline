@@ -15,7 +15,7 @@ function createHistoryBackupSource(host,isDisposed,getHistories,provider){
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(options?.signal?.aborted)return error('CANCELLED','Cancelled during backup enumeration');if(before!==environment())return error('ENVIRONMENT_MISMATCH','Environment changed during backup enumeration');return result;
         }catch(e){return error(e.code||'BACKUP_READ_FAILED',e.message);}
     }
-    async function start(input,budget,options){
+    async function consume(input,budget,options,verifyOnly){
         try{
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(!available())return error('HISTORICAL_SOURCE_UNAVAILABLE','Normal backup module is not connected');
             const selected=selection(input),b=copyHistoryExtractionBudget(budget),before=environment();if(options?.signal?.aborted)return error('CANCELLED','Cancelled before backup read');
@@ -26,9 +26,10 @@ function createHistoryBackupSource(host,isDisposed,getHistories,provider){
             if(typeof v.text!=='string'||v.text.length>b.maxChars)return error('HISTORY_BUDGET_EXCEEDED','Native input exceeds explicit character budget');
             const digest=await bytes.sha256(bytes.bytes(v.text));
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(options?.signal?.aborted)return error('CANCELLED','Cancelled during source digest');if(before!==environment())return error('ENVIRONMENT_MISMATCH','Environment changed during source digest');if(digest!==selected.payloadSha256)return error('HASH_MISMATCH','Verified normal text differs from selected payload digest');
+            if(verifyOnly)return ok({nativeTextSha256:digest,sourceBackup:schema.clone(selected),sourceReadVerified:true},[...(result.warnings||[]),...(record.status==='pending-attachment'?[{code:'ATTACHMENT_INCOMPLETE',reason:'Normal body verified; timeline attachment unavailable'}]:[])]);
             const started=getHistories().startNativeSave(v.text,b,null,selected);
             if(started.ok){started.value.sourceBackup=schema.clone(selected);started.value.nativeTextSha256=digest;started.warnings.push(...(result.warnings||[]));if(record.status==='pending-attachment'&&!started.warnings.some(w=>w.code==='ATTACHMENT_INCOMPLETE'))started.warnings.push({code:'ATTACHMENT_INCOMPLETE',reason:'Normal native body is verified; timeline attachment remains unavailable'});}return started;
         }catch(e){return error(e.code||'BACKUP_READ_FAILED',e.message);}
     }
-    return Object.freeze({list:list,start:start,selection:selection});
+    return Object.freeze({list:list,start:(s,b,o)=>consume(s,b,o,false),verify:(s,b,o)=>consume(s,b,o,true),selection:selection});
 }
