@@ -5,3 +5,5 @@ const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost);
 
 window.AutoBackup2Rewind.enableAutomaticTimelineRecording();
+
+window.AutoBackup2Rewind.installRestoreUI();

@@ -3,6 +3,7 @@ function createRewindModule(adapter,host,options) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
+    let restoreUIService;
     let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService,historyBackupService,historyBatchService,historyInventoryService,historyInventoryExtractionService,runtimeDiagnosticsService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -27,6 +28,7 @@ function createRewindModule(adapter,host,options) {
     async function prepareTimelineRestore(nodeId,options){
         if(disposed)return failure('MODULE_DISPOSED','prepare-timeline-restore');const window=await timeline().readReplayWindow(nodeId,options);if(!window.ok)return window;
         if(disposed||options?.signal?.aborted)return failure(disposed?'MODULE_DISPOSED':'CANCELLED','prepare-timeline-restore');const prepared=await entryRecovery().prepareRestore(window.value.wire,options),operationId=prepared.ok?prepared.value.operationId:prepared.details?.operationId;
+        if(prepared.ok)Object.assign(prepared.value,{targetRecordSha256:window.value.target.recordSha256,targetResultSha256:window.value.target.resultSha256});
         if(operationId&&!disposed){const artifact=createDataTools(host.JSON).parse(window.value.wire);restoreReferences.set(operationId,{node:window.value.target,entryWire:artifact.native.frames[artifact.native.index]});}return prepared;
     }
     async function applyTimelineRestore(operationId,options){
@@ -55,7 +57,7 @@ function createRewindModule(adapter,host,options) {
             timelinePolicy=frozen;timelinePolicyGeneration++;diagnosticEvent('timeline-policy-changed',{generation:timelinePolicyGeneration,policy:copyTimelinePolicy(frozen),affects:'future-captures-and-public-node-reads'});return inspectTimelinePolicy();
         }catch(e){return failure(e.code||'REQUEST_INVALID','timeline-policy',{reason:e.message});}
     }
-    return Object.freeze({
+    const apiForRestoreUI=Object.freeze({
         version: '0.1.0-m0',
         status: function () {
             return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry','retained-historical-window','explicit-native-save-history-source','revision-bound-native-slot-history-source','optional-verified-implicit-backup-history-source','explicit-finite-historical-source-batches'] });
@@ -84,6 +86,8 @@ function createRewindModule(adapter,host,options) {
         captureTimelineMoment: function(writer,options){return disposed?failure('MODULE_DISPOSED','capture-timeline-moment'):timeline().capture(writer,options);},
         appendTimelineCapture: function(writer,capture,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','append-timeline-capture')):timeline().append(writer,capture,options);},
         inspectTimelineSource: function(writer,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-source')):timeline().inspectSource(writer,options);},
+        inspectRestoreUI:()=>disposed?failure('MODULE_DISPOSED','restore-ui'):ok({installed:!!restoreUIService?.installed,...(restoreUIService?.inspect?.()||{})}),
+        installRestoreUI:function(){if(disposed)return failure('MODULE_DISPOSED','restore-ui');if(!restoreUIService)restoreUIService=installTimelineRestoreUI(host,apiForRestoreUI);return ok({installed:restoreUIService.installed});},
         listTimelineBranches:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listBranches(query,options),
         listTimelineNodes:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listNodes(query,options),
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},
@@ -155,6 +159,7 @@ function createRewindModule(adapter,host,options) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { restoreUIService?.dispose();runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
+    return apiForRestoreUI;
 }

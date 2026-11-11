@@ -9,3 +9,5 @@ const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost,{historicalBackups:Object.freeze({list:backupServices.list,read:backupServices.read})});
 
 window.AutoBackup2Rewind.enableAutomaticTimelineRecording();
+
+window.AutoBackup2Rewind.installRestoreUI();
