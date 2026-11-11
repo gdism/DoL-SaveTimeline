@@ -1,0 +1,255 @@
+{
+  "audit": "P5 advance code-based format/source/compatibility review; no attachment implementation",
+  "baselineCommit": "634136ec198f7e8a95786c32ed58740af4ea5e14",
+  "createdAt": "2026-11-11T20:19:03+08:00",
+  "productChanged": false,
+  "Q2": "unresolved: roles/branches, freeze point, old attachment update",
+  "files": [
+    {
+      "path": "src/backup/archive.js",
+      "bytes": 9927,
+      "sha256": "179e9432710488596616263f7cd7aa3afdd90c503a46b27ac4e388d7e1a21291",
+      "locations": [
+        {
+          "needle": "function freeze(request)",
+          "lines": [
+            14
+          ]
+        },
+        {
+          "needle": "const manifest={packageVersion:1",
+          "lines": [
+            57
+          ]
+        },
+        {
+          "needle": "coverage:",
+          "lines": [
+            59
+          ]
+        },
+        {
+          "needle": "Explicit native-only implicit export required",
+          "lines": [
+            34
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/backup/repository.js",
+      "bytes": 25122,
+      "sha256": "967eec6d55d2e097183a46029d994df6ceaf0c02654280acddddaf86f140a7a6",
+      "locations": [
+        {
+          "needle": "!['staged','ready','pending-attachment']",
+          "lines": [
+            42
+          ]
+        },
+        {
+          "needle": "Backup has protection or attachment fields",
+          "lines": [
+            234
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/backup/continuity.js",
+      "bytes": 1983,
+      "sha256": "fd8613e5b5a360ca4b08752652ac85cd58d842329fc91d6fc7d22f4e0f77a218",
+      "locations": [
+        {
+          "needle": "input.formatVersion !== 1",
+          "lines": [
+            18
+          ]
+        },
+        {
+          "needle": "compatibility boundary",
+          "lines": [
+            20
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/history-backup-source.js",
+      "bytes": 4479,
+      "sha256": "e41d91d1123fac3886d510331b00f54f9ac486e7932f3032462e10f5384de76e",
+      "locations": [
+        {
+          "needle": "function selection(value)",
+          "lines": [
+            7
+          ]
+        },
+        {
+          "needle": "Selected published normal backup changed",
+          "lines": [
+            25
+          ]
+        },
+        {
+          "needle": "const digest=await",
+          "lines": [
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/timeline-schema.js",
+      "bytes": 11912,
+      "sha256": "6555b8135a6985d726fb831ca94a86cc173f2cfc3d430a00f3f210f09f130ea1",
+      "locations": [
+        {
+          "needle": "Unknown timeline schema",
+          "lines": [
+            23
+          ]
+        },
+        {
+          "needle": "Implicit backup source digest/slot binding differs",
+          "lines": [
+            30
+          ]
+        },
+        {
+          "needle": "function parent(",
+          "lines": [
+            70
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/timeline-store.js",
+      "bytes": 14532,
+      "sha256": "356a6a70ea2aadde0a66920afe602a7d6de29d81ec79bfe66accd61e9a1a3666",
+      "locations": [
+        {
+          "needle": "indexedDB.open(name,2)",
+          "lines": [
+            18
+          ]
+        },
+        {
+          "needle": "event.oldVersion===1",
+          "lines": [
+            21
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/timeline-repository.js",
+      "bytes": 51953,
+      "sha256": "ff88cc9dac15a060a97eac3ca180584fbced6004794f9883da9a36f8cdfb7bd3",
+      "locations": [
+        {
+          "needle": "function replayRoot(",
+          "lines": [
+            59
+          ]
+        },
+        {
+          "needle": "const fields=[",
+          "lines": [
+            62
+          ]
+        },
+        {
+          "needle": "ab2-native-entry-window-v1",
+          "lines": [
+            335
+          ]
+        },
+        {
+          "needle": "REPLAY_STEP_CONTEXT_UNAVAILABLE",
+          "lines": [
+            314
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/moment-delta.js",
+      "bytes": 6635,
+      "sha256": "a2c5c271bb683965e6e24e69ba6d4c99598c0a51638bb3ad463b0ae5fa815091",
+      "locations": [
+        {
+          "needle": "format='ab2-native-delta-v1'",
+          "lines": [
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/replay-context.js",
+      "bytes": 7331,
+      "sha256": "bfda1b6591979132dc387d227b839d061b16f7b368f36d195fcef853d77aea27",
+      "locations": [
+        {
+          "needle": "format='ab2-native-replay-context-v1'",
+          "lines": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/shared/session-snapshot.js",
+      "bytes": 7964,
+      "sha256": "e29463e152d207c9370e239e146da3844ec22b7fbf3208a2b1b43b5c7b96d041",
+      "locations": [
+        {
+          "needle": "format='ab2-native-session-v1'",
+          "lines": [
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/rewind/entry-application.js",
+      "bytes": 4734,
+      "sha256": "920ae091be6c9cf253bd94a17fb10d27b39367876df3e5449e98d54f4ecc40ac",
+      "locations": [
+        {
+          "needle": "0.5.12.13",
+          "lines": [
+            7
+          ]
+        },
+        {
+          "needle": "QC=1",
+          "lines": [
+            9
+          ]
+        }
+      ]
+    },
+    {
+      "path": "src/shared/recovery-service.js",
+      "bytes": 17336,
+      "sha256": "f57e07089f2c0b3be2c899a4856c88ccdf9549fa36e00e015dfeec656ce5bac6",
+      "locations": [
+        {
+          "needle": "0.5.12.13",
+          "lines": [
+            5
+          ]
+        },
+        {
+          "needle": "QC=1",
+          "lines": [
+            8
+          ]
+        }
+      ]
+    }
+  ]
+}
