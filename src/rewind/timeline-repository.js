@@ -316,6 +316,28 @@ function createTimelineRepository(host,store){
             catalogCurrent(env,options);return ok({rows:rows,nextCursor:last<state.headSeq?catalogCursor(Object.assign({},state,{afterSeq:last})):null,frozenThroughSeq:state.headSeq,headAdvanced:ctx.branch.headSeq>state.headSeq,payloadRead:false,restorationVerified:false});
         }catch(e){return fail(e,'list-timeline-nodes',null,false,false);}
     }
+    // Fixed-size metadata lookup. Branch boundaries are explicit; this never infers a neighbouring role/path.
+    async function adjacentNodes(query,options){
+        try{
+            const q=schema.clone(query);if(!q||Object.keys(q).length!==2||!Object.hasOwn(q,'nodeId')||!Object.hasOwn(q,'recordSha256')||typeof q.recordSha256!=='string'||!/^[0-9a-f]{64}$/.test(q.recordSha256))schema.issue('Selected node and metadata checksum required','REQUEST_INVALID');schema.id(q.nodeId);
+            const env=catalogEnvironment();catalogCurrent(env,options);const selected=await load(q.nodeId,false,true,options),n=selected.node,b=selected.branch;
+            if(n.recordSha256!==q.recordSha256)schema.issue('Selected step changed; refresh before navigating','TARGET_CHANGED');
+            if(['namespace','gameVersion','engineVersion'].some(k=>n.source[k]!==env[k]))schema.issue('Selected step belongs to another environment','ENVIRONMENT_MISMATCH');
+            if(n.seq>b.headSeq)schema.issue('Selected step is outside the published prefix','NODE_NOT_VERIFIED');
+            const head=b.headNodeId===n.nodeId?selected:await load(b.headNodeId,false,true,options);
+            if(head.node.branchId!==b.branchId||head.node.seq!==b.headSeq||head.node.resultSha256!==b.headResultSha256)schema.issue('Published head differs','WRITE_CONFLICT');
+            const values=[];for(const seq of [n.seq-1,n.seq,n.seq+1]){
+                if(seq<1||seq>b.headSeq){values.push(null);continue;}catalogCurrent(env,options);
+                const v=seq===n.seq?selected:await bundle(await store.readNodeAt(b.branchId,seq,false,options?.signal),false,true),x=v.node;
+                if(x.branchId!==b.branchId||x.seq!==seq||x.profileId!==n.profileId||x.writerId!==n.writerId||!schema.sameSource(x.source,n.source))schema.issue('Adjacent step identity/index differs','DEPENDENCY_INVALID');values.push(v);
+            }
+            if(values[0]&&n.parentNodeId!==values[0].node.nodeId||values[2]&&values[2].node.parentNodeId!==n.nodeId)schema.issue('Adjacent parent link differs','DEPENDENCY_INVALID');
+            for(const v of [...values.filter(Boolean),head]){catalogCurrent(env,options);const again=await load(v.node.nodeId,false,true,options);if(again.node.recordSha256!==v.node.recordSha256)schema.issue('Navigation metadata changed during lookup','WRITE_CONFLICT');}
+            catalogCurrent(env,options);
+            const row=v=>v?{nodeId:v.node.nodeId,branchId:v.node.branchId,profileId:v.node.profileId,seq:v.node.seq,title:v.node.schemaVersion===2?v.node.title:null,capturedAt:v.node.capturedAt,recordSha256:v.node.recordSha256,resultSha256:v.node.resultSha256,kind:v.node.kind,metadataVerified:true,payloadRead:false,restorationVerified:false}:null;
+            return ok({previous:row(values[0]),current:row(values[1]),next:row(values[2]),frozenThroughSeq:b.headSeq,parentBoundary:b.parentBranchId?{branchId:b.parentBranchId,forkNodeId:b.forkNodeId}:null,branchBoundaryCrossed:false,payloadRead:false,restorationVerified:false,atomicSnapshot:false});
+        }catch(e){return fail(e,'adjacent-timeline-nodes',null,false,false);}
+    }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
     async function readReplayWindow(nodeId,options,sharedAccount){
         let headerReads=0,account;const segments=[],bodies=[];
@@ -391,5 +413,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({adjacentNodes:adjacentNodes,verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }
