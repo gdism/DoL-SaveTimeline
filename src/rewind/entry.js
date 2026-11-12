@@ -3,7 +3,7 @@ function createRewindModule(adapter,host,options) {
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
-    let preheatService,restoreUIService,historicalPacingService,historicalBackgroundService,automaticHistoricalService;
+    let configurationService,preheatService,restoreUIService,historicalPacingService,historicalBackgroundService,automaticHistoricalService;
     let operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService,historyBackupService,historyBatchService,historyInventoryService,historyInventoryExtractionService,runtimeDiagnosticsService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -24,6 +24,7 @@ function createRewindModule(adapter,host,options) {
     function inventories(){if(!historyInventoryService)historyInventoryService=createHistoryInventory(host||{},()=>disposed,session,()=>!!recorder?.hasPendingWork(),historyBackups);return historyInventoryService;}
     function inventoryExtractions(){if(!historyInventoryExtractionService)historyInventoryExtractionService=createHistoryInventoryExtraction(host||{},()=>disposed,session,inventories,historyBatches,()=>!!recorder?.hasPendingWork(),timeline,(s,b,o)=>s.kind==='slot'?historySlots().verify(s.slotRef,s.revision,b,o):historyBackups().verify(s.selection,b,o));return historyInventoryExtractionService;}
     function historicalBackground(){if(!historicalBackgroundService)historicalBackgroundService=createHistoricalBackground(host||{},()=>disposed,session,inventories,inventoryExtractions,()=>!!recorder?.hasPendingWork(),diagnosticEvent);return historicalBackgroundService;}
+    function configurations(){return configurationService||(configurationService=createHistoricalConfiguration(host||{},()=>disposed,()=>({historicalDelayMs:historicalPacing().inspect().value.delayMs,automaticHistoricalParameters:automaticHistorical().inspect().value.parameters}),session,undefined,diagnosticEvent));}
     function preheats(){return preheatService||(preheatService=createTimelinePreheat(host||{},()=>disposed,session,timeline,()=>!!recorder?.hasPendingWork(),diagnosticEvent));}
     function automaticHistorical(){if(!automaticHistoricalService)automaticHistoricalService=createHistoricalBackgroundStartup(host||{},()=>disposed,historicalBackground,diagnosticEvent);return automaticHistoricalService;}
     function entryRecovery(){if(!entryRecoveryService)entryRecoveryService=createRecoveryService(host,'rewind',snapshotCodec,session,undefined,createNativeEntryApplication(host,snapshotCodec),{
@@ -131,6 +132,8 @@ function createRewindModule(adapter,host,options) {
         sealTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().seal(handle);},
         retryTimelineRecording: function(handle){return disposed?failure('MODULE_DISPOSED','timeline-recording'):recording().retry(handle);},
         readPendingTimelineCapture: function(handle,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-recording')):recording().readPending(handle,nodeId,options);},
+        saveHistoricalConfiguration:(expected,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-configuration')):configurations().save(expected,options),
+        readHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-configuration')):configurations().read(options),
         configureAutomaticHistoricalExtraction:value=>disposed?failure('MODULE_DISPOSED','automatic-historical'):automaticHistorical().configure(value),
         enableAutomaticHistoricalExtraction:()=>disposed?failure('MODULE_DISPOSED','automatic-historical'):automaticHistorical().enable(),
         inspectAutomaticHistoricalExtraction:()=>disposed?failure('MODULE_DISPOSED','automatic-historical'):automaticHistorical().inspect(),
@@ -185,7 +188,7 @@ function createRewindModule(adapter,host,options) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { restoreUIService?.dispose();preheatService?.dispose();automaticHistoricalService?.dispose();historicalBackgroundService?.dispose();runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { restoreUIService?.dispose();configurationService?.dispose();preheatService?.dispose();automaticHistoricalService?.dispose();historicalBackgroundService?.dispose();runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
     return apiForRestoreUI;
 }
