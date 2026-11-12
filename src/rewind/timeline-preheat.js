@@ -4,6 +4,7 @@ function createTimelinePreheat(host,isDisposed,getSession,getTimeline,realtimePe
     const error=(code,reason)=>failure(code,'timeline-preheat',{reason:reason}),emit=(kind,details)=>{try{notify?.(kind,schema.clone(details));}catch(_){}};
     function environment(){return {namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version,engineVersion:host.engineVersion};}
     function current(c){const r=c.session.inspect();return r.ok&&!r.value.disposed&&r.value.ownerId===c.ownerId&&schema.sameSource(r.value.source,c.source)&&Object.keys(c.environment).every(k=>environment()[k]===c.environment[k]);}
+    function blocked(c){const state=c.session.inspect().value;return !host.Engine?.isIdle?.()?'game':state.activeMutation||state.recoveryPending?'protectedApplication':realtimePending()?'realtime':null;}
     function get(h){return !disposed&&!isDisposed()?jobs.get(h):null;}
     function clear(c){if(c.timer!==null)host.clearTimeout(c.timer);c.timer=null;}
     function schedule(c,delay){if(c.processing&&!c.busy&&c.timer===null)c.timer=host.setTimeout(()=>{c.timer=null;void pump(c);},delay??c.budget.delayMs);}
@@ -12,14 +13,14 @@ function createTimelinePreheat(host,isDisposed,getSession,getTimeline,realtimePe
         if(!c.processing||c.busy||disposed||isDisposed())return;c.busy=true;
         try{
             if(!current(c)){fail(c,error('SOURCE_CHANGED','Preheat owner/source/environment changed'));return;}
-            const state=c.session.inspect().value,block=!host.Engine?.isIdle?.()?'game':state.activeMutation||state.recoveryPending?'protectedApplication':realtimePending()?'realtime':null;
+            const block=blocked(c);
             if(block){c.waitingFor=block;c.deferrals[block]++;return;}c.waitingFor=null;
             if(getTimeline().inspectCache().generation!==c.cacheGeneration){fail(c,error('PREHEAT_INVALIDATED','Cache settings changed'));return;}
             const b=c.budget.reconstructionBudget,remaining={maxReads:b.maxReads-c.reads,maxPayloadBytes:b.maxPayloadBytes-c.bytes,maxMs:b.maxMs-Math.ceil(c.elapsed)};
             if(Object.values(remaining).some(x=>x<1)){fail(c,error('RECONSTRUCTION_BUDGET_EXCEEDED','Cumulative preheat budget exhausted'));return;}
-            c.phase='reading';const r=await getTimeline().preheatNode(c.targets[c.completed],{budget:remaining,signal:c.controller.signal,live:()=>c.processing&&!disposed&&!isDisposed()&&current(c)}),facts=r.ok?r.value:r.details||{};
+            c.phase='reading';let yielded=null;const r=await getTimeline().preheatNode(c.targets[c.completed],{budget:remaining,signal:c.controller.signal,live:()=>{if(!c.processing||disposed||isDisposed()||!current(c))return false;const reason=blocked(c);if(reason){yielded=reason;return false;}return true;}}),facts=r.ok?r.value:r.details||{};
             c.reads+=facts.metadataAndBodyReads||0;c.bytes+=facts.payloadBytes||0;c.elapsed+=facts.elapsedMs||0;
-            if(!c.processing||disposed||isDisposed())return;if(!current(c)){fail(c,error('SOURCE_CHANGED','Preheat changed during read'));return;}if(!r.ok){fail(c,r);return;}
+            if(!c.processing||disposed||isDisposed())return;if(!current(c)){fail(c,error('SOURCE_CHANGED','Preheat changed during read'));return;}if(!r.ok){if(r.code==='OPERATION_INVALID'&&yielded){if(getTimeline().inspectCache().generation!==c.cacheGeneration){fail(c,error('PREHEAT_INVALIDATED','Cache settings changed'));return;}c.waitingFor=yielded;c.deferrals[yielded]++;c.phase='waiting';return;}fail(c,r);return;}
             c.results.push(schema.clone(r.value));c.completed++;if(c.completed===c.targets.length){c.processing=false;c.phase='complete';emit('timeline-preheat-complete',{completed:c.completed,reads:c.reads,payloadBytes:c.bytes});}
         }catch(e){fail(c,error(e.code||'PREHEAT_FAILED',e.message));}
         finally{c.busy=false;schedule(c,c.waitingFor?c.budget.blockedPollMs:c.budget.delayMs);}
