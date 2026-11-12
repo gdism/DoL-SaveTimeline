@@ -28,3 +28,28 @@ function createHistoricalConfiguration(host,isDisposed,getSnapshot,getSession,pr
     }catch(e){const r=failureFrom(e,committed);emit('historical-configuration-failed',{code:r.code,committed:committed});return r;}});}
     return Object.freeze({read:read,save:save,dispose:()=>{disposed=true;for(const c of controllers)c.abort();}});
 }
+
+// Applying a selected snapshot is explicit and synchronous after all asynchronous reads finish.
+function createHistoricalConfigurationApplication(host,isDisposed,read,api,getSession,notify){
+    const schema=createTimelineSchemas(host),raw=createDataTools(host.JSON);let busy=false,disposed=false;const controllers=new Set();
+    const error=(c,r)=>failure(c,'apply-historical-configuration',{reason:r,settingsApplied:false,gameStateApplied:false});
+    function inspect(){const p=api.inspectHistoricalPacing(),a=api.inspectAutomaticHistoricalExtraction();if(!p.ok)return p;if(!a.ok)return a;return ok({pacing:p.value,automatic:a.value,stamp:raw.stringify({pacing:p.value,phase:a.value.phase,enabled:a.value.enabled,parameters:a.value.parameters}),background:a.value.background});}
+    async function apply(input,options){
+        if(disposed||isDisposed())return error('MODULE_DISPOSED','Settings application disposed');if(busy)return error('OPERATION_BUSY','Another settings application is reading');let controller,forward;
+        try{
+            const expected=schema.clone(input);if(!expected||Object.keys(expected).length!==2||!Number.isSafeInteger(expected.revision)||expected.revision<1||typeof expected.recordSha256!=='string'||!/^[0-9a-f]{64}$/.test(expected.recordSha256))return error('REQUEST_INVALID','Selected settings revision and checksum required');
+            const before=inspect();if(!before.ok)return before;if(before.value.background)return error('OPERATION_BUSY','Release the owned historical background before applying settings');const owner=getSession();if(!owner.ok)return owner;const first=owner.value.inspect();if(!first.ok)return first;
+            controller=new host.AbortController();forward=()=>controller.abort();controllers.add(controller);options?.signal?.addEventListener('abort',forward,{once:true});if(options?.signal?.aborted)forward();busy=true;
+            const r=await read({signal:controller.signal});if(!r.ok)return r;if(disposed||isDisposed()||controller.signal.aborted)return error(disposed||isDisposed()?'MODULE_DISPOSED':'CANCELLED','Settings application cancelled');
+            if(!r.value.record||!r.value.compatible)return error(r.value.record?'ENVIRONMENT_MISMATCH':'SETTINGS_NOT_FOUND','Compatible stored snapshot required');if(r.value.record.revision!==expected.revision||r.value.record.recordSha256!==expected.recordSha256)return error('WRITE_CONFLICT','Selected settings snapshot changed');
+            const state=owner.value.inspect(),now=inspect();if(!state.ok)return state;if(!now.ok)return now;if(state.value.disposed||state.value.ownerId!==first.value.ownerId)return error('SOURCE_CHANGED','Settings owner changed');if(now.value.background||now.value.stamp!==before.value.stamp)return error('CONFIGURATION_CHANGED','Current settings changed during read');
+            if(!host.Engine?.isIdle?.()||state.value.activeMutation||state.value.recoveryPending)return error('OPERATION_BUSY','Game or protected application is active');
+            const selected=r.value.record.settings,pace=api.configureHistoricalPacing({delayMs:selected.historicalDelayMs});if(!pace.ok)return pace;
+            const configured=api.configureAutomaticHistoricalExtraction(selected.automaticHistoricalParameters);if(!configured.ok){const rollback=api.configureHistoricalPacing({delayMs:before.value.pacing.delayMs});return failure(configured.code,'apply-historical-configuration',{...configured.details,settingsApplied:false,gameStateApplied:false,pacingRolledBack:rollback.ok,rollbackCode:rollback.ok?null:rollback.code});}
+            try{notify?.('historical-configuration-applied',{revision:expected.revision,recordSha256:expected.recordSha256,backgroundStarted:!!configured.value.background});}catch(_){}
+            return ok({settingsApplied:true,gameStateApplied:false,revision:expected.revision,recordSha256:expected.recordSha256,historicalDelayMs:pace.value.delayMs,backgroundStarted:!!configured.value.background,backgroundPhase:configured.value.phase,backgroundProblem:configured.value.problem,automaticStartup:false});
+        }catch(e){return error(typeof e.code==='string'?e.code:'SETTINGS_APPLY_FAILED',e.message);}
+        finally{if(controller){controllers.delete(controller);options?.signal?.removeEventListener('abort',forward);busy=false;}}
+    }
+    return Object.freeze({apply:apply,dispose:()=>{disposed=true;for(const c of controllers)c.abort();}});
+}
