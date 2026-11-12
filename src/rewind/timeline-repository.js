@@ -31,17 +31,17 @@ function decideTimelineAnchor(policy,state,ordinal,root,explicit){
 }
 // Contains only independently reconstructed, published strings and their immutable closure proof.
 function createVerifiedTimelineCache(host){
-    const raw=createDataTools(host.JSON),bytes=createByteTools(host),entries=new Map();let limits=null,size=0,hits=0,misses=0,released=0,oversized=0;
+    const raw=createDataTools(host.JSON),bytes=createByteTools(host),entries=new Map();let limits=null,size=0,hits=0,misses=0,released=0,oversized=0,generation=0;
     function remove(id){const entry=entries.get(id);if(!entry)return;size-=entry.size;entries.delete(id);released++;}
     function trim(){while(limits&&(entries.size>limits.maxEntries||size>limits.maxEncodedBytes))remove(entries.keys().next().value);}
-    function inspect(){return {enabled:!!limits,limits:limits?Object.assign({},limits):null,entries:entries.size,encodedBytes:size,hits:hits,misses:misses,released:released,oversized:oversized,persistentDataDeleted:false,pendingInputsAffected:false};}
+    function inspect(){return {generation:generation,enabled:!!limits,limits:limits?Object.assign({},limits):null,entries:entries.size,encodedBytes:size,hits:hits,misses:misses,released:released,oversized:oversized,persistentDataDeleted:false,pendingInputsAffected:false};}
     function configure(value){
-        if(value===null){for(const id of entries.keys())remove(id);limits=null;return inspect();}
+        if(value===null){generation++;for(const id of entries.keys())remove(id);limits=null;return inspect();}
         const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxEntries','maxEncodedBytes'];
         if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.maxEntries.value<1||d.maxEntries.value>10000||d.maxEncodedBytes.value<1||d.maxEncodedBytes.value>1073741824)throw Object.assign(Error('Explicit finite verified-cache count and encoded-byte limits required'),{code:'REQUEST_INVALID'});
-        limits=Object.fromEntries(keys.map(k=>[k,d[k].value]));trim();return inspect();
+        generation++;limits=Object.fromEntries(keys.map(k=>[k,d[k].value]));trim();return inspect();
     }
-    return {configure:configure,inspect:inspect,clear:()=>{for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
+    return {configure:configure,inspect:inspect,clear:()=>{generation++;for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
         get:function(id){if(!limits)return null;const entry=entries.get(id);if(!entry){misses++;return null;}entries.delete(id);entries.set(id,entry);return entry.value;},
         hit:()=>hits++,put:function(value){if(!limits)return;const count=bytes.bytes(raw.stringify(value)).length;remove(value.nodeId);if(count>limits.maxEncodedBytes){oversized++;return;}entries.set(value.nodeId,{value:value,size:count});size+=count;trim();}};
 }
@@ -192,7 +192,7 @@ function createTimelineRepository(host,store){
         function check(kind,extra){cancelled(options);if(!budget)return;if(now()-start>budget.maxMs){exceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(extra||0)>budget.maxReads||kind==='bytes'&&size+(extra||0)>budget.maxPayloadBytes){exceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
         return {budget:budget,check:check,beforeRead:function(){check('reads',1);reads++;},body:function(bytes,context){if(context)contexts++;else bodies++;size+=bytes;check('bytes');},metrics:()=>({metadataAndBodyReads:reads,bodyReads:bodies,contextBodyReads:contexts,payloadBytes:size,elapsedMs:Math.max(0,now()-start),budget:budget?Object.assign({},budget):null,budgetExceeded:exceeded})};
     }
-    async function reconstruct(nodeId,options,account){
+    async function reconstruct(nodeId,options,account,stageCache){
         let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],proof=[];let cached=null,collectProof=false;const traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
         const metrics=()=>({metadataAndBodyReads:reads,bodyReads:bodyReads,payloadBytes:payloadBytes,elapsedMs:Math.max(0,now()-started),budget:budget?Object.assign({},budget):null,budgetExceeded:budgetExceeded,cacheUsed:false});
         function checkBudget(kind,additional){if(account)return account.check(kind,additional);cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
@@ -231,9 +231,22 @@ function createTimelineRepository(host,store){
             if(previous.nodeId!==wanted.nodeId||previous.recordSha256!==wanted.recordSha256||await schema.hash(wire)!==wanted.resultSha256)schema.issue('Target changed during reconstruction','WRITE_CONFLICT');
             if(cached&&cached.proof.length!==proof.length)schema.issue('Cached dependency closure length changed','CACHE_STALE');
             const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);checkBudget('time');
-            if(cached)verifiedCache.hit();else if(collectProof&&proof.length===bodyReads)verifiedCache.put({nodeId:nodeId,wire:wire,proof:proof});checkBudget('time');
+            if(cached)verifiedCache.hit();else if(collectProof&&proof.length===bodyReads)(stageCache||verifiedCache.put)({nodeId:nodeId,wire:wire,proof:proof});checkBudget('time');
             return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:!!cached,deltaApplications:cached?0:Math.max(0,bodyReads-1),identity:'observed-source-unbound'});
         }catch(error){if(cached&&!['CANCELLED','RECONSTRUCTION_BUDGET_EXCEEDED'].includes(error.code))verifiedCache.remove(nodeId);const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
+    }
+    async function preheatNode(query,options){
+        let account,staged=null;
+        try{
+            const q=schema.clone(query);if(!q||Object.keys(q).length!==2||!Object.hasOwn(q,'nodeId')||typeof q.recordSha256!=='string'||!/^[0-9a-f]{64}$/.test(q.recordSha256))schema.issue('Exact preheat selection required','REQUEST_INVALID');schema.id(q.nodeId);
+            const opts={signal:options?.signal,live:options?.live,budget:copyReconstructionBudget(options?.budget)},env=catalogEnvironment(),cache=verifiedCache.inspect();
+            if(!cache.enabled)schema.issue('Explicit bounded verified cache required','CACHE_DISABLED');account=readAccount(opts);catalogCurrent(env,opts);
+            const r=await reconstruct(q.nodeId,opts,account,entry=>{staged=entry;});if(!r.ok){Object.assign(r.details,account.metrics());return r;}
+            if(r.value.node.recordSha256!==q.recordSha256)schema.issue('Preheat selection changed','TARGET_CHANGED');catalogCurrent(env,opts);account.check('time');
+            if(verifiedCache.inspect().generation!==cache.generation)schema.issue('Cache configuration changed during preheat','PREHEAT_INVALIDATED');
+            if(staged){verifiedCache.put(staged);try{account.check('time');}catch(e){verifiedCache.remove(q.nodeId);throw e;}}
+            return ok({nodeId:q.nodeId,recordSha256:q.recordSha256,resultSha256:r.value.resultSha256,nodeVerified:true,windowVerified:false,cacheUsed:r.value.cacheUsed,deltaApplications:r.value.deltaApplications,stateApplied:false,...account.metrics()});
+        }catch(e){const r=fail(e,'preheat-timeline-node',null,false,false);Object.assign(r.details,account?.metrics()||{},{stateApplied:false});return r;}
     }
     async function close(ids,capability,options){
         let committed=false;
@@ -413,5 +426,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({adjacentNodes:adjacentNodes,verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({preheatNode:preheatNode,adjacentNodes:adjacentNodes,verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }
