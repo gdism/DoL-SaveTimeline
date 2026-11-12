@@ -78,6 +78,7 @@ function createRewindModule(adapter,host,options) {
         recordRuntimeSnapshot: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().snapshot();},
         inspectRuntimeDiagnostics: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().inspect();},
         flushRuntimeDiagnostics: function(options){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().flush(options);},
+        prepareRuntimeLogJSONL:function(budget,options){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().prepare(budget,options);},
         readRuntimeLogPage: function(query){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().page(query);},
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();

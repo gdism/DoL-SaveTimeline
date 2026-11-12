@@ -1,6 +1,6 @@
 // Explicit bounded diagnostic admission; no automatic flush, eviction, download or recording-policy change.
 function createRuntimeDiagnostics(host,getFacts,providedStore){
-    const data=createDataTools(host.JSON),bytes=createByteTools(host),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536);let config=null,pending=[],pendingBytes=0,disposed=false,busy=false,problem=null,rejected=0,flushed=0,store=providedStore;
+    const data=createDataTools(host.JSON),bytes=createByteTools(host),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536);const preparations=new Set();let preparing=false,config=null,pending=[],pendingBytes=0,disposed=false,busy=false,problem=null,rejected=0,flushed=0,store=providedStore;
     const error=(code,reason)=>failure(code,'runtime-diagnostics',{reason:reason}),repository=()=>store||(store=createRuntimeLogStore(host));
     function environment(){return {namespace:host.Config?.saves?.id||null,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null,userAgent:host.navigator?.userAgent||null,language:host.navigator?.language||null,platform:host.navigator?.platform||null,origin:host.location?.origin||null,protocol:host.location?.protocol||null};}
     function record(kind,details){
@@ -19,5 +19,16 @@ function createRuntimeDiagnostics(host,getFacts,providedStore){
         finally{busy=false;}
     }
     async function page(query){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{const e=environment();return ok(await repository().page('rewind|'+e.namespace,copy(query)));}catch(e){return error(e.code||'LOG_READ_FAILED',e.message);}}
-    return Object.freeze({enable:enable,record:record,snapshot:snapshot,inspect:inspect,flush:flush,page:page,dispose:function(){disposed=true;}});
+    async function prepare(input,options){
+        if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');if(preparing)return error('OPERATION_BUSY','Another log preparation is running');let controller,forward;
+        try{
+            const budget=copyRuntimeLogExportBudget(input),env=copy(environment()),pendingAtStart=pending.length;if(!env.namespace)return error('ENGINE_NOT_READY','Known log namespace required');
+            controller=new host.AbortController();forward=()=>controller.abort();preparations.add(controller);options?.signal?.addEventListener('abort',forward,{once:true});if(options?.signal?.aborted)forward();preparing=true;
+            function guard(){if(disposed)throw Object.assign(Error('Diagnostics disposed'),{code:'MODULE_DISPOSED'});if(controller.signal.aborted)throw Object.assign(Error('Log preparation cancelled'),{code:'CANCELLED'});if(data.stringify(environment())!==data.stringify(env))throw Object.assign(Error('Log environment changed during preparation'),{code:'ENVIRONMENT_MISMATCH'});const facts=getFacts();if(!host.Engine?.isIdle?.()||facts.realtimeBusy||facts.inFlight)throw Object.assign(Error('Game/realtime work has priority; retry manually'),{code:'DIAGNOSTICS_DEFERRED'});}
+            guard();const result=await repository().collect('rewind|'+env.namespace,budget,controller.signal,guard);guard();const encoded=bytes.bytes(result.text);if(encoded.length!==result.byteCount||encoded.length>budget.maxBytes||result.entries>budget.maxEntries)throw Object.assign(Error('Collected log differs from bounds'),{code:'LOG_EXPORT_LIMIT'});const sha=await bytes.sha256(encoded);guard();
+            return ok({format:'ab2-runtime-log-jsonl-v1',mimeType:'application/x-ndjson;charset=utf-8',scope:'rewind|'+env.namespace,text:result.text,entries:result.entries,byteCount:encoded.length,sha256:sha,durableSnapshot:true,indexCoverageVerified:result.indexCoverageVerified,pendingIncluded:false,pendingEventsAtStart:pendingAtStart,pendingEventsAtFinish:pending.length,downloadRequested:false,fullClone:false});
+        }catch(e){return error(e.code||'LOG_PREPARE_FAILED',e.message);}
+        finally{if(controller){preparations.delete(controller);options?.signal?.removeEventListener('abort',forward);preparing=false;}}
+    }
+    return Object.freeze({enable:enable,record:record,snapshot:snapshot,inspect:inspect,flush:flush,page:page,prepare:prepare,dispose:function(){disposed=true;for(const c of preparations)c.abort();}});
 }
