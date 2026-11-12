@@ -6,4 +6,6 @@ window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewi
 
 window.AutoBackup2Rewind.enableAutomaticTimelineRecording();
 
+window.AutoBackup2Rewind.enableAutomaticHistoricalExtraction();
+
 window.AutoBackup2Rewind.installRestoreUI();
