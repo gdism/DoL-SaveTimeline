@@ -79,6 +79,7 @@ function createBackupServices(host, mode) {
         read:backupId=>disposed?Promise.resolve(unavailable('read-implicit')):repo().read(backupId),
         readFirstExport:options=>controlled('read-first-export',options,signal=>firstExport().read({signal:signal})),
         recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})),
+        listHistorical:(query,options)=>controlled('list-historical-metadata',options,signal=>repo().list(query,{strictIndex:true,signal:signal})),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
         query:(request,options)=>controlled('query-implicit',options,signal=>repo().query(request,{signal:signal})),
         pin:(request,options)=>controlled('pin-implicit',options,signal=>repo().pin(request,{signal:signal})),

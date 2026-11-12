@@ -11,7 +11,7 @@ function createHistoryBackupSource(host,isDisposed,getHistories,provider){
     async function list(query,options){
         try{
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(!available())return error('HISTORICAL_SOURCE_UNAVAILABLE','Normal backup module is not connected');
-            const q=schema.clone(query),before=environment();if(options?.signal?.aborted)return error('CANCELLED','Cancelled before backup enumeration');const result=await provider.list(q);
+            const q=schema.clone(query),before=environment();if(options?.signal?.aborted)return error('CANCELLED','Cancelled before backup enumeration');const result=await provider.list(q,options);
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(options?.signal?.aborted)return error('CANCELLED','Cancelled during backup enumeration');if(before!==environment())return error('ENVIRONMENT_MISMATCH','Environment changed during backup enumeration');return result;
         }catch(e){return error(e.code||'BACKUP_READ_FAILED',e.message);}
     }

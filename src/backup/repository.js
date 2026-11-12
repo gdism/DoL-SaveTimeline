@@ -105,12 +105,12 @@ function createBackupRepository(host, store, attachmentState) {
             return ok({record:verified.record,text:verified.payload.text},verified.warnings);
         }catch(e){return fail(e,'read-implicit',backupId);}
     }
-    async function list(query){
+    async function list(query,options){
         try{
             const input=plain(query);
             if(!input || Object.keys(input).some(k=>!['limit','cursor'].includes(k)) || !Number.isInteger(input.limit)||input.limit<1||input.limit>100)issue('REQUEST_INVALID','Explicit page limit must be 1..100');
             if(input.cursor!==undefined&&input.cursor!==null && (!Array.isArray(input.cursor)||input.cursor.length!==2||typeof input.cursor[0]!=='string'||!uuidPattern.test(input.cursor[1])))issue('REQUEST_INVALID','Invalid backup cursor');
-            const page=await store.page(input);
+            cancelled(options?.signal);const page=await store.page(Object.assign({},input,{strictIndex:options?.strictIndex===true}),options?.signal);cancelled(options?.signal);
             const entries=[];
             for(const entry of page.entries){
                 const record=plain(entry.record);
