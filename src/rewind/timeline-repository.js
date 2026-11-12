@@ -41,7 +41,7 @@ function createVerifiedTimelineCache(host){
         if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.maxEntries.value<1||d.maxEntries.value>10000||d.maxEncodedBytes.value<1||d.maxEncodedBytes.value>1073741824)throw Object.assign(Error('Explicit finite verified-cache count and encoded-byte limits required'),{code:'REQUEST_INVALID'});
         generation++;limits=Object.fromEntries(keys.map(k=>[k,d[k].value]));trim();return inspect();
     }
-    return {configure:configure,inspect:inspect,clear:()=>{generation++;for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
+    return {values:()=>[...entries.values()].map(e=>e.value),configure:configure,inspect:inspect,clear:()=>{generation++;for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
         get:function(id){if(!limits)return null;const entry=entries.get(id);if(!entry){misses++;return null;}entries.delete(id);entries.set(id,entry);return entry.value;},
         hit:()=>hits++,put:function(value){if(!limits)return;const count=bytes.bytes(raw.stringify(value)).length;remove(value.nodeId);if(count>limits.maxEncodedBytes){oversized++;return;}entries.set(value.nodeId,{value:value,size:count});size+=count;trim();}};
 }
@@ -235,17 +235,19 @@ function createTimelineRepository(host,store){
             return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:!!cached,deltaApplications:cached?0:Math.max(0,bodyReads-1),identity:'observed-source-unbound'});
         }catch(error){if(cached&&!['CANCELLED','RECONSTRUCTION_BUDGET_EXCEEDED'].includes(error.code))verifiedCache.remove(nodeId);const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
     }
-    async function preheatNode(query,options){
-        let account,staged=null;
+    async function preheatNode(query,options,windowMode){
+        let account,staged,verifiedFrames=1;
         try{
             const q=schema.clone(query);if(!q||Object.keys(q).length!==2||!Object.hasOwn(q,'nodeId')||typeof q.recordSha256!=='string'||!/^[0-9a-f]{64}$/.test(q.recordSha256))schema.issue('Exact preheat selection required','REQUEST_INVALID');schema.id(q.nodeId);
             const opts={signal:options?.signal,live:options?.live,budget:copyReconstructionBudget(options?.budget)},env=catalogEnvironment(),cache=verifiedCache.inspect();
-            if(!cache.enabled)schema.issue('Explicit bounded verified cache required','CACHE_DISABLED');account=readAccount(opts);catalogCurrent(env,opts);
-            const r=await reconstruct(q.nodeId,opts,account,entry=>{staged=entry;});if(!r.ok){Object.assign(r.details,account.metrics());return r;}
-            if(r.value.node.recordSha256!==q.recordSha256)schema.issue('Preheat selection changed','TARGET_CHANGED');catalogCurrent(env,opts);account.check('time');
+            if(!cache.enabled)schema.issue('Explicit bounded verified cache required','CACHE_DISABLED');account=readAccount(opts);catalogCurrent(env,opts);staged=createVerifiedTimelineCache(host);staged.configure(cache.limits);
+            const r=await reconstruct(q.nodeId,opts,account,staged.put);if(!r.ok){Object.assign(r.details,account.metrics());return r;}
+            if(r.value.node.recordSha256!==q.recordSha256)schema.issue('Preheat selection changed','TARGET_CHANGED');
+            if(windowMode){const w=await readReplayWindow(q.nodeId,opts,account,staged.put);if(!w.ok){Object.assign(w.details,account.metrics());return w;}if(w.value.target.recordSha256!==q.recordSha256)schema.issue('Window selection changed','TARGET_CHANGED');verifiedFrames=w.value.frameSources.length;}
+            catalogCurrent(env,opts);account.check('time');
             if(verifiedCache.inspect().generation!==cache.generation)schema.issue('Cache configuration changed during preheat','PREHEAT_INVALIDATED');
-            if(staged){verifiedCache.put(staged);try{account.check('time');}catch(e){verifiedCache.remove(q.nodeId);throw e;}}
-            return ok({nodeId:q.nodeId,recordSha256:q.recordSha256,resultSha256:r.value.resultSha256,nodeVerified:true,windowVerified:false,cacheUsed:r.value.cacheUsed,deltaApplications:r.value.deltaApplications,stateApplied:false,...account.metrics()});
+            const entries=staged.values();for(const entry of entries)verifiedCache.put(entry);try{account.check('time');}catch(e){for(const entry of entries)verifiedCache.remove(entry.nodeId);throw e;}
+            return ok({nodeId:q.nodeId,recordSha256:q.recordSha256,resultSha256:r.value.resultSha256,nodeVerified:true,windowVerified:!!windowMode,verifiedFrames:verifiedFrames,stagedCache:staged.inspect(),cacheUsed:r.value.cacheUsed,deltaApplications:r.value.deltaApplications,stateApplied:false,...account.metrics()});
         }catch(e){const r=fail(e,'preheat-timeline-node',null,false,false);Object.assign(r.details,account?.metrics()||{},{stateApplied:false});return r;}
     }
     async function close(ids,capability,options){
@@ -352,7 +354,7 @@ function createTimelineRepository(host,store){
         }catch(e){return fail(e,'adjacent-timeline-nodes',null,false,false);}
     }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
-    async function readReplayWindow(nodeId,options,sharedAccount){
+    async function readReplayWindow(nodeId,options,sharedAccount,stageCache){
         let headerReads=0,account;const segments=[],bodies=[];
         async function nodeRead(id,body,declaredBytes){if(body)account.check('bytes',declaredBytes||0);account.beforeRead();const value=await load(id,body,true,options);if(body)account.body(value.node.payloadBytes);account.check('time');return value;}
         async function indexedRead(branchId,seq){account.beforeRead();const value=await bundle(await store.readNodeAt(branchId,seq,false,options?.signal),false,true);account.check('time');return value;}
@@ -410,7 +412,7 @@ function createTimelineRepository(host,store){
             for(const frame of history){
                 account.check('time');let wire=frame.wire,decoded;
                 if(wire){const parsed=moments.decode(wire);if(!parsed.ok)schema.issue(parsed.details?.reason||parsed.code,parsed.code);decoded=parsed.value;}
-                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0},account);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
+                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0},account,stageCache);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
                 if(decoded.moment.title!==frame.title)schema.issue('Replay window title differs from captured metadata','HASH_MISMATCH');
                 if(frame.nodeId===nodeId){targetMoment=decoded;targetWire=wire;}decodedFrames.push(decoded.moment);frameSources.push({nodeId:frame.nodeId||null,storage:frame.storage});
             }
@@ -426,5 +428,5 @@ function createTimelineRepository(host,store){
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
     }
-    return Object.freeze({preheatNode:preheatNode,adjacentNodes:adjacentNodes,verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
+    return Object.freeze({preheatWindow:(q,o)=>preheatNode(q,o,true),preheatNode:preheatNode,adjacentNodes:adjacentNodes,verifyHistorySource:verifyHistorySource,listHistorySources:listHistorySources,listBranches:listBranches,listNodes:listNodes,configureCache:verifiedCache.configure,inspectCache:verifiedCache.inspect,clearCache:verifiedCache.clear,initialize:initialize,initializeFork:initializeFork,prepare:prepare,commit:commit,inspect:inspect,reconstruct:reconstruct,close:close,readSource:readSource,readReplayContext:readReplayContext,readReplayWindow:readReplayWindow});
 }
