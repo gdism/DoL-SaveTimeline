@@ -25,15 +25,16 @@ function createTimelinePreheat(host,isDisposed,getSession,getTimeline,realtimePe
         }catch(e){fail(c,error(e.code||'PREHEAT_FAILED',e.message));}
         finally{c.unitProgress=null;c.busy=false;schedule(c,c.waitingFor?c.budget.blockedPollMs:c.budget.delayMs);}
     }
-    function start(input,budget,mode){
+    function start(input,budget,mode,options){
         if(disposed||isDisposed())return error('MODULE_DISPOSED','Preheat disposed');
         try{
             if(owned)return error('OPERATION_BUSY','Release the owned preheat first');const targets=schema.clone(input),b=schema.clone(budget),keys=['reconstructionBudget','delayMs','blockedPollMs'];
             if(!Array.isArray(targets)||!targets.length||targets.length>20||new Set(targets.map(x=>x?.nodeId)).size!==targets.length)throw Error('Explicit 1..20 unique targets required');
             for(const q of targets){if(!q||Object.keys(q).length!==2||!Object.hasOwn(q,'nodeId')||typeof q.recordSha256!=='string'||!/^[0-9a-f]{64}$/.test(q.recordSha256))throw Error('Exact target selection required');schema.id(q.nodeId);}
             if(!b||Object.keys(b).length!==3||Object.keys(b).some(k=>!keys.includes(k))||!['delayMs','blockedPollMs'].every(k=>Number.isSafeInteger(b[k])&&b[k]>=1&&b[k]<=60000))throw Error('Explicit preheat scheduling parameters required');b.reconstructionBudget=copyReconstructionBudget(b.reconstructionBudget);
+            let cacheOptions=null;if(options!==undefined){cacheOptions=schema.clone(options);if(!cacheOptions||Object.keys(cacheOptions).length!==1||!Object.hasOwn(cacheOptions,'cache')||!cacheOptions.cache)throw Error('Exact explicit cache limits required');createVerifiedTimelineCache(host).configure(cacheOptions.cache);}
             if(!host.setTimeout||!host.clearTimeout||!host.AbortController)return error('ENGINE_UNSUPPORTED','Preheat scheduling unavailable');const acquired=getSession();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;
-            const cache=getTimeline().inspectCache();if(!cache.enabled)return error('CACHE_DISABLED','Explicit bounded cache must be configured first');
+            if(cacheOptions)getTimeline().configureCache(cacheOptions.cache);const cache=getTimeline().inspectCache();if(!cache.enabled)return error('CACHE_DISABLED','Explicit bounded cache must be configured first');
             const h=Object.freeze({timelinePreheatCapabilityId:host.crypto.randomUUID()}),c={handle:h,mode:mode==='window'?'window':'node',targets:targets,budget:b,session:acquired.value,ownerId:state.value.ownerId,source:schema.clone(state.value.source),environment:environment(),cacheGeneration:cache.generation,controller:new host.AbortController(),timer:null,busy:false,processing:true,phase:'scheduled',problem:null,completed:0,reads:0,bytes:0,elapsed:0,results:[],waitingFor:null,deferrals:{game:0,protectedApplication:0,realtime:0}};
             owned=c;jobs.set(h,c);schedule(c);emit('timeline-preheat-start',{targets:targets,budget:b});return ok({preheat:h,parametersFrozen:true,defaultEnabled:false});
         }catch(e){return error(e.code||'REQUEST_INVALID',e.message);}

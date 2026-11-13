@@ -98,7 +98,7 @@ function createRewindModule(adapter,host,options) {
         installRestoreUI:function(){if(disposed)return failure('MODULE_DISPOSED','restore-ui');if(!restoreUIService)restoreUIService=installTimelineRestoreUI(host,apiForRestoreUI);return ok({installed:restoreUIService.installed});},
         verifyHistoricalSourceRecord:(selection,branchId,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-source-records')):timeline().verifyHistorySource(selection,branchId,options),
         listHistoricalSourceRecords:(selection,query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-source-records')):timeline().listHistorySources(selection,query,options),
-        startTimelineWindowPreheat:(targets,budget)=>disposed?failure('MODULE_DISPOSED','timeline-preheat'):preheats().start(targets,budget,'window'),
+        startTimelineWindowPreheat:(targets,budget,options)=>disposed?failure('MODULE_DISPOSED','timeline-preheat'):preheats().start(targets,budget,'window',options),
         startTimelinePreheat:(targets,budget)=>disposed?failure('MODULE_DISPOSED','timeline-preheat'):preheats().start(targets,budget),
         inspectTimelinePreheat:handle=>disposed?failure('MODULE_DISPOSED','timeline-preheat'):preheats().inspect(handle),
         cancelTimelinePreheat:handle=>disposed?failure('MODULE_DISPOSED','timeline-preheat'):preheats().cancel(handle),

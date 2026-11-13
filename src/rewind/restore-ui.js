@@ -50,14 +50,15 @@ function createTimelineRestoreFlow(host,api,changed){
 function installTimelineRestoreUI(host,api){
     const doc=host?.document;if(!doc?.createElement)return {installed:false,dispose:function(){}};
     let root,panel,message,list,confirm,prepare,apply,cancel,refresh,more,back,toggle,previousStep,nextStep,disposed=false,kind='branches',branchId=null,cursor=null,catalogRevision=0,catalogController=null,catalogBusy=false;
-    const cleanup=[],flow=createTimelineRestoreFlow(host,api,render);
+    let heatFields={},heatStart,heatRefresh,heatCancel,heatMessage;
+    const cleanup=[],flow=createTimelineRestoreFlow(host,api,render),heater=createTimelinePreheatUIFlow(host,api,renderHeat);
     const element=(tag,text,parent)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;parent?.appendChild(n);return n;};
     function listen(n,event,fn){n.addEventListener(event,fn);cleanup.push(()=>n.removeEventListener(event,fn));}
     function button(text,parent,id,fn){const n=element('button',text,parent);n.type='button';n.id=id;if(id)listen(n,'click',fn);else n.onclick=fn;return n;}
     function say(text){if(message&&!disposed)message.textContent=text;}
     function describe(r){const reason=r?.details?.reason;return (r?.code||'UNKNOWN')+(reason?'：'+reason:'');}
     function render(){
-        if(!root||disposed)return;const s=flow.inspect();prepare.disabled=!s.canPrepare||catalogBusy;apply.disabled=!s.canApply;confirm.hidden=!s.canApply;cancel.disabled=!['preparing','ready','applying'].includes(s.phase);refresh.disabled=s.phase==='applying';more.disabled=catalogBusy||!cursor||s.phase==='applying';back.disabled=s.phase==='applying';previousStep.disabled=catalogBusy||!s.navigation.canNavigate||!s.navigation.previous;nextStep.disabled=catalogBusy||!s.navigation.canNavigate||!s.navigation.next;
+        if(!root||disposed)return;const s=flow.inspect();heater.select(s.selection);if(['preparing','ready','applying'].includes(s.phase)&&heater.inspect().status?.processing)heater.cancel();renderHeat();prepare.disabled=!s.canPrepare||catalogBusy;apply.disabled=!s.canApply;confirm.hidden=!s.canApply;cancel.disabled=!['preparing','ready','applying'].includes(s.phase);refresh.disabled=s.phase==='applying';more.disabled=catalogBusy||!cursor||s.phase==='applying';back.disabled=s.phase==='applying';previousStep.disabled=catalogBusy||!s.navigation.canNavigate||!s.navigation.previous;nextStep.disabled=catalogBusy||!s.navigation.canNavigate||!s.navigation.next;
         for(const b of list.querySelectorAll('button')){b.disabled=b.dataset.unavailable==='true'||s.phase==='applying';if(b.dataset.nodeId)b.setAttribute('aria-pressed',String(b.dataset.nodeId===s.selection?.nodeId));}
         const selected=s.selection,step=selected?'第'+selected.seq+'步'+(selected.title?' · '+selected.title:''):'';
         if(s.phase==='preparing')say('正在检查目标并保存当前进度的恢复前副本；尚未恢复。');
@@ -67,6 +68,17 @@ function installTimelineRestoreUI(host,api){
         else if(s.phase==='error'){say(s.blocked?'恢复结果未确认；请保留当前页面与恢复前副本，暂不再次恢复。'+describe(s.result):'操作未完成：'+describe(s.result)+'。请检查原因后手动重新准备。');}
         else if(s.phase==='cancelled')say('已取消准备；尚未开始恢复，已保存的恢复前副本仍保留。');
         else if(selected)say('已选择'+step+'。点击“准备恢复”进行检查并保存恢复前副本。'+(s.navigation.busy?'正在读取相邻步骤。':s.navigation.error?'相邻步骤读取失败：'+describe(s.navigation.error)+'。可重新选择或刷新。':''));
+    }
+    function renderHeat(){
+        if(!heatStart||disposed)return;const s=heater.inspect(),f=flow.inspect(),p=s.status?.currentUnit;
+        heatStart.disabled=!s.canStart||['preparing','ready','applying'].includes(f.phase)||f.blocked||Object.values(heatFields).some(n=>!n.value);heatRefresh.disabled=!s.status;heatCancel.disabled=!s.status?.processing&&!s.status?.inFlight;
+        if(s.problem)heatMessage.textContent='预热未完成：'+describe(s.problem)+'。检查后手动重试。';
+        else if(s.obsolete)heatMessage.textContent='旧目标的预热已取消或结束；当前选择尚未预热。';
+        else if(s.status?.inFlight||s.status?.processing)heatMessage.textContent='预热中；已读'+s.status.metadataAndBodyReads+'次。'+(p?'已解码'+p.decodedWindowFrames+'/'+(p.totalWindowFrames??'?')+'帧，仍在校验；暂存'+p.stagedEntries+'条、'+p.stagedEncodedBytes+'字节。':'等待空闲或下一单位。');
+        else if(s.status?.phase==='complete')heatMessage.textContent='所选窗口预热完成。恢复时仍会重新检查，并等待确认。';
+        else if(s.status?.problem)heatMessage.textContent='预热未完成：'+describe(s.status.problem)+'。可调整参数后手动重试。';
+        else if(s.status?.phase==='cancelled')heatMessage.textContent='已取消预热。';
+        else heatMessage.textContent='填写参数并选择步骤后，可手动预热恢复窗口。';
     }
     async function load(next){
         if(disposed||flow.inspect().phase==='applying')return;flow.select(null);catalogController?.abort();const token=++catalogRevision,abort=new host.AbortController();catalogController=abort;catalogBusy=true;cursor=null;list.replaceChildren();render();say('正在读取已记录步骤…');let r;
@@ -81,7 +93,7 @@ function installTimelineRestoreUI(host,api){
     }
     function open(show){
         if(flow.inspect().phase==='applying'){say('正在确认恢复结果，暂不能关闭；可以请求取消并等待真实结果。');return;}
-        if(!show){catalogRevision++;catalogController?.abort();catalogController=null;catalogBusy=false;flow.cancel();panel.hidden=true;toggle.setAttribute('aria-expanded','false');return;}
+        if(!show){catalogRevision++;catalogController?.abort();catalogController=null;catalogBusy=false;flow.cancel();heater.select(null);panel.hidden=true;toggle.setAttribute('aria-expanded','false');return;}
         panel.hidden=false;toggle.setAttribute('aria-expanded','true');kind='branches';branchId=null;void load(null);
     }
     function mount(){
@@ -93,9 +105,12 @@ function installTimelineRestoreUI(host,api){
         element('p','选择已记录的步骤，准备完成后再确认恢复。来源记录不代表已识别角色，请核对步骤。',panel);
         refresh=button('刷新来源',panel,'ab2-rewind-refresh',()=>{kind='branches';branchId=null;void load(null);});back=button('返回来源',panel,'ab2-rewind-back',()=>{kind='branches';branchId=null;void load(null);});more=button('下一页',panel,'ab2-rewind-more',()=>{if(cursor)void load(cursor);});
         list=element('div',undefined,panel);list.id='ab2-rewind-list';previousStep=button('前一步',panel,'ab2-rewind-previous-step',()=>flow.navigate('previous'));nextStep=button('后一步',panel,'ab2-rewind-next-step',()=>flow.navigate('next'));prepare=button('准备恢复',panel,'ab2-rewind-prepare',()=>{void flow.prepare();});confirm=element('div',undefined,panel);confirm.id='ab2-rewind-confirm';confirm.hidden=true;apply=button('确认恢复到所选步骤',confirm,'ab2-rewind-apply',()=>{void flow.apply();});
+        const heat=element('details',undefined,panel);element('summary','预热恢复窗口',heat);element('p','仅手动启动；参数不预填。进度需手动刷新，预热不会恢复游戏。',heat);
+        for(const [key,label,max] of [['maxEntries','缓存条目上限',10000],['maxEncodedBytes','缓存字节上限',1073741824],['maxReads','最多读取次数',1000000],['maxPayloadBytes','正文字节上限',1073741824],['maxMs','重建时限（毫秒）',600000],['delayMs','目标间隔（毫秒）',60000],['blockedPollMs','忙碌重查间隔（毫秒）',60000]]){const lab=element('label',label+' ',heat),n=element('input',undefined,lab);n.type='number';n.min='1';n.max=String(max);n.step='1';n.id='ab2-preheat-'+key;n.style.maxWidth='100%';heatFields[key]=n;listen(n,'input',renderHeat);element('br',undefined,heat);}
+        heatStart=button('预热所选窗口',heat,'ab2-preheat-start',()=>{const q={};for(const [k,n] of Object.entries(heatFields))q[k]=n.value?Number(n.value):null;heater.start(q);});heatRefresh=button('刷新预热进度',heat,'ab2-preheat-refresh',()=>heater.refresh());heatCancel=button('取消预热',heat,'ab2-preheat-cancel',()=>heater.cancel());heatMessage=element('p',undefined,heat);heatMessage.id='ab2-preheat-message';heatMessage.setAttribute('role','status');
         cancel=button('取消准备 / 请求取消恢复',panel,'ab2-rewind-cancel',()=>flow.cancel());button('关闭',panel,'ab2-rewind-close',()=>open(false));message=element('p','尚未选择步骤。',panel);message.id='ab2-rewind-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
         listen(root,'keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.preventDefault();open(false);}});render();
     }
     mount();if(host.jQuery){const target=host.jQuery(doc),event=':storyready.ab2RewindUI';target.on(event,mount);cleanup.push(()=>target.off(event,mount));}
-    return {installed:true,inspect:flow.inspect,dispose:function(){disposed=true;catalogRevision++;catalogController?.abort();flow.dispose();for(const fn of cleanup)fn();root?.remove();}};
+    return {installed:true,inspect:()=>({...flow.inspect(),preheat:heater.inspect()}),dispose:function(){heater.dispose();disposed=true;catalogRevision++;catalogController?.abort();flow.dispose();for(const fn of cleanup)fn();root?.remove();}};
 }
