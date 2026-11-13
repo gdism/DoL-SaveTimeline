@@ -41,6 +41,7 @@ const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNa
 const exerciseDelete = process.argv.includes('--delete-single');
 const exerciseDeleteBatchUI = process.argv.includes('--delete-batch-ui');
 const exerciseDeleteBatch = process.argv.includes('--delete-batch') || exerciseDeleteBatchUI;
+const reuseTestProfiles = process.argv.includes('--reuse-test-profiles');
 const reuseGameInput = process.argv.includes('--reuse-game-input');
 const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
@@ -143,8 +144,10 @@ async function check(profile, html) {
     record.profiles.push(report); save();
     const folder = path.join(out, profile);
     fs.mkdirSync(folder);
-    const browserProfile = path.join(folder, 'browser-profile');
-    fs.mkdirSync(browserProfile);
+    const lease=reuseTestProfiles?require('./owned-browser-profile.cjs').leaseProfile(workspace,profile):null;
+    const browserProfile=lease?lease.folder:path.join(folder,'browser-profile');
+    if(!lease)fs.mkdirSync(browserProfile);
+    report.browserProfile={path:browserProfile,reusedPool:!!lease};
     let server, browser, client, endpoint;
     try {
         const route = '/' + randomUUID();
@@ -157,11 +160,15 @@ async function check(profile, html) {
             res.end(html);
         });
         await new Promise((resolve, reject) => {server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+        if(lease){let attempts=0;while(!lease.reserveOrigin(server.address().port)){if(++attempts>100)throw Error('No unused local origin allocated within experiment limit');await new Promise(resolve=>server.close(resolve));await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});}}
         const url = 'http://127.0.0.1:' + server.address().port + route;
+        const resolver='--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost';
+        const priorMarker=path.join(browserProfile,'DevToolsActivePort');
+        if(fs.existsSync(priorMarker)){const oldPort=fs.readFileSync(priorMarker,'utf8').split('\n')[0];if(!/^\d+$/.test(oldPort))throw Error('Unknown prior test endpoint marker');let gone=false;try{await targets('http://127.0.0.1:'+oldPort,600);}catch(_){gone=true;}if(!gone)throw Error('Prior pool endpoint still active; refusing adoption');fs.renameSync(priorMarker,path.join(folder,'DevToolsActivePort-before-start.txt'));}
         report.origin = url; save();
         browser = spawn(browserFile, [
             '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
-            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+            resolver,
             '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
         ], {windowsHide:true,stdio:'ignore'});
         let spawnError;
@@ -358,7 +365,7 @@ async function check(profile, html) {
                 if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
                 browser=spawn(browserFile,[
                     '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
-                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+                    resolver,
                     '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
                 ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});
                 for(let i=0;i<100&&!fs.existsSync(active)&&!spawnError;i++)await pause(100);
@@ -835,6 +842,7 @@ async function check(profile, html) {
         if(server){
             report.cleanup.server=await new Promise(resolve=>{server.close(e=>resolve(e?'unknown':'closed'));server.closeAllConnections();});
         }
+        if(lease){if(report.cleanup.browser==='closed'&&report.cleanup.server==='closed'){lease.release();report.browserProfile.leaseReleased=true;}else report.browserProfile.leaseRetained=true;}
         save();
     }
 }
