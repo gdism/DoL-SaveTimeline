@@ -112,6 +112,7 @@ function createRewindModule(adapter,host,options) {
         openFrozenTimelineSnapshot: function(wire,budget,options){return disposed?failure('MODULE_DISPOSED','open-frozen-timeline'):frozenTimelines().open(wire,budget,options);},
         readFrozenTimelineNode: function(reader,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-frozen-timeline-node')):frozenTimelines().readNode(reader,nodeId,options);},
         readFrozenTimelineWindow: function(reader,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-frozen-timeline-window')):frozenTimelines().readWindow(reader,nodeId,options);},
+        auditFrozenTimelineSnapshot: function(reader,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','audit-frozen-timeline')):frozenTimelines().audit(reader,options);},
         releaseFrozenTimelineSnapshot: function(reader){return disposed?failure('MODULE_DISPOSED','release-frozen-timeline'):frozenTimelines().release(reader);},
         captureTimelineTableSnapshot: function(budget,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','capture-timeline-table-snapshot')):timelineSnapshots().capture(budget,options);},
         readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?timelinePolicy?.reconstructionBudget:options.budget}));},
