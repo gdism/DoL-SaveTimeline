@@ -4,7 +4,7 @@ function createRewindModule(adapter,host,options) {
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
     let configurationApplication,configurationService,preheatService,restoreUIService,historicalPacingService,historicalBackgroundService,automaticHistoricalService;
-    let timelineSnapshotService,operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService,historyBackupService,historyBatchService,historyInventoryService,historyInventoryExtractionService,runtimeDiagnosticsService;
+    let frozenTimelineService,timelineSnapshotService,operations,recoveryService,timelineService,recorder,entryRecoveryService,historyService,startupService,historySlotService,historyBackupService,historyBatchService,historyInventoryService,historyInventoryExtractionService,runtimeDiagnosticsService;
     const restoreReferences=new Map(),restoreForks=new Map();
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function runtimeFacts(){const r=startupService?.inspect(),a=r?.ok?r.value:null,c=a?.currentRecording,q=a?.queues?.totals;return {phase:a?.phase||'not-started',enabled:!!a?.enabled,problemCode:a?.problem?.code||null,profileId:c?.profileId||null,branchId:c?.branchId||null,captured:q?.captured||0,pending:q?.pending||0,verified:q?.verified||0,inFlight:!!q?.inFlightQueues,realtimeBusy:!!recorder?.hasPendingWork(),currentQueueOldestPendingAgeMs:c?.oldestPendingAgeMs||0,queueRanges:(a?.queues?.rows||[]).slice(0,10).map(row=>({profileId:row.profileId,branchId:row.branchId,pending:row.pending,firstPending:row.firstPending,lastPending:row.lastPending,lastVerified:row.lastVerified,problemCode:row.problem?.code||null})),queueRangesOmitted:Math.max(0,(q?.queues||0)-10),pendingLogicalInputBytes:q?.pendingLogicalInputUtf16Bytes||0,lastAvailable:c?.lastVerified||null,captureMs:c?.captureMs||null,commitMs:c?.commitMs||null,historical:historicalFacts()};}
@@ -18,6 +18,7 @@ function createRewindModule(adapter,host,options) {
     function startup(){if(!startupService)startupService=createTimelineStartup(host||{},recording,diagnosticEvent);return startupService;}
     function historicalPacing(){return historicalPacingService||(historicalPacingService=createHistoricalPacing());}
     function histories(){if(!historyService)historyService=createHistoryExtractionService(host||{},session,()=>!!recorder?.hasPendingWork(),undefined,()=>({value:timelinePolicy,generation:timelinePolicyGeneration}),()=>historicalPacing().inspect().value);return historyService;}
+    function frozenTimelines(){return frozenTimelineService||(frozenTimelineService=createFrozenTimelineService(host||{},()=>disposed,()=>!!recorder?.hasPendingWork()));}
     function timelineSnapshots(){return timelineSnapshotService||(timelineSnapshotService=createTimelineSnapshotService(host||{},session,()=>!!recorder?.hasPendingWork()));}
     function historyBackups(){if(!historyBackupService)historyBackupService=createHistoryBackupSource(host||{},()=>disposed,histories,options?.historicalBackups);return historyBackupService;}
     function historySlots(){if(!historySlotService)historySlotService=createHistorySlotSource(host||{},()=>disposed,histories);return historySlotService;}
@@ -108,6 +109,10 @@ function createRewindModule(adapter,host,options) {
         listTimelineBranches:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listBranches(query,options),
         listTimelineNodes:(query,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-catalog')):timeline().listNodes(query,options),
         inspectTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-timeline-node')):timeline().inspectNode(nodeId,options);},
+        openFrozenTimelineSnapshot: function(wire,budget,options){return disposed?failure('MODULE_DISPOSED','open-frozen-timeline'):frozenTimelines().open(wire,budget,options);},
+        readFrozenTimelineNode: function(reader,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-frozen-timeline-node')):frozenTimelines().readNode(reader,nodeId,options);},
+        readFrozenTimelineWindow: function(reader,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-frozen-timeline-window')):frozenTimelines().readWindow(reader,nodeId,options);},
+        releaseFrozenTimelineSnapshot: function(reader){return disposed?failure('MODULE_DISPOSED','release-frozen-timeline'):frozenTimelines().release(reader);},
         captureTimelineTableSnapshot: function(budget,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','capture-timeline-table-snapshot')):timelineSnapshots().capture(budget,options);},
         readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?timelinePolicy?.reconstructionBudget:options.budget}));},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
@@ -194,7 +199,7 @@ function createRewindModule(adapter,host,options) {
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
         releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
-        dispose: function () { timelineSnapshotService?.dispose();restoreUIService?.dispose();configurationApplication?.dispose();configurationService?.dispose();preheatService?.dispose();automaticHistoricalService?.dispose();historicalBackgroundService?.dispose();runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
+        dispose: function () { frozenTimelineService?.dispose();timelineSnapshotService?.dispose();restoreUIService?.dispose();configurationApplication?.dispose();configurationService?.dispose();preheatService?.dispose();automaticHistoricalService?.dispose();historicalBackgroundService?.dispose();runtimeDiagnosticsService?.dispose();historyInventoryExtractionService?.dispose();historyInventoryService?.dispose();historyBatchService?.dispose(); disposed = true;startupService?.dispose(); restoreReferences.clear();restoreForks.clear();historyService?.dispose();recorder?.dispose(); timelineService?.dispose(); entryRecoveryService?.dispose(); recoveryService?.dispose(); operations?.value?.dispose(); }
     });
     return apiForRestoreUI;
 }
