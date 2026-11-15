@@ -65,6 +65,14 @@ function createTimelineStore(host){
             t.many(sourceItems(node).concat([['job','jobs',node.nodeId],...(body?[['payload','payloads',node.nodeId]]:[])]),context=>t.done(Object.assign({node:node},context)));
         }catch(error){t.fail(error);}};
     });}
+    function readSnapshot(input,options){
+        const budget=copyTimelineSnapshotBudget(input),bytes=createByteTools(host),now=()=>host.performance?.now?.()??Date.now();
+        return transaction('readonly',options?.signal,t=>{
+            const started=now(),frozenAt=new Date().toISOString(),rows=Object.fromEntries(tables.map(k=>[k,[]])),counts=Object.fromEntries(tables.map(k=>[k,0]));let count=0,encoded=bytes.bytes(stringify(rows)).length,remaining=tables.length;
+            function check(){options?.check?.();if(now()-started>budget.maxMs)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot elapsed budget exceeded');if(count>budget.maxRecords||encoded>budget.maxTableEncodedBytes)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot record or table-byte budget exceeded');}
+            check();for(const table of tables){const q=t.tx.objectStore(table).openCursor();q.onsuccess=()=>{try{check();const c=q.result;if(!c){if(!--remaining){check();t.done({tables:rows,counts:counts,records:count,tableEncodedBytes:encoded,frozenAt:frozenAt,elapsedMs:Math.max(0,now()-started),atomicSnapshot:true});}return;}if(count>=budget.maxRecords)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot record budget exceeded');const row=c.value;if(typeof row?.wire==='string'&&row.wire.length>budget.maxTableEncodedBytes-encoded)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot body exceeds remaining table-byte budget');const size=bytes.bytes(stringify(row)).length+(counts[table]?1:0);if(encoded+size>budget.maxTableEncodedBytes)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot table-byte budget exceeded');rows[table].push(row);counts[table]++;count++;encoded+=size;check();c.continue();}catch(e){t.fail(e);}};}
+        });
+    }
     function readReplayContext(rootNodeId,signal){return transaction('readonly',signal,t=>t.many([['replayContext','replayContexts',rootNodeId]],r=>t.done(r.replayContext)));}
     function requireLive(live){if(live&&!live())throw error('OPERATION_INVALID','Timeline owner/capture no longer active');}
     function requireSource(current,expected,cap,live){
@@ -114,5 +122,5 @@ function createTimelineStore(host){
         if(nextBranch.status!=='closed'||nextWriter.status!=='closed'||nextBranch.revision!==current.branch.revision+1||nextWriter.revision!==current.writer.revision+1||!unchanged(nextWriter,current.writer,['status','revision','recordSha256'])||!unchanged(nextBranch,current.branch,['status','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid timeline closure');
         t.tx.objectStore('writers').put(nextWriter);t.tx.objectStore('branches').put(nextBranch);t.done({closed:true});
     }));}
-    return Object.freeze({name:name,storage:'indexeddb',readBranch:readBranch,readBranchPage:readBranchPage,readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
+    return Object.freeze({readSnapshot:readSnapshot,name:name,storage:'indexeddb',readBranch:readBranch,readBranchPage:readBranchPage,readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
 }
