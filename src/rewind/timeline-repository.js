@@ -41,7 +41,15 @@ function createVerifiedTimelineCache(host){
         if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.maxEntries.value<1||d.maxEntries.value>10000||d.maxEncodedBytes.value<1||d.maxEncodedBytes.value>1073741824)throw Object.assign(Error('Explicit finite verified-cache count and encoded-byte limits required'),{code:'REQUEST_INVALID'});
         generation++;limits=Object.fromEntries(keys.map(k=>[k,d[k].value]));trim();return inspect();
     }
-    return {values:()=>[...entries.values()].map(e=>e.value),configure:configure,inspect:inspect,clear:()=>{generation++;for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
+    function publish(values,expectedGeneration,check){
+        if(!limits||generation!==expectedGeneration)return false;
+        const candidate=new Map(entries),bound={...limits};let nextSize=size,nextReleased=0,nextOversized=0;
+        function drop(id){const old=candidate.get(id);if(old){nextSize-=old.size;candidate.delete(id);nextReleased++;}}
+        for(const value of values){const count=bytes.bytes(raw.stringify(value)).length;drop(value.nodeId);if(count>bound.maxEncodedBytes){nextOversized++;continue;}candidate.set(value.nodeId,{value:value,size:count});nextSize+=count;while(candidate.size>bound.maxEntries||nextSize>bound.maxEncodedBytes)drop(candidate.keys().next().value);}
+        check?.();if(generation!==expectedGeneration)return false;
+        entries.clear();for(const [id,entry] of candidate)entries.set(id,entry);size=nextSize;released+=nextReleased;oversized+=nextOversized;return true;
+    }
+    return {publish:publish,values:()=>[...entries.values()].map(e=>e.value),configure:configure,inspect:inspect,clear:()=>{generation++;for(const id of entries.keys())remove(id);return inspect();},enabled:()=>!!limits,remove:remove,
         get:function(id){if(!limits)return null;const entry=entries.get(id);if(!entry){misses++;return null;}entries.delete(id);entries.set(id,entry);return entry.value;},
         hit:()=>hits++,put:function(value){if(!limits)return;const count=bytes.bytes(raw.stringify(value)).length;remove(value.nodeId);if(count>limits.maxEncodedBytes){oversized++;return;}entries.set(value.nodeId,{value:value,size:count});size+=count;trim();}};
 }
@@ -250,7 +258,7 @@ function createTimelineRepository(host,store){
             if(windowMode){stage='window';const w=await readReplayWindow(q.nodeId,opts,account,stageEntry);if(!w.ok){Object.assign(w.details,account.metrics());return w;}if(w.value.target.recordSha256!==q.recordSha256)schema.issue('Window selection changed','TARGET_CHANGED');verifiedFrames=w.value.frameSources.length;}
             catalogCurrent(env,opts);account.check('time');
             if(verifiedCache.inspect().generation!==cache.generation)schema.issue('Cache configuration changed during preheat','PREHEAT_INVALIDATED');
-            const entries=staged.values();for(const entry of entries)verifiedCache.put(entry);try{account.check('time');}catch(e){for(const entry of entries)verifiedCache.remove(entry.nodeId);throw e;}
+            if(!verifiedCache.publish(staged.values(),cache.generation,()=>account.check('time')))schema.issue('Cache changed before atomic preheat publication','PREHEAT_INVALIDATED');
             return ok({nodeId:q.nodeId,recordSha256:q.recordSha256,resultSha256:r.value.resultSha256,nodeVerified:true,windowVerified:!!windowMode,verifiedFrames:verifiedFrames,stagedCache:staged.inspect(),cacheUsed:r.value.cacheUsed,deltaApplications:r.value.deltaApplications,stateApplied:false,...account.metrics()});
         }catch(e){const r=fail(e,'preheat-timeline-node',null,false,false);Object.assign(r.details,account?.metrics()||{},{stateApplied:false});return r;}
     }
@@ -359,12 +367,12 @@ function createTimelineRepository(host,store){
     }
     async function readReplayContext(rootNodeId,options){try{cancelled(options);const root=await load(rootNodeId,true,true,options),record=await store.readReplayContext(rootNodeId),decoded=await verifyReplayContext(record,root.node,root.payload.wire);cancelled(options);return ok({root:root.node,context:decoded,wire:record.wire,payloadSha256:record.payloadSha256,rootResultSha256:record.rootResultSha256,verified:true,identity:'observed-source-unbound'});}catch(e){return fail(e,'read-timeline-replay-context',rootNodeId,false,false);}}
     async function readReplayWindow(nodeId,options,sharedAccount,stageCache){
-        let headerReads=0,account;const segments=[],bodies=[];
+        let headerReads=0,account,staged;const cache=verifiedCache.inspect(),sink=stageCache||(e=>staged?.put(e)),segments=[],bodies=[];
         async function nodeRead(id,body,declaredBytes){if(body)account.check('bytes',declaredBytes||0);account.beforeRead();const value=await load(id,body,true,options);if(body)account.body(value.node.payloadBytes);account.check('time');return value;}
         async function indexedRead(branchId,seq){account.beforeRead();const value=await bundle(await store.readNodeAt(branchId,seq,false,options?.signal),false,true);account.check('time');return value;}
         const metrics=()=>account?.metrics()||{metadataAndBodyReads:0,bodyReads:0,contextBodyReads:0,payloadBytes:0,budget:null,budgetExceeded:null};
         try{
-            account=sharedAccount||readAccount(options);cancelled(options);const target=await nodeRead(nodeId,false);headerReads++;let end=target;const branches=new Set();
+            account=sharedAccount||readAccount(options);cancelled(options);if(!stageCache&&cache.enabled){staged=createVerifiedTimelineCache(host);staged.configure(cache.limits);}const target=await nodeRead(nodeId,false);headerReads++;let end=target;const branches=new Set();
             function environment(node){if(['namespace','gameVersion','engineVersion'].some(k=>node.source[k]!==target.node.source[k]))schema.issue('Replay lineage crosses an unsupported environment','ENVIRONMENT_MISMATCH');}
             for(;;){
                 cancelled(options);if(branches.has(end.node.branchId))schema.issue('Replay branch cycle','DEPENDENCY_INVALID');branches.add(end.node.branchId);environment(end.node);
@@ -417,7 +425,7 @@ function createTimelineRepository(host,store){
             for(const frame of history){
                 account.check('time');let wire=frame.wire,decoded;
                 if(wire){const parsed=moments.decode(wire);if(!parsed.ok)schema.issue(parsed.details?.reason||parsed.code,parsed.code);decoded=parsed.value;}
-                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0},account,stageCache);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
+                else{const result=await reconstruct(frame.nodeId,{signal:options?.signal,live:options?.live,traceLimit:0},account,sink);if(!result.ok)schema.issue(result.details?.reason||result.code,result.code);wire=result.value.wire;decoded=result.value.decoded;bodies.push({nodeId:frame.nodeId,bodyReads:result.value.bodyReads});}
                 if(decoded.moment.title!==frame.title)schema.issue('Replay window title differs from captured metadata','HASH_MISMATCH');
                 if(frame.nodeId===nodeId){targetMoment=decoded;targetWire=wire;}decodedFrames.push(decoded.moment);frameSources.push({nodeId:frame.nodeId||null,storage:frame.storage});try{options?.onWindowProgress?.({decoded:decodedFrames.length,total:history.length});}catch(_){}
             }
@@ -429,6 +437,7 @@ function createTimelineRepository(host,store){
             const artifact={format:'ab2-native-entry-window-v1',environment:env,native:{frames:frames,index:index,expired:expired,qc:qc},target:{nodeId:target.node.nodeId,profileId:target.node.profileId,branchId:target.node.branchId,recordSha256:target.node.recordSha256,resultSha256:target.node.resultSha256,rootNodeId:rootId,rootContextSha256:record.payloadSha256}};
             const wire=raw.stringify(artifact);if(wire.length>64*1024*1024)schema.issue('Native replay window exceeds parser limit','REPLAY_WINDOW_LIMIT');account.check('time');
             const nativeState={history:decodedFrames,index:index,expired:expired,idx:qc};if(targetMoment.random.enabled)nativeState.seed=targetMoment.random.seed;
+            if(staged)verifiedCache.publish(staged.values(),cache.generation,()=>account.check('time'));
             return ok({format:artifact.format,wire:wire,nativeState:nativeState,random:targetMoment.random,environment:env,target:target.node,rootNodeId:rootId,rootContextSha256:record.payloadSha256,
                 ...metrics(),frameSources:frameSources,replaySemantics:retained?(segments.length>1?'retained-window-then-observed-entries':'retained-window-activation'):'observed-native-entry',headerReads:headerReads,frameBodyReconstructions:bodies,rootBodyRead:true,contextBodyRead:true,cacheUsed:false,identity:'observed-source-unbound',stateApplied:false});
         }catch(e){const result=fail(e,'read-native-replay-window',nodeId,false,false);Object.assign(result.details,{...metrics(),headerReads:headerReads,frameBodyReconstructions:bodies,stateApplied:false});return result;}
