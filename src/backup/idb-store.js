@@ -48,7 +48,7 @@ function createBackupStore(host) {
             t.then(t.tx.objectStore('payloads').get(record.payloadId),payload=>done({record:record,payload:payload}));
         });
     }
-    function read(backupId){return transaction(['backups','payloads'],'readonly',null,t=>readIn(t,backupId,t.done));}
+    function read(backupId,signal){return transaction(['backups','payloads'],'readonly',signal,t=>readIn(t,backupId,t.done));}
     function stage(snapshot,signal){
         return transaction(['backups','payloads','requests'],'readwrite',signal,t=>{
             t.then(t.tx.objectStore('requests').get(snapshot.record.requestId),request=>{

@@ -76,7 +76,7 @@ function createBackupServices(host, mode) {
             }catch(e){return failure('BACKUP_STORAGE_FAILED','save-implicit',{reason:e.message});}
             finally{controllers.delete(controller);options?.signal?.removeEventListener('abort',forward);}
         },
-        read:backupId=>disposed?Promise.resolve(unavailable('read-implicit')):repo().read(backupId),
+        read:(backupId,options)=>controlled('read-implicit',options,signal=>repo().read(backupId,{signal:signal})),
         readFirstExport:options=>controlled('read-first-export',options,signal=>firstExport().read({signal:signal})),
         recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})),
         listHistorical:(query,options)=>controlled('list-historical-metadata',options,signal=>repo().list(query,{strictIndex:true,signal:signal})),

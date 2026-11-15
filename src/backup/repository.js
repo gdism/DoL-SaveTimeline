@@ -34,7 +34,8 @@ function createBackupRepository(host, store, attachmentState) {
         }else if(value.sourceSlotRef!==undefined)issue('REQUEST_INVALID','Unexpected source slot reference');
         return value;
     }
-    async function validate(snapshot){
+    async function validate(snapshot,signal){
+        cancelled(signal);
         if(!snapshot?.record || !snapshot.payload)issue('RECOVERY_PENDING','Backup record or payload missing');
         const record=plain(snapshot.record), payload=plain(snapshot.payload);
         uuid(record.backupId);uuid(record.payloadId);uuid(record.requestId);
@@ -47,10 +48,10 @@ function createBackupRepository(host, store, attachmentState) {
         if(record.status==='staged' ? record.revision!==0 || record.verifiedAt!==undefined :
             !Number.isSafeInteger(record.revision) || record.revision<1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
         if(await hash(immutable(record))!==record.recordSha256)issue('HASH_MISMATCH','Backup metadata checksum mismatch');
-        const checked=validator.verify(payload.text);
+        cancelled(signal);const checked=validator.verify(payload.text);
         if(!checked.ok)issue(checked.code,checked.details.reason);
         const content=byteTools.bytes(payload.text), sha=await byteTools.sha256(content);
-        if(sha!==payload.sha256 || sha!==record.payloadSha256 || content.length!==payload.byteCount || content.length!==record.payloadBytes ||
+        cancelled(signal);if(sha!==payload.sha256 || sha!==record.payloadSha256 || content.length!==payload.byteCount || content.length!==record.payloadBytes ||
             payload.formatVersion!=='dol-native-save-v1' || record.nativeFormatVersion!==payload.formatVersion ||
             record.historyCount!==checked.value.summary.historyCount || record.activeIndex!==checked.value.summary.activeIndex)issue('HASH_MISMATCH','Native save payload or summary mismatch');
         return {record:record,payload:payload,warnings:checked.warnings};
@@ -96,10 +97,11 @@ function createBackupRepository(host, store, attachmentState) {
             return fail(e,'save-implicit',backupId);
         }
     }
-    async function read(backupId){
+    async function read(backupId,options){
         try{
-            uuid(backupId);
-            const verified=await validate(await store.read(backupId));
+            const signal=options?.signal;cancelled(signal);uuid(backupId);
+            const stored=await store.read(backupId,signal);cancelled(signal);
+            const verified=await validate(stored,signal);cancelled(signal);
             if(verified.record.backupId!==backupId)issue('HASH_MISMATCH','Backup identity mismatch');
             if(verified.record.status==='staged')issue('RECOVERY_PENDING','Staged backup not published; retry original request explicitly');
             return ok({record:verified.record,text:verified.payload.text},verified.warnings);

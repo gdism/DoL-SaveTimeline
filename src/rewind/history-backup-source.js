@@ -19,8 +19,8 @@ function createHistoryBackupSource(host,isDisposed,getHistories,provider){
         try{
             if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(!available())return error('HISTORICAL_SOURCE_UNAVAILABLE','Normal backup module is not connected');
             const selected=selection(input),b=copyHistoryExtractionBudget(budget),before=environment();if(options?.signal?.aborted)return error('CANCELLED','Cancelled before backup read');
-            const result=await provider.read(selected.backupId);if(!result.ok)return result;
-            if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(options?.signal?.aborted)return error('CANCELLED','Cancelled during backup read');if(before!==environment())return error('ENVIRONMENT_MISMATCH','Environment changed during backup read');
+            const result=await provider.read(selected.backupId,options);
+            if(isDisposed())return error('MODULE_DISPOSED','History module disposed');if(options?.signal?.aborted)return error('CANCELLED','Cancelled during backup read');if(before!==environment())return error('ENVIRONMENT_MISMATCH','Environment changed during backup read');if(!result.ok)return result;
             const v=result.value,record=v.record;
             if(record.backupId!==selected.backupId||record.recordSha256!==selected.recordSha256||record.payloadSha256!==selected.payloadSha256||record.revision!==selected.revision||!['ready','pending-attachment'].includes(record.status))return error('SOURCE_CHANGED','Selected published normal backup changed');
             if(typeof v.text!=='string'||v.text.length>b.maxChars)return error('HISTORY_BUDGET_EXCEEDED','Native input exceeds explicit character budget');

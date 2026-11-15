@@ -54,7 +54,7 @@ function createBackupModule(adapter, services, host, options) {
         abandonCurrentImplicit: function () { return manual ? manual.abandon() : failure('ENGINE_UNSUPPORTED', 'manual-current'); },
         listImplicit: function (query) { return services.list(query); },
         queryImplicit: function (request, options) { return services.query(request, options); },
-        readImplicit: function (backupId) { return services.read(backupId); },
+        readImplicit: function (backupId,options) { return services.read(backupId,options); },
         setImplicitPinned: function (request, options) { return services.pin(request, options); },
         deleteImplicit: function (request, options) { return services.remove(request, options); },
         deleteImplicitBatch: function (request, options) { return services.removeBatch(request, options); },
