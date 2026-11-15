@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,disposed=false;
+    let repository,firstExportState,providerPublication,disposed=false;
     const exports=new Map(),controllers=new Set(),maxExports=4;
     function repo(){
         if(!repository)repository=createBackupRepository(host,createBackupStore(host),mode==='combined'?'required-unavailable':'absent');
@@ -64,6 +64,11 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     return Object.freeze({
+        publishHistoricalProvider:function(){
+            if(disposed)return unavailable('publish-historical-provider');if(providerPublication)return ok({published:true,version:1});
+            const r=createHistoricalBackupBridge(host).publish({version:1,isLive:()=>!disposed,list:(q,o)=>controlled('list-historical-metadata',o,signal=>repo().list(q,{strictIndex:true,signal:signal})),read:(id,o)=>controlled('read-implicit',o,signal=>repo().read(id,{signal:signal}))});
+            if(!r.ok)return r;providerPublication=r.value;return ok({published:true,version:1});
+        },
         save:async function(request,options){
             if(disposed)return unavailable('save-implicit');
             if(!host.AbortController)return failure('ENGINE_UNSUPPORTED','save-implicit',{reason:'Cancellation controller unavailable'});
@@ -104,6 +109,6 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     });
 }

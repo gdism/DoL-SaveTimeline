@@ -4,6 +4,7 @@ if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Backup') ||
 }
 const backupHost = resolveGameHost();
 const backupServices=createBackupServices(backupHost,'combined');
+backupServices.publishHistoricalProvider();
 window.AutoBackup2Backup = createBackupModule(createGameAdapter(backupHost),backupServices,backupHost);
 const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost,{historicalBackups:Object.freeze({list:backupServices.listHistorical,read:backupServices.read})});

@@ -20,6 +20,7 @@ COMMON = [
     "src/shared/recovery-service.js",
     "src/shared/bounded-lz.js",
     "src/shared/host.js",
+    "src/shared/historical-backup-bridge.js",
     "src/adapters/game/native-save.js",
     "src/adapters/game/capabilities.js", "src/adapters/game/slots.js",
 ]
@@ -41,6 +42,9 @@ def bundle(profile):
         "}\n})();\n"
     )
 
+def script_path(profile):
+    return "script/AutoBackup2-" + profile + ".js"
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(ROOT / "build"))
@@ -50,6 +54,7 @@ def main():
         raise SystemExit("Refusing to overwrite existing build output: " + str(out))
     out.mkdir(parents=True)
     reports = []
+    assert len({script_path(p) for p in PROFILES}) == len(PROFILES)
     for profile in PROFILES:
         folder = out / profile
         (folder / "script").mkdir(parents=True)
@@ -61,7 +66,7 @@ def main():
             "name": "AutoBackup2-" + profile,
             "version": "0.1.0-m0",
             "styleFileList": [],
-            "scriptFileList": ["script/entry.js"],
+            "scriptFileList": [script_path(profile)],
             "tweeFileList": [],
             "imgFileList": [],
             "dependenceInfo": [{"modName": "ModLoader", "version": ">=2.101.1"}],
@@ -71,10 +76,10 @@ def main():
         package = out / ("AutoBackup2-" + profile + "-0.1.0-m0.mod.zip")
         with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("boot.json", data)
-            archive.writestr("script/entry.js", code.encode("utf-8"))
+            archive.writestr(script_path(profile), code.encode("utf-8"))
         with zipfile.ZipFile(package) as archive:
-            assert set(archive.namelist()) == {"boot.json", "script/entry.js"}
-            assert archive.read("script/entry.js") == entry.read_bytes()
+            assert set(archive.namelist()) == {"boot.json", script_path(profile)}
+            assert archive.read(script_path(profile)) == entry.read_bytes()
         reports.append({
             "profile": profile,
             "package": package.name,
