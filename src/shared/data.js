@@ -36,31 +36,33 @@ function createDataTools(json, methods) {
             if (seen.has(v)) reject(path, 'cyclic/shared reference; first seen at ' + seen.get(v));
             seen.set(v, path);
             if (Object.getOwnPropertySymbols(v).length) reject(path, 'symbol properties');
-            for (const [key, d] of Object.entries(Object.getOwnPropertyDescriptors(v))) {
-                if (d.get || d.set) reject(path + '.' + key, 'accessor property');
+            const descriptors=Object.getOwnPropertyDescriptors(v),ownNames=Object.keys(descriptors),keys=[];
+            for (const key of ownNames) {
+                const d=descriptors[key];if (d.get || d.set) reject(path + '.' + key, 'accessor property');
+                if(d.enumerable)keys.push(key);
             }
             if (v instanceof Date) {
-                if (Object.getPrototypeOf(v)!==Date.prototype||Object.getOwnPropertyNames(v).length || !Number.isFinite(Date.prototype.getTime.call(v))) reject(path, 'invalid or extended Date');
+                if (Object.getPrototypeOf(v)!==Date.prototype||ownNames.length || !Number.isFinite(Date.prototype.getTime.call(v))) reject(path, 'invalid or extended Date');
                 return ['(revive:date)', Date.prototype.toISOString.call(v)];
             }
             if (v instanceof RegExp) {
-                if (Object.getPrototypeOf(v)!==RegExp.prototype||Object.getOwnPropertyNames(v).some(key=>key!=='lastIndex') || v.lastIndex !== 0) reject(path, 'extended/stateful RegExp');
+                if (Object.getPrototypeOf(v)!==RegExp.prototype||ownNames.some(key=>key!=='lastIndex') || v.lastIndex !== 0) reject(path, 'extended/stateful RegExp');
                 return ['(revive:eval)', v.toString()];
             }
             if (v instanceof Map) {
-                if (Object.getPrototypeOf(v)!==Map.prototype||Object.getOwnPropertyNames(v).length) reject(path, 'extended Map');
+                if (Object.getPrototypeOf(v)!==Map.prototype||ownNames.length) reject(path, 'extended Map');
                 return ['(revive:map)', Array.from(v, (pair, i) => [
                     visit(pair[0], path + '.mapKey[' + i + ']', depth + 1),
                     visit(pair[1], path + '.mapValue[' + i + ']', depth + 1)
                 ])];
             }
             if (v instanceof Set) {
-                if (Object.getPrototypeOf(v)!==Set.prototype||Object.getOwnPropertyNames(v).length) reject(path, 'extended Set');
+                if (Object.getPrototypeOf(v)!==Set.prototype||ownNames.length) reject(path, 'extended Set');
                 return ['(revive:set)', Array.from(v, (item, i) => visit(item, path + '.set[' + i + ']', depth + 1))];
             }
             if (Array.isArray(v)) {
                 if(Object.getPrototypeOf(v)!==Array.prototype)reject(path,'unsupported Array prototype');
-                const keys=Object.keys(v),dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
+                const dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
                 if(!dense){
                     if(!methods?.extendedArrays)reject(path,'sparse or extended array');
                     if(v.length>1000000)reject(path,'internal array length limit');
@@ -76,7 +78,7 @@ function createDataTools(json, methods) {
             const gameType=proto!==Object.prototype&&proto!==null?methods?.encodePrototype?.(proto):null;
             if (proto !== Object.prototype && proto !== null && !gameType) reject(path, 'unsupported object prototype');
             const result = {};
-            for (const key of Object.keys(v)) {
+            for (const key of keys) {
                 checkKey(key, path + '.' + key);
                 result[key] = visit(v[key], path + '.' + key, depth + 1);
             }
