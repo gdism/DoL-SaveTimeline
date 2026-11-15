@@ -208,3 +208,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - 2026-11-16：[冻结快照全记录累计预算审计](docs/frozen-audit-20261116.md)。
 
 - 2026-11-16：[可修改的单源输入8Mi字符预算](docs/history-character-default-20261116.md)。
+
+- 2026-11-16：[分块gzip快照运输与有限解压](docs/timeline-gzip-20261116.md)。
