@@ -195,7 +195,7 @@ function createTimelineRepository(host,store){
         return {budget:budget,check:check,beforeRead:function(){check('reads',1);reads++;report();},body:function(bytes,context){if(context)contexts++;else bodies++;size+=bytes;report();check('bytes');},metrics:metrics};
     }
     async function reconstruct(nodeId,options,account,stageCache){
-        let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],proof=[];let cached=null,collectProof=false;const traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
+        let reads=0,bodyReads=0,payloadBytes=0,budget=null,budgetExceeded=null;const trace=[],proof=[];let cached=null,collectProof=false;const cacheGeneration=verifiedCache.inspect().generation,cacheCurrent=()=>verifiedCache.inspect().generation===cacheGeneration;const traceLimit=options?.traceLimit??1000,now=()=>host.performance?.now?.()??Date.now(),started=now();
         const metrics=()=>({metadataAndBodyReads:reads,bodyReads:bodyReads,payloadBytes:payloadBytes,elapsedMs:Math.max(0,now()-started),budget:budget?Object.assign({},budget):null,budgetExceeded:budgetExceeded,cacheUsed:false});
         function checkBudget(kind,additional){if(account)return account.check(kind,additional);cancelled(options);if(!budget)return;if(now()-started>budget.maxMs){budgetExceeded='elapsed';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}if(kind==='reads'&&reads+(additional||0)>budget.maxReads||kind==='bytes'&&payloadBytes+(additional||0)>budget.maxPayloadBytes){budgetExceeded=kind==='reads'?'reads':'payload-bytes';schema.issue('Explicit reconstruction budget exhausted','RECONSTRUCTION_BUDGET_EXCEEDED');}}
         function beforeRead(){if(account){account.beforeRead();reads++;return;}checkBudget('time');checkBudget('reads',1);reads++;}
@@ -233,9 +233,9 @@ function createTimelineRepository(host,store){
             if(previous.nodeId!==wanted.nodeId||previous.recordSha256!==wanted.recordSha256||await schema.hash(wire)!==wanted.resultSha256)schema.issue('Target changed during reconstruction','WRITE_CONFLICT');
             if(cached&&cached.proof.length!==proof.length)schema.issue('Cached dependency closure length changed','CACHE_STALE');
             const decoded=moments.decode(wire);if(!decoded.ok)schema.issue(decoded.details?.reason||decoded.code,decoded.code);checkBudget('time');
-            if(cached)verifiedCache.hit();else if(collectProof&&proof.length===bodyReads)(stageCache||verifiedCache.put)({nodeId:nodeId,wire:wire,proof:proof});checkBudget('time');
+            if(cached&&cacheCurrent())verifiedCache.hit();else if(!cached&&cacheCurrent()&&collectProof&&proof.length===bodyReads)(stageCache||verifiedCache.put)({nodeId:nodeId,wire:wire,proof:proof});checkBudget('time');
             return ok({node:wanted,wire:wire,decoded:decoded.value,resultSha256:wanted.resultSha256,dependencyClosureVerified:true,...metrics(),trace:trace,traceTruncated:bodyReads>trace.length,cacheUsed:!!cached,deltaApplications:cached?0:Math.max(0,bodyReads-1),identity:'observed-source-unbound'});
-        }catch(error){if(cached&&!['CANCELLED','RECONSTRUCTION_BUDGET_EXCEEDED'].includes(error.code))verifiedCache.remove(nodeId);const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
+        }catch(error){if(cached&&cacheCurrent()&&!['CANCELLED','RECONSTRUCTION_BUDGET_EXCEEDED'].includes(error.code))verifiedCache.remove(nodeId);const result=fail(error,'reconstruct-timeline-node',nodeId,false,false);Object.assign(result.details,{...metrics(),trace:trace});return result;}
     }
     async function preheatNode(query,options,windowMode){
         let account,staged,verifiedFrames=1,stage='target',decodedFrames=0,totalFrames=null;
