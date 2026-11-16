@@ -302,3 +302,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [备份模块完整链附件只读核验](docs/portable-timeline-20261116.md)
 
 - [完整链附件入全量内容容器（v4兼容旧格式）](docs/archive-attachment-20261116.md)
+
+- [隐式备份原记录与固定状态入包（v5兼容v1—v4）](docs/archive-record-20261116.md)
