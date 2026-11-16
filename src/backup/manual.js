@@ -27,7 +27,7 @@ function createManualCurrentBackup(host, current, services) {
             if (signal.aborted || disposed) return failure(disposed ? 'MODULE_DISPOSED' : 'CANCELLED', 'manual-current', { requestId: target.requestId });
             target.phase = 'saving';
             const result = await services.save({ requestId: target.requestId, text: target.text,
-                profileRef: null, sourceBackend: 'current', captureRevision: target.sha256 }, { signal: signal });
+                profileRef: null, sourceBackend: 'current', captureRevision: target.sha256, capturedAt: target.capturedAt }, { signal: signal });
             // The repository distinguishes an aborted write from a verified commit.
             // Do not turn a commit into "nothing saved" just because the page closed.
             if (result.ok) { job = null; return result; }
@@ -48,10 +48,11 @@ function createManualCurrentBackup(host, current, services) {
         busy = true;
         try {
             // Capture before the first await; subsequent game steps cannot alter this body.
+            const capturedAt = new Date().toISOString();
             const captured = current.capture(policy, options);
             if (!captured.ok) { busy = false; return Promise.resolve(captured); }
             job = { requestId: host.crypto.randomUUID(), text: captured.value.text,
-                capturedAt: new Date().toISOString(), phase: 'captured', sha256: null };
+                capturedAt: capturedAt, phase: 'captured', sha256: null };
             return execute(options);
         } catch (error) {
             busy = false;

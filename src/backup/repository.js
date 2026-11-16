@@ -3,6 +3,7 @@ function createBackupRepository(host, store, attachmentState) {
     const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const digestPattern=/^[0-9a-f]{64}$/;
     function issue(code,message){const e=new Error(message);e.code=code;throw e;}
+    function captureTime(value,code){if(typeof value!=='string'||!Number.isFinite(Date.parse(value))||new Date(value).toISOString()!==value)issue(code,'Invalid capture timestamp');}
     function uuid(value){if(typeof value!=='string'||!uuidPattern.test(value))issue('REQUEST_INVALID','Full UUID required');return value;}
     function cancelled(signal){if(signal?.aborted)issue('CANCELLED','Cancelled before publication');}
     function plain(value){return data.parsePlain(data.stringify(data.nativeData(value)),9*1024*1024);}
@@ -14,7 +15,7 @@ function createBackupRepository(host, store, attachmentState) {
     }
     function freezeRequest(request){
         const value=plain(request);
-        const keys=['requestId','text','profileRef','sourceBackend','sourceSlotRef','captureRevision'];
+        const keys=['requestId','text','profileRef','sourceBackend','sourceSlotRef','captureRevision','capturedAt'];
         if(!value || Object.keys(value).some(k=>!keys.includes(k)))issue('REQUEST_INVALID','Unsupported backup request field');
         uuid(value.requestId);
         if(typeof value.text!=='string')issue('REQUEST_INVALID','Native save text required');
@@ -32,6 +33,7 @@ function createBackupRepository(host, store, attachmentState) {
             if(ref.backend==='idb' ? !numeric || ref.kind!==(ref.id==='0'?'auto':'manual') :
                 ref.kind==='auto'?ref.id!=='auto':!numeric)issue('REQUEST_INVALID','Invalid backend-specific source slot');
         }else if(value.sourceSlotRef!==undefined)issue('REQUEST_INVALID','Unexpected source slot reference');
+        if(Object.hasOwn(value,'capturedAt')){captureTime(value.capturedAt,'REQUEST_INVALID');if(value.sourceBackend!=='current')issue('REQUEST_INVALID','Capture timestamp requires an explicit current capture');}
         return value;
     }
     async function validate(snapshot,signal){
@@ -47,6 +49,7 @@ function createBackupRepository(host, store, attachmentState) {
             typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt))||typeof record.pinned!=='boolean')issue('SCHEMA_UNSUPPORTED','Invalid backup schema/state');
         if(record.status==='staged' ? record.revision!==0 || record.verifiedAt!==undefined :
             !Number.isSafeInteger(record.revision) || record.revision<1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
+        if(Object.hasOwn(record,'capturedAt')){captureTime(record.capturedAt,'SCHEMA_UNSUPPORTED');if(record.sourceBackend!=='current')issue('SCHEMA_UNSUPPORTED','Capture timestamp source mismatch');}
         if(await hash(immutable(record))!==record.recordSha256)issue('HASH_MISMATCH','Backup metadata checksum mismatch');
         cancelled(signal);const checked=validator.verify(payload.text);
         if(!checked.ok)issue(checked.code,checked.details.reason);
@@ -67,7 +70,7 @@ function createBackupRepository(host, store, attachmentState) {
             const bytes=byteTools.bytes(input.text), sha=await byteTools.sha256(bytes);
             const sourceSlotRef=input.sourceSlotRef?{backend:input.sourceSlotRef.backend,kind:input.sourceSlotRef.kind,id:input.sourceSlotRef.id}:null;
             const fingerprint=await hash({requestId:input.requestId,payloadSha256:sha,profileRef:input.profileRef,
-                sourceBackend:input.sourceBackend,sourceSlotRef:sourceSlotRef,captureRevision:input.captureRevision,attachmentState:attachmentState});
+                sourceBackend:input.sourceBackend,sourceSlotRef:sourceSlotRef,captureRevision:input.captureRevision,attachmentState:attachmentState,...(Object.hasOwn(input,'capturedAt')?{capturedAt:input.capturedAt}:{})});
             cancelled(signal);
             if(typeof host.crypto?.randomUUID!=='function')issue('ENGINE_UNSUPPORTED','UUID generator unavailable');
             const payloadId=host.crypto.randomUUID(),candidateBackupId=host.crypto.randomUUID();
@@ -77,6 +80,7 @@ function createBackupRepository(host, store, attachmentState) {
                 historyCount:checked.value.summary.historyCount,activeIndex:checked.value.summary.activeIndex,
                 sourceBackend:input.sourceBackend,pinned:false,captureRevision:input.captureRevision,
                 attachmentState:attachmentState,status:'staged',revision:0};
+            if(Object.hasOwn(input,'capturedAt'))record.capturedAt=input.capturedAt;
             if(input.sourceSlotRef)record.sourceSlotRef=input.sourceSlotRef;
             record.recordSha256=await hash(immutable(record));
             const snapshot=await store.stage({record:record,payload:{payloadId:payloadId,text:input.text,sha256:sha,byteCount:bytes.length,formatVersion:'dol-native-save-v1'}},signal);
@@ -232,7 +236,7 @@ function createBackupRepository(host, store, attachmentState) {
         if(record.backupId!==input.backupId||record.requestId!==input.requestId||record.revision!==input.expectedRevision||record.recordSha256!==input.expectedRecordSha256)issue('WRITE_CONFLICT','Refresh details before deleting this backup');
         if(record.status==='staged')issue('RECOVERY_PENDING','Unpublished backup cannot be deleted here');
         if(record.pinned)issue('BACKUP_PINNED','Unpin this backup explicitly before deleting it');
-        const known=['backupId','schemaVersion','requestId','requestFingerprint','createdAt','reason','profileRef','payloadId','nativeFormatVersion','payloadSha256','payloadBytes','historyCount','activeIndex','sourceBackend','pinned','captureRevision','attachmentState','status','verifiedAt','revision','recordSha256','sourceSlotRef'];
+        const known=['backupId','schemaVersion','requestId','requestFingerprint','createdAt','reason','profileRef','payloadId','nativeFormatVersion','payloadSha256','payloadBytes','historyCount','activeIndex','sourceBackend','pinned','captureRevision','attachmentState','status','verifiedAt','revision','recordSha256','sourceSlotRef','capturedAt'];
         if(Object.keys(record).some(key=>!known.includes(key)))issue('DELETE_UNSUPPORTED','Backup has protection or attachment fields not supported by this delete path');
         return {alreadyDeleted:false,verified:verified};
     }

@@ -96,3 +96,5 @@ test('dispose while hashing blocks publication and subsequent methods; hashing f
     });
     assert.equal(failed.first.code,'MANUAL_BACKUP_FAILED');assert.equal(failed.retry.ok,true);assert.equal(failed.requests,1);
 });
+
+test('capture time is fixed at synchronous capture entry and preserved across manual retries after later game steps',async()=>{const e=setup(),r=await run(e,async function(){let atEntry=null;const timed=createManualCurrentBackup(host,{capture:(p,o)=>{atEntry=new Date().toISOString();return current.capture(p,o);}},{save:(r,o)=>write(r,o)});fault.result=failure('QUOTA_EXCEEDED','save');const first=await timed.save({historyDepth:'all'}),pending=timed.status().value;State.create('later');fault.result=null;const retry=await timed.retry();return {first,retry,atEntry,pending,requests};});assert.equal(r.first.code,'QUOTA_EXCEEDED');assert.equal(r.requests.length,2);assert.equal(r.requests[0].capturedAt,r.pending.capturedAt);assert.equal(r.requests[0].capturedAt,r.requests[1].capturedAt);assert.equal(r.requests[0].requestId,r.requests[1].requestId);assert.ok(Date.parse(r.requests[0].capturedAt)<=Date.parse(r.atEntry));});
