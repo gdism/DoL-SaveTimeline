@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let disposed = false,timelinePolicy={everySteps:8,reconstructionBudget:null},timelinePolicyGeneration=0;
+    let disposed = false,timelinePolicy=defaultTimelinePolicy(),timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
@@ -68,7 +68,7 @@ function createRewindModule(adapter,host,options) {
         if(disposed)return failure('MODULE_DISPOSED','timeline-cache');
         try{if(!host?.Engine?.isIdle?.())return failure('ENGINE_NOT_IDLE','timeline-cache');const acquired=session();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;if(state.value.activeMutation||state.value.recoveryPending)return failure(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','timeline-cache');const configured=timeline().configureCache(value);diagnosticEvent('timeline-cache-changed',configured);return ok(configured);}catch(e){return failure(e.code||'REQUEST_INVALID','timeline-cache',{reason:e.message});}
     }
-    function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:true,defaultPolicy:{everySteps:8,reconstructionBudget:null},reconstructionBudgetConfirmed:!!timelinePolicy?.reconstructionBudget,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
+    function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:true,defaultPolicy:defaultTimelinePolicy(),reconstructionBudgetConfirmed:!!timelinePolicy?.reconstructionBudget,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
     function configureTimelinePolicy(value){
         if(disposed)return failure('MODULE_DISPOSED','timeline-policy');
         try{
