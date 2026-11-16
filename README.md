@@ -282,3 +282,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [默认历史后台启动、实际证据与独立包缺口](docs/default-historical-20261116.md)
 
 - [玩家正常.save受保护恢复入口](docs/native-restore-ui-20261116.md)
+
+- [无隐式连接时继续处理可读原生来源并保留缺口](docs/readable-scope-20261116.md)
