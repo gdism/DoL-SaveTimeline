@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui,nativeCollection;
+    let ui,nativeCollection,contentCollection;
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -46,6 +46,7 @@ function createBackupModule(adapter, services, host, options) {
         recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
         captureConnectedHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.captureHistoricalConfiguration(options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         prepareConnectedRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.prepareRuntimeLogJSONL(budget,options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
+        collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
@@ -82,7 +83,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;
