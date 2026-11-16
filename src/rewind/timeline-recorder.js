@@ -1,3 +1,9 @@
+// Shared finite limits, frozen before asynchronous cutoff storage begins.
+function copyTimelineRecordingFrontierBudget(input){
+    const reject=reason=>{throw Object.assign(Error(reason),{code:'REQUEST_INVALID'});},d=Object.getOwnPropertyDescriptors(input||{}),keys=['maxQueues','maxPendingNodes','maxMs'];
+    if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))reject('Explicit frontier queue/node/time limits required');
+    const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxQueues<1||b.maxQueues>100000||b.maxPendingNodes<1||b.maxPendingNodes>1000000||b.maxMs<1||b.maxMs>600000)reject('Frontier budget outside finite range');return b;
+}
 // Explicitly started native-step producer. Product startup/fork policy is separate.
 function createTimelineRecorder(host,timeline,getSession,notify){
     const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
@@ -321,10 +327,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
     function captureFrontier(input){
         try{
             if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
-            const d=Object.getOwnPropertyDescriptors(input||{}),keys=['maxQueues','maxPendingNodes','maxMs'];
-            if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))return error('REQUEST_INVALID','Explicit frontier queue/node/time limits required');
-            const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));
-            if(b.maxQueues<1||b.maxQueues>100000||b.maxPendingNodes<1||b.maxPendingNodes>1000000||b.maxMs<1||b.maxMs>600000)return error('REQUEST_INVALID','Frontier budget outside finite range');
+            const b=copyTimelineRecordingFrontierBudget(input);
             if(!host.Engine?.isIdle?.())return error('ENGINE_BUSY','Game has priority');
             const acquired=getSession();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;
             if(state.value.recoveryPending||state.value.activeMutation)return error(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Protected application prevents frontier capture');
