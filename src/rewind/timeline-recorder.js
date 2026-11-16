@@ -1,6 +1,7 @@
 // Explicitly started native-step producer. Product startup/fork policy is separate.
 function createTimelineRecorder(host,timeline,getSession,notify){
     const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
+    const frontiers=new WeakMap();
     const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap(),sourceControllers=new WeakMap();let disposed=false,activeNativeStart=null,activeSourceController=null;
     const now=()=>host.performance?.now?.()??Date.now();
     function error(code,reason){return failure(code,'timeline-recording',{reason:reason});}
@@ -316,8 +317,46 @@ function createTimelineRecorder(host,timeline,getSession,notify){
         const item=ctx.queue.slice(ctx.head).find(row=>row.descriptor.nodeId===nodeId);
         return item?timeline.readCapture(ctx.writer,item.descriptor.capture,options):Promise.resolve(error('CAPTURE_UNAVAILABLE','Node not in this pending queue; use persistent node reconstruction for verified history'));
     }
+    // A point-in-time fence for this module's producers, not a claim about all persistent timelines.
+    function captureFrontier(input){
+        try{
+            if(disposed)return error('MODULE_DISPOSED','Recorder disposed');
+            const d=Object.getOwnPropertyDescriptors(input||{}),keys=['maxQueues','maxPendingNodes','maxMs'];
+            if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))return error('REQUEST_INVALID','Explicit frontier queue/node/time limits required');
+            const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));
+            if(b.maxQueues<1||b.maxQueues>100000||b.maxPendingNodes<1||b.maxPendingNodes>1000000||b.maxMs<1||b.maxMs>600000)return error('REQUEST_INVALID','Frontier budget outside finite range');
+            if(!host.Engine?.isIdle?.())return error('ENGINE_BUSY','Game has priority');
+            const acquired=getSession();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;
+            if(state.value.recoveryPending||state.value.activeMutation)return error(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Protected application prevents frontier capture');
+            const start=now(),cutoffAt=new Date().toISOString();let total=0;
+            const check=()=>{if(now()-start>b.maxMs)throw Object.assign(Error('Frontier elapsed budget exceeded'),{code:'SNAPSHOT_BUDGET_EXCEEDED'});};
+            if(owned.size>b.maxQueues)return error('SNAPSHOT_BUDGET_EXCEEDED','Frontier queue count exceeds budget');
+            for(const ctx of owned){check();total+=pending(ctx);if(total>b.maxPendingNodes)return error('SNAPSHOT_BUDGET_EXCEEDED','Frontier pending node count exceeds budget');}
+            const references=[],rows=[];
+            for(const ctx of owned){
+                check();const nodes=[];for(let i=ctx.head;i<ctx.queue.length;i++){check();const v=ctx.queue[i].descriptor;nodes.push(Object.freeze({nodeId:v.nodeId,seq:v.seq}));}
+                const head=nodes.at(-1)||ctx.lastVerified;
+                rows.push(Object.freeze({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,captured:ctx.captured,verifiedAtCutoff:ctx.verified,
+                    initializedAtCutoff:ctx.initialized,headNodeId:head?.nodeId||null,headSeq:head?.seq||null,pendingNodes:Object.freeze(nodes),
+                    capturing:ctx.capturing,processing:ctx.processing,problemCode:ctx.problem?.code||null}));
+                references.push({ctx:ctx,captured:ctx.captured});
+            }
+            check();const frontier=Object.freeze({frontierCapabilityId:host.crypto.randomUUID()}),value=Object.freeze({format:'ab2-recording-frontier-v1',cutoffAt:cutoffAt,
+                queues:Object.freeze(rows),pendingNodes:total,allOwnedQueuesIncluded:true,persistentTimelinesIncluded:false,attachmentComplete:false,recordingPaused:false});
+            frontiers.set(frontier,{references:references,value:value});return ok({frontier:frontier,snapshot:value});
+        }catch(e){return error(e.code||'FRONTIER_CAPTURE_FAILED',e.message);}
+    }
+    function inspectFrontier(frontier){
+        const value=!disposed&&frontiers.get(frontier);if(!value)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned frontier capability required');
+        const rows=value.references.map(({ctx,captured})=>({profileId:ctx.profileId,branchId:ctx.branchId,capturedAtCutoff:captured,
+            verifiedThroughCutoff:Math.min(captured,ctx.verified),remainingAtCutoff:Math.max(0,captured-ctx.verified),initialized:ctx.initialized,
+            problemCode:ctx.problem?.code||null,processing:ctx.processing}));
+        return ok({cutoffAt:value.value.cutoffAt,queues:rows,allCapturedDurable:rows.every(v=>!v.remainingAtCutoff&&v.initialized),
+            laterCapturesIncluded:false,persistentTimelinesIncluded:false,attachmentComplete:false,recordingPaused:false});
+    }
+    function releaseFrontier(frontier){if(disposed)return error('MODULE_DISPOSED','Recorder disposed');return frontiers.delete(frontier)?ok({released:true,recordingPaused:false}):error('OPERATION_INVALID','Owned frontier capability required');}
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    return Object.freeze({start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,inspectControllerQueues:inspectControllerQueues,retryControllerQueue:retryControllerQueue,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
+    return Object.freeze({captureFrontier:captureFrontier,inspectFrontier:inspectFrontier,releaseFrontier:releaseFrontier,start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,inspectControllerQueues:inspectControllerQueues,retryControllerQueue:retryControllerQueue,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
         if(disposed)return;if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }

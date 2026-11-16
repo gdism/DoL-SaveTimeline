@@ -42,6 +42,7 @@ const exerciseHistoryBatch = process.argv.includes('--history-batch');
 const exerciseSplitModules = process.argv.includes('--split-modules');
 const exerciseBodyCancel = process.argv.includes('--body-cancel');
 const exerciseImplicitHistory = process.argv.includes('--implicit-history') || exerciseBodyCancel || exerciseSplitModules;
+const exerciseRecordingFrontier = process.argv.includes('--recording-frontier');
 const exerciseHealthyNativeSave = process.argv.includes('--healthy-native-save');
 const exerciseCaptureVersion = process.argv.includes('--capture-version');
 const exerciseSlots = process.argv.includes('--slots');
@@ -243,6 +244,7 @@ async function check(profile, html) {
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
         for(const module of names)if(!loaded[module]?.ok||!loaded[module].value.compatible)throw new Error('Module not compatible: '+module);
         if(!split&&(profile==='backup-only'&&loaded.rewind!==undefined||profile==='rewind-only'&&loaded.backup!==undefined))throw new Error('Absent module unexpectedly started');
+        if(exerciseRecordingFrontier){report.stage='recording-frontier';save();const probe=require('../tests/browser-recording-frontier.cjs');report.recordingFrontier=await observedProbe(client,'('+probe.toString()+')()',report,'recordingFrontier');if(report.recordingFrontier?.status!=='passed')throw Error('Recording frontier check failed');save();}
         if(exerciseHealthyNativeSave){report.stage='healthy-native-save';save();const probe=require('../tests/browser-healthy-native-save.cjs');report.healthyNativeSave=await observedProbe(client,'('+probe.toString()+')()',report,'healthyNativeSave');if(report.healthyNativeSave?.status!=='passed')throw Error('Healthy native save check failed');save();}
         if(exerciseCaptureVersion){report.stage='capture-version';save();const probe=require('../tests/browser-capture-version.cjs');report.captureVersion=await observedProbe(client,'('+probe.toString()+')()',report,'captureVersion');if(report.captureVersion?.status!=='passed')throw Error('Native capture version check failed');save();}
         if(exerciseEntryRestore){
