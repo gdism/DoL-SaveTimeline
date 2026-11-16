@@ -292,3 +292,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [全量内容容器的操作日志接入（v2兼容v1）](docs/archive-log-20261116.md)
 
 - [历史运行设置捕获与容器接入（明确部分范围）](docs/archive-settings-20261116.md)
+
+- [日志导出双预算可修改默认](docs/log-export-defaults-20261116.md)

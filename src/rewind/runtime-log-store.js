@@ -1,7 +1,13 @@
+// Confirmed admission defaults for explicitly requested JSONL/full-backup collection.
+// These are not retention limits and never enable, flush or delete diagnostics.
+function defaultRuntimeLogExportBudget(){return {maxEntries:20000,maxBytes:16*1024*1024};}
 function copyRuntimeLogExportBudget(input){
-    const d=Object.getOwnPropertyDescriptors(input||{}),keys=['maxEntries','maxBytes'];
-    if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.maxEntries.value<1||d.maxEntries.value>20000||d.maxBytes.value<1||d.maxBytes.value>16777216)throw Object.assign(Error('Explicit finite log export entries and UTF-8 bytes required'),{code:'REQUEST_INVALID'});
-    return Object.fromEntries(keys.map(k=>[k,d[k].value]));
+    const keys=['maxEntries','maxBytes'],bad=()=>{throw Object.assign(Error('Finite log export entries and UTF-8 bytes required'),{code:'REQUEST_INVALID'});};
+    if(input!==undefined&&(input===null||typeof input!=='object'||Array.isArray(input)))bad();
+    const d=Object.getOwnPropertyDescriptors(input===undefined?{}:input),b=defaultRuntimeLogExportBudget();
+    if(Reflect.ownKeys(d).some(k=>!keys.includes(k)))bad();
+    for(const k of keys){if(d[k]){if(d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))bad();b[k]=d[k].value;}}
+    if(b.maxEntries<1||b.maxEntries>20000||b.maxBytes<1||b.maxBytes>16777216)bad();return b;
 }
 // Append-only, module-owned diagnostic metadata. Never a restore authority or a game save.
 function createRuntimeLogStore(host){
