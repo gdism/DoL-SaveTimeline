@@ -5,3 +5,25 @@ function createArchiveImplicitRecord(host){
  async function verify(input,text,options){const r=freeze(input),guard=()=>{if(options?.signal?.aborted)issue('CANCELLED','Normal record check cancelled');options?.check?.();if(typeof host.Engine?.isIdle==='function'&&!host.Engine.isIdle())issue('OPERATION_BUSY','Game has priority over normal metadata checks');const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known readonly priority protocol required');if(p?.value.realtimeBusy)issue('OPERATION_BUSY','Realtime recording has priority over metadata checks');};guard();if(typeof text!=='string')issue('REQUEST_INVALID','Selected native body required');const payload={payloadId:r.payloadId,text,sha256:r.payloadSha256,byteCount:r.payloadBytes,formatVersion:r.nativeFormatVersion},repository=createBackupRepository(host,{read:async()=>({record:r,payload})});const checked=await repository.read(r.backupId,{signal:options?.signal});guard();if(!checked.ok)issue(checked.code,checked.details?.reason||checked.code);return {record:checked.value.record,sourceAuthenticated:false,persistentDataWritten:false};}
  return Object.freeze({freeze,verify});
 }
+
+// The append-once storage record and the portable chain envelope have distinct hashes.
+// Wire bytes travel in the existing attachment entry; only the exact storage metadata travels here.
+function createStoredAttachmentRecord(host){
+    const data=createDataTools(host.JSON),bytes=createByteTools(host),issue=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+    function freeze(input){
+        const r=data.parsePlain(data.stringify(data.nativeData(input)),4096),keys=['schemaVersion','backupId','normalPayloadSha256','wireSha256','wireChars','storedAt','recordSha256'];
+        if(!r||Array.isArray(r)||Object.keys(r).length!==keys.length||keys.some(k=>!Object.hasOwn(r,k))||r.schemaVersion!==1||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(r.backupId)||
+                !['normalPayloadSha256','wireSha256','recordSha256'].every(k=>typeof r[k]==='string'&&/^[0-9a-f]{64}$/.test(r[k]))||
+                !Number.isSafeInteger(r.wireChars)||r.wireChars<1||typeof r.storedAt!=='string'||!Number.isFinite(Date.parse(r.storedAt))||new Date(r.storedAt).toISOString()!==r.storedAt)
+            issue('ATTACHMENT_FORMAT_INVALID','Unknown stored attachment metadata');
+        return r;
+    }
+    async function verify(input,wire,normal,options){
+        const r=freeze(input),check=()=>{if(options?.signal?.aborted)issue('CANCELLED','Stored attachment check cancelled');options?.check?.();};check();
+        if(typeof wire!=='string'||r.backupId!==normal.backupId||r.normalPayloadSha256!==normal.payloadSha256||r.wireChars!==wire.length)issue('ATTACHMENT_BINDING_MISMATCH','Stored attachment body binding differs');
+        const {recordSha256,...metadata}=r;
+        if(await bytes.sha256(bytes.bytes(data.stringify(metadata)))!==recordSha256||await bytes.sha256(bytes.bytes(wire))!==r.wireSha256)issue('HASH_MISMATCH','Stored attachment metadata or wire differs');check();return r;
+    }
+    return Object.freeze({freeze,verify});
+}
