@@ -76,5 +76,32 @@ function createZipStore(host) {
         const sha256=await byteTools.sha256(output);check();
         return {bytes:output,entryCount:entries.length,byteCount:output.length,sha256:sha256,formatVersion:'zip32-store-utf8-v1'};
     }
-    return Object.freeze({build:build,pathBytes:pathBytes,limits:limits});
+    // Read only our explicit ZIP32 STORE layout. No extraction, execution, or persistence.
+    async function read(input,inputBudget,options){
+        const d=Object.getOwnPropertyDescriptors(inputBudget||{}),keys=['maxEntries','maxArchiveBytes','maxEntryBytes','maxMs'];
+        if(Reflect.ownKeys(d).length!==4||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)||d[k].value<1||d[k].value>(k==='maxEntries'?limits.entries:k==='maxMs'?600000:limits.totalBytes)))issue('ZIP_BUDGET_INVALID','Explicit finite ZIP read budgets required');
+        const b=Object.fromEntries(keys.map(k=>[k,d[k].value])),now=()=>host.performance?.now?.()??Date.now(),started=now();
+        const check=()=>{cancelled(options?.signal);options?.check?.();if(now()-started>b.maxMs)issue('ZIP_BUDGET_EXCEEDED','ZIP read elapsed budget exhausted');};
+        check();if(Object.prototype.toString.call(input)!=='[object Uint8Array]'||input.length<22||input.length>b.maxArchiveBytes)issue('ZIP_BUDGET_EXCEEDED','ZIP input exceeds budget');
+        const bytes=new Uint8Array(input),view=new DataView(bytes.buffer),end=bytes.length-22;
+        const u16=p=>{if(p<0||p+2>bytes.length)issue('ZIP_FORMAT_INVALID','Truncated ZIP header');return view.getUint16(p,true);},u32=p=>{if(p<0||p+4>bytes.length)issue('ZIP_FORMAT_INVALID','Truncated ZIP header');return view.getUint32(p,true);};
+        if(u32(end)!==0x06054b50||u16(end+4)!==0||u16(end+6)!==0||u16(end+8)!==u16(end+10)||u16(end+20)!==0)issue('ZIP_FORMAT_INVALID','Only exact single-disk ZIP32 STORE supported');
+        const count=u16(end+10),central=u32(end+16),centralSize=u32(end+12);if(count<1||count>b.maxEntries)issue('ZIP_BUDGET_EXCEEDED','ZIP entry count exceeds budget');if(central+centralSize!==end)issue('ZIP_FORMAT_INVALID','ZIP directory extent differs');
+        if(!host.TextDecoder||typeof host.setTimeout!=='function')issue('ENGINE_UNSUPPORTED','Strict UTF-8 decoding and task yielding required');
+        const decoder=new host.TextDecoder('utf-8',{fatal:true}),files=[],seen=new Set();let offset=central,localOffset=0;
+        async function crc(body){let value=0xffffffff;for(let start=0;start<body.length;start+=262144){check();const stop=Math.min(start+262144,body.length);for(let i=start;i<stop;i++)value=table[(value^body[i])&255]^(value>>>8);await task();}check();return (value^0xffffffff)>>>0;}
+        for(let index=0;index<count;index++){
+            check();if(offset+46>end||u32(offset)!==0x02014b50||u16(offset+4)!==20||u16(offset+6)!==20||u16(offset+8)!==0x800||u16(offset+10)!==0||u16(offset+30)!==0||u16(offset+32)!==0||u16(offset+34)!==0||u16(offset+36)!==0||u32(offset+38)!==0)issue('ZIP_FORMAT_INVALID','Unsupported ZIP entry flags/layout');
+            const size=u32(offset+24),nameLength=u16(offset+28),local=u32(offset+42),expectedCrc=u32(offset+16);
+            if(size>b.maxEntryBytes)issue('ZIP_BUDGET_EXCEEDED','ZIP entry exceeds budget');
+            if(size!==u32(offset+20)||nameLength<1||nameLength>limits.nameBytes||offset+46+nameLength>end||local!==localOffset||local+30>central)issue('ZIP_FORMAT_INVALID','ZIP entry size/path/offset differs');
+            let path;try{path=decoder.decode(bytes.subarray(offset+46,offset+46+nameLength));}catch(_){issue('ZIP_FORMAT_INVALID','ZIP path is not strict UTF-8');}pathBytes(path);if(seen.has(path))issue('ZIP_FORMAT_INVALID','Duplicate ZIP path');seen.add(path);
+            if(u32(local)!==0x04034b50||u16(local+4)!==20||u16(local+6)!==0x800||u16(local+8)!==0||u32(local+14)!==expectedCrc||u32(local+18)!==size||u32(local+22)!==size||u16(local+26)!==nameLength||u16(local+28)!==0||u16(local+10)!==u16(offset+12)||u16(local+12)!==u16(offset+14))issue('ZIP_FORMAT_INVALID','ZIP local/central headers differ');
+            const start=local+30+nameLength,finish=start+size;if(finish>central||!bytes.subarray(local+30,start).every((v,i)=>v===bytes[offset+46+i]))issue('ZIP_FORMAT_INVALID','ZIP entry boundaries differ');
+            const body=bytes.subarray(start,finish);if(await crc(body)!==expectedCrc)issue('HASH_MISMATCH','ZIP CRC mismatch');const sha256=await byteTools.sha256(body);check();files.push({path,bytes:body,sha256});localOffset=finish;offset+=46+nameLength;
+        }
+        if(offset!==end||localOffset!==central)issue('ZIP_FORMAT_INVALID','Unexpected ZIP directory extent');const sha256=await byteTools.sha256(bytes);check();
+        return {files,sha256,byteCount:bytes.length,entryCount:count,formatVersion:'zip32-store-utf8-v1',sourceAuthenticated:false,persistentDataWritten:false};
+    }
+    return Object.freeze({build:build,read:read,pathBytes:pathBytes,limits:limits});
 }
