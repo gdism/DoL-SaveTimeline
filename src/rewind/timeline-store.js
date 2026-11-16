@@ -73,6 +73,26 @@ function createTimelineStore(host){
             check();options?.onFreeze?.();check();const frozenAt=new Date().toISOString();for(const table of tables){const q=t.tx.objectStore(table).openCursor();q.onsuccess=()=>{try{check();const c=q.result;if(!c){if(!--remaining){check();t.done({tables:rows,counts:counts,records:count,tableEncodedBytes:encoded,frozenAt:frozenAt,elapsedMs:Math.max(0,now()-started),atomicSnapshot:true});}return;}if(count>=budget.maxRecords)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot record budget exceeded');const row=c.value;if(typeof row?.wire==='string'&&row.wire.length>budget.maxTableEncodedBytes-encoded)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot body exceeds remaining table-byte budget');const size=bytes.bytes(stringify(row)).length+(counts[table]?1:0);if(encoded+size>budget.maxTableEncodedBytes)throw error('SNAPSHOT_BUDGET_EXCEEDED','Snapshot table-byte budget exceeded');rows[table].push(row);counts[table]++;count++;encoded+=size;check();c.continue();}catch(e){t.fail(e);}};}
         });
     }
+    // Exact-record import only. The caller must first verify the complete frozen archive.
+    function transferSnapshot(rows,input,options,verifyOnly){
+        const budget=copyTimelineSnapshotBudget(input),bytes=createByteTools(host),now=()=>host.performance?.now?.()??Date.now();
+        if(!rows||Object.keys(rows).length!==tables.length||tables.some(t=>!Array.isArray(rows[t])))throw error('REQUEST_INVALID','Complete frozen tables required');
+        const total=tables.reduce((n,t)=>n+rows[t].length,0);if(total>budget.maxRecords||bytes.bytes(stringify(rows)).length>budget.maxTableEncodedBytes)throw error('SNAPSHOT_BUDGET_EXCEEDED','Import record/table byte limit exceeded');
+        return transaction(verifyOnly?'readonly':'readwrite',options?.signal,t=>{
+            const started=now();let tableIndex=0,rowIndex=0,added=0,existing=0,checked=0;
+            function check(){options?.check?.();if(now()-started>budget.maxMs)throw error('SNAPSHOT_BUDGET_EXCEEDED','Import transaction elapsed budget exceeded');}
+            function next(){try{
+                check();while(tableIndex<tables.length&&rowIndex===rows[tables[tableIndex]].length){tableIndex++;rowIndex=0;}
+                if(tableIndex===tables.length){t.done({records:total,added:added,existing:existing,checked:checked,atomic:true,writerCapabilitiesImported:false});return;}
+                const table=tables[tableIndex],row=rows[table][rowIndex++],key=row[keyPath(table)];
+                const q=t.tx.objectStore(table).get(key);q.onsuccess=()=>{try{
+                    check();const current=q.result;if(current===undefined){if(verifyOnly)throw error('IMPORT_READBACK_FAILED','Imported record missing after commit');t.tx.objectStore(table).add(row);added++;}
+                    else{if(stringify(current)!==stringify(row))throw error('IMPORT_CONFLICT','Existing timeline record differs; nothing overwritten');existing++;}
+                    checked++;next();
+                }catch(e){t.fail(e);}};
+            }catch(e){t.fail(e);}}next();
+        });
+    }
     function readReplayContext(rootNodeId,signal){return transaction('readonly',signal,t=>t.many([['replayContext','replayContexts',rootNodeId]],r=>t.done(r.replayContext)));}
     function requireLive(live){if(live&&!live())throw error('OPERATION_INVALID','Timeline owner/capture no longer active');}
     function requireSource(current,expected,cap,live){
@@ -122,5 +142,5 @@ function createTimelineStore(host){
         if(nextBranch.status!=='closed'||nextWriter.status!=='closed'||nextBranch.revision!==current.branch.revision+1||nextWriter.revision!==current.writer.revision+1||!unchanged(nextWriter,current.writer,['status','revision','recordSha256'])||!unchanged(nextBranch,current.branch,['status','revision','recordSha256']))throw error('WRITE_CONFLICT','Invalid timeline closure');
         t.tx.objectStore('writers').put(nextWriter);t.tx.objectStore('branches').put(nextBranch);t.done({closed:true});
     }));}
-    return Object.freeze({readSnapshot:readSnapshot,name:name,storage:'indexeddb',readBranch:readBranch,readBranchPage:readBranchPage,readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
+    return Object.freeze({importSnapshot:(r,b,o)=>transferSnapshot(r,b,o,false),verifyImportedSnapshot:(r,b,o)=>transferSnapshot(r,b,o,true),readSnapshot:readSnapshot,name:name,storage:'indexeddb',readBranch:readBranch,readBranchPage:readBranchPage,readSource:readSource,readNode:readNode,readNodeAt:readNodeAt,readReplayContext:readReplayContext,initialize:initialize,initializeFork:initializeFork,stage:stage,publish:publish,close:close});
 }
