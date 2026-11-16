@@ -15,6 +15,7 @@ COMMON = [
     "src/shared/session-snapshot.js",
     "src/shared/operation-coordinator.js",
     "src/shared/bytes.js",
+    "src/shared/zip-store.js",
     "src/shared/recovery-store.js",
     "src/shared/recovery-repository.js",
     "src/shared/recovery-service.js",
@@ -24,10 +25,10 @@ COMMON = [
     "src/adapters/game/native-save.js",
     "src/adapters/game/capabilities.js", "src/adapters/game/slots.js",
 ]
-BACKUP = ["src/shared/zip-store.js", "src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/continuity.js", "src/backup/first-export-store.js", "src/backup/first-export-state.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/current.js", "src/backup/manual.js", "src/backup/first-export-upgrade.js", "src/backup/selection.js", "src/backup/library-ui.js", "src/backup/ui.js", "src/backup/all-native.js", "src/backup/entry.js"]
+BACKUP = ["src/adapters/game/native-validation.js", "src/adapters/loader/mods.js", "src/backup/idb-store.js", "src/backup/repository.js", "src/backup/continuity.js", "src/backup/first-export-store.js", "src/backup/first-export-state.js", "src/backup/archive.js", "src/backup/services.js", "src/backup/current.js", "src/backup/manual.js", "src/backup/first-export-upgrade.js", "src/backup/selection.js", "src/backup/library-ui.js", "src/backup/ui.js", "src/backup/all-native.js", "src/backup/entry.js"]
 PROFILES = {
     "backup-only": BACKUP,
-    "rewind-only": ["src/rewind/runtime-log-store.js", "src/rewind/runtime-diagnostics.js", "src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-snapshot.js", "src/rewind/timeline-repository.js", "src/rewind/frozen-timeline.js", "src/rewind/timeline-compression.js", "src/rewind/normal-chain-binding.js", "src/rewind/timeline-attachment.js", "src/rewind/attachment-store.js", "src/rewind/attachment-persistence.js", "src/rewind/timeline-service.js", "src/rewind/timeline-preheat.js","src/rewind/timeline-preheat-ui.js", "src/rewind/timeline-recorder.js", "src/rewind/native-history-source.js", "src/rewind/history-service.js", "src/rewind/history-slot-source.js", "src/rewind/history-backup-source.js", "src/rewind/history-batch.js", "src/rewind/history-inventory.js", "src/rewind/history-inventory-extraction.js", "src/rewind/historical-background.js", "src/rewind/historical-configuration.js", "src/rewind/startup.js", "src/rewind/restore-ui.js", "src/rewind/entry.js"],
+    "rewind-only": ["src/rewind/runtime-log-store.js", "src/rewind/runtime-diagnostics.js", "src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/entry-application.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-store.js", "src/rewind/timeline-snapshot.js", "src/rewind/timeline-repository.js", "src/rewind/frozen-timeline.js", "src/rewind/timeline-compression.js", "src/rewind/normal-chain-binding.js", "src/rewind/timeline-attachment.js", "src/rewind/attachment-store.js", "src/rewind/attachment-persistence.js", "src/rewind/timeline-archive.js", "src/rewind/timeline-service.js", "src/rewind/timeline-preheat.js","src/rewind/timeline-preheat-ui.js", "src/rewind/timeline-recorder.js", "src/rewind/native-history-source.js", "src/rewind/history-service.js", "src/rewind/history-slot-source.js", "src/rewind/history-backup-source.js", "src/rewind/history-batch.js", "src/rewind/history-inventory.js", "src/rewind/history-inventory-extraction.js", "src/rewind/historical-background.js", "src/rewind/historical-configuration.js", "src/rewind/startup.js", "src/rewind/restore-ui.js", "src/rewind/entry.js"],
 
 }
 # Derive the combined profile to keep every rewind dependency identical.

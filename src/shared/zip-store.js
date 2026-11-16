@@ -23,7 +23,8 @@ function createZipStore(host) {
     }
     async function build(input,options){
         const signal=options?.signal;
-        cancelled(signal);
+        const check=()=>{cancelled(signal);options?.check?.();};
+        check();
         if(!Array.isArray(input)||!input.length||input.length>limits.entries)issue('ZIP_LIMIT','Invalid ZIP entry count');
         const entries=[],seen=new Set();let total=22;
         // Freeze every entry before the first await; caller mutations cannot change this request.
@@ -38,7 +39,7 @@ function createZipStore(host) {
         for(let n=0;n<entries.length;n++){
             const entry=entries[n];let crc=0xffffffff;
             for(let start=0;start<entry.bytes.length;start+=262144){
-                cancelled(signal);
+                check();
                 const end=Math.min(start+262144,entry.bytes.length);
                 for(let i=start;i<end;i++)crc=table[(crc^entry.bytes[i])&255]^(crc>>>8);
                 await task();
@@ -46,17 +47,17 @@ function createZipStore(host) {
             entry.crc=(crc^0xffffffff)>>>0;
             options?.onProgress?.({phase:'zip-checksums',completed:n+1,total:entries.length,byteCount:entry.bytes.length});
         }
-        cancelled(signal);
+        check();
         const output=new Uint8Array(total),view=new DataView(output.buffer);let offset=0;
         const u16=(at,v)=>view.setUint16(at,v,true),u32=(at,v)=>view.setUint32(at,v,true);
         for(const entry of entries){
-            cancelled(signal);entry.offset=offset;
+            check();entry.offset=offset;
             u32(offset,0x04034b50);u16(offset+4,20);u16(offset+6,0x800);u16(offset+8,0);
             u16(offset+10,0);u16(offset+12,33);u32(offset+14,entry.crc);
             u32(offset+18,entry.bytes.length);u32(offset+22,entry.bytes.length);u16(offset+26,entry.name.length);u16(offset+28,0);
             output.set(entry.name,offset+30);offset+=30+entry.name.length;
             for(let start=0;start<entry.bytes.length;start+=1048576){
-                cancelled(signal);const end=Math.min(start+1048576,entry.bytes.length);
+                check();const end=Math.min(start+1048576,entry.bytes.length);
                 output.set(entry.bytes.subarray(start,end),offset);offset+=end-start;await task();
             }
         }
@@ -71,8 +72,8 @@ function createZipStore(host) {
         const centralSize=offset-centralOffset;
         u32(offset,0x06054b50);u16(offset+4,0);u16(offset+6,0);u16(offset+8,entries.length);u16(offset+10,entries.length);
         u32(offset+12,centralSize);u32(offset+16,centralOffset);u16(offset+20,0);
-        cancelled(signal);
-        const sha256=await byteTools.sha256(output);cancelled(signal);
+        check();
+        const sha256=await byteTools.sha256(output);check();
         return {bytes:output,entryCount:entries.length,byteCount:output.length,sha256:sha256,formatVersion:'zip32-store-utf8-v1'};
     }
     return Object.freeze({build:build,pathBytes:pathBytes,limits:limits});
