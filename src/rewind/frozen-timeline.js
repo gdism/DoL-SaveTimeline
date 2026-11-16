@@ -41,6 +41,7 @@ function createFrozenTimelineService(host,isDisposed,isRealtimeBusy){
         const metrics=()=>({metadataAndBodyReads:reads,payloadBytes,verifiedNodes,verifiedContexts,verifiedWindows,elapsedMs:Math.max(0,now()-started),budget:budget?{...budget}:null});
         try{
             const c=views.get(handle);check(c,options?.signal);if(!c)error('OPERATION_INVALID','Owned frozen reader required');budget=copyReconstructionBudget(options?.budget);
+            const frontierWire=options?.recordingFrontierWire;
             function current(){check(c,options?.signal);if(now()-started>budget.maxMs)error('RECONSTRUCTION_BUDGET_EXCEEDED','Whole frozen audit elapsed budget exhausted');}
             function meter(wire){current();if(reads>=budget.maxReads)error('RECONSTRUCTION_BUDGET_EXCEEDED','Whole frozen audit read budget exhausted');if(typeof wire==='string'){if(wire.length>budget.maxPayloadBytes-payloadBytes)error('RECONSTRUCTION_BUDGET_EXCEEDED','Whole frozen audit payload budget exhausted');const length=bytes.bytes(wire).length;if(length>budget.maxPayloadBytes-payloadBytes)error('RECONSTRUCTION_BUDGET_EXCEEDED','Whole frozen audit payload budget exhausted');payloadBytes+=length;}reads++;}
             const maps=c.maps,counts=new Map(),repository=c.auditRepository(meter),opts={budget,signal:options?.signal,traceLimit:0,live:()=>{current();return true;}},requireOk=r=>{if(!r.ok)error(r.code,r.details?.reason||r.code);return r.value;};
@@ -53,7 +54,29 @@ function createFrozenTimelineService(host,isDisposed,isRealtimeBusy){
             for(const n of maps.nodes.values()){current();const b=maps.branches.get(n.branchId),j=maps.jobs.get(n.nodeId);if(!b||n.seq>b.headSeq||j?.phase!=='verified')error('SNAPSHOT_INCOMPLETE','Frozen node exceeds published branch coverage');counts.set(n.branchId,(counts.get(n.branchId)||0)+1);if(n.parentNodeId!==null){const p=maps.nodes.get(n.parentNodeId);if(!p)error('DEPENDENCY_INVALID','Frozen durable ancestor missing');schema.parent(n,p,b);}requireOk(await repository.reconstruct(n.nodeId,opts));verifiedNodes++;}
             for(const r of maps.replayContexts.values()){current();requireOk(await repository.readReplayContext(r.rootNodeId,opts));verifiedContexts++;}
             for(const b of maps.branches.values()){current();if(counts.get(b.branchId)!==b.headSeq)error('DEPENDENCY_INVALID','Frozen branch has a sequence gap');if(b.headNodeId!==null){const n=maps.nodes.get(b.headNodeId);if(!n||n.resultSha256!==b.headResultSha256||b.headSeq>0&&(n.branchId!==b.branchId||n.seq!==b.headSeq))error('DEPENDENCY_INVALID','Frozen branch head differs');requireOk(await repository.readReplayWindow(b.headNodeId,opts));verifiedWindows++;}}
-            current();return ok({...metrics(),allFrozenRecordsVerified:true,cutoffCoverageVerified:false,attachmentComplete:false,stateApplied:false,persistentDataWritten:false,writerAdopted:false});
+            let frontierProof={recordingFrontierCoverageVerified:false};
+            if(frontierWire!==undefined){
+                if(typeof frontierWire!=='string'||frontierWire.length>budget.maxPayloadBytes)error('RECONSTRUCTION_BUDGET_EXCEEDED','Recording frontier input exceeds payload budget');
+                meter(frontierWire);const f=raw.parse(frontierWire);raw.validateNativeTree(f);current();
+                fields(f,['format','cutoffAt','queues','pendingNodes','allOwnedQueuesIncluded','persistentTimelinesIncluded','attachmentComplete','recordingPaused']);
+                if(f.format!=='ab2-recording-frontier-v1'||typeof f.cutoffAt!=='string'||!Number.isFinite(Date.parse(f.cutoffAt))||new Date(f.cutoffAt).toISOString()!==f.cutoffAt||Date.parse(f.cutoffAt)>Date.parse(c.frozenAt)||!Array.isArray(f.queues)||!Number.isSafeInteger(f.pendingNodes)||f.pendingNodes<0||f.allOwnedQueuesIncluded!==true||f.persistentTimelinesIncluded!==false||f.attachmentComplete!==false||f.recordingPaused!==false)error('SNAPSHOT_FORMAT_INVALID','Invalid recording frontier claims or cutoff order');
+                const branchIds=new Set(),pendingIds=new Set();let pendingCount=0,capturedCount=0,laterNodes=0;
+                for(const q of f.queues){
+                    meter();fields(q,['profileId','branchId','writerId','captured','verifiedAtCutoff','initializedAtCutoff','headNodeId','headSeq','pendingNodes','capturing','processing','problemCode']);
+                    for(const key of ['profileId','branchId','writerId'])schema.id(q[key]);
+                    if(branchIds.has(q.branchId)||!Number.isSafeInteger(q.captured)||q.captured<0||!Number.isSafeInteger(q.verifiedAtCutoff)||q.verifiedAtCutoff<0||q.verifiedAtCutoff>q.captured||!Array.isArray(q.pendingNodes)||q.pendingNodes.length!==q.captured-q.verifiedAtCutoff||!['initializedAtCutoff','capturing','processing'].every(k=>typeof q[k]==='boolean')||q.problemCode!==null&&typeof q.problemCode!=='string')error('SNAPSHOT_FORMAT_INVALID','Invalid recording queue frontier');
+                    branchIds.add(q.branchId);capturedCount+=q.captured;const branch=maps.branches.get(q.branchId);
+                    if(!branch||branch.profileId!==q.profileId||branch.writerId!==q.writerId)error('SNAPSHOT_INCOMPLETE','Recording frontier source missing or mismatched');
+                    if(q.captured===0){if(q.headNodeId!==null||q.headSeq!==null)error('SNAPSHOT_FORMAT_INVALID','Empty recording frontier has a capture head');}
+                    else{schema.id(q.headNodeId);const head=maps.nodes.get(q.headNodeId);if(q.headSeq!==q.captured||!head||head.seq!==q.headSeq||head.branchId!==q.branchId||head.profileId!==q.profileId)error('SNAPSHOT_INCOMPLETE','Recording cutoff head missing or mismatched');}
+                    for(let i=0;i<q.pendingNodes.length;i++){meter();const n=q.pendingNodes[i];fields(n,['nodeId','seq']);schema.id(n.nodeId);const row=maps.nodes.get(n.nodeId);if(pendingIds.has(n.nodeId)||n.seq!==q.verifiedAtCutoff+i+1||!row||row.seq!==n.seq||row.branchId!==q.branchId||row.profileId!==q.profileId)error('SNAPSHOT_INCOMPLETE','Captured cutoff node missing, duplicated or mismatched');pendingIds.add(n.nodeId);pendingCount++;}
+                    if(q.pendingNodes.length&&q.pendingNodes.at(-1).nodeId!==q.headNodeId)error('SNAPSHOT_FORMAT_INVALID','Pending frontier does not end at cutoff head');
+                    laterNodes+=Math.max(0,branch.headSeq-q.captured);
+                }
+                if(pendingCount!==f.pendingNodes)error('SNAPSHOT_FORMAT_INVALID','Recording frontier pending total differs');
+                const frontierSha256=await schema.hash(frontierWire);current();frontierProof={recordingFrontierCoverageVerified:true,recordingFrontierSha256:frontierSha256,recordingCutoffAt:f.cutoffAt,recordingQueues:f.queues.length,recordingCaptures:capturedCount,recordingPendingAtCutoff:pendingCount,laterNodesInOwnedBranches:laterNodes,sourceAuthenticated:false,coverageScope:'supplied-owned-producer-frontier'};
+            }
+            current();return ok({...metrics(),...frontierProof,allFrozenRecordsVerified:true,cutoffCoverageVerified:false,attachmentComplete:false,stateApplied:false,persistentDataWritten:false,writerAdopted:false});
         }catch(e){const r=fail(e,'audit-frozen-timeline');Object.assign(r.details,metrics(),{allFrozenRecordsVerified:false,attachmentComplete:false});return r;}
     }
     function release(handle){try{if(disposed||isDisposed())error('MODULE_DISPOSED','Frozen reader disposed');const c=views.get(handle);if(!c)error('OPERATION_INVALID','Owned frozen reader required');views.delete(handle);owned.delete(c);for(const m of Object.values(c.maps))m.clear();c.bySeq.clear();return ok({released:true,persistentDataDeleted:false});}catch(e){return fail(e,'release-frozen-timeline');}}
