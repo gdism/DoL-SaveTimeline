@@ -82,7 +82,8 @@ const exerciseCoreP1 = process.argv.includes('--core-p1') || exerciseMomentCodec
 const exerciseOperationCoordinator = process.argv.includes('--operation-coordinator');
 const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
-const exerciseSessionRestore = process.argv.includes('--session-restore');
+const exerciseNativeSaveRestore = process.argv.includes('--native-save-restore');
+const exerciseSessionRestore = process.argv.includes('--session-restore') || exerciseNativeSaveRestore;
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const exerciseWindowCache = process.argv.includes('--window-cache');
 const exerciseCacheGeneration = process.argv.includes('--cache-generation') || exerciseWindowCache;
@@ -442,7 +443,7 @@ async function check(profile, html) {
             if(report.momentDelta?.status!=='passed')throw Error('Real moment delta checks failed');save();
         }
         if(exerciseSessionRestore){
-            report.stage='session-restore';save();const exercise=require('../tests/browser-session-restore.cjs'),mode=process.argv.includes('--receipt-failure')?'receipt':'flow';
+            report.stage='session-restore';save();const exercise=require(exerciseNativeSaveRestore?'../tests/browser-native-save-restore.cjs':'../tests/browser-session-restore.cjs'),mode=process.argv.includes('--receipt-failure')?'receipt':'flow';
             report.sessionRestore=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(mode)+')');
             if(report.sessionRestore?.status!=='passed')throw Error('Protected session restoration failed');save();
             const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});

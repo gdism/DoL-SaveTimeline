@@ -19,6 +19,11 @@ function createBackupModule(adapter, services, host, options) {
         inspectCoordination: function(){const s=session();return s.ok?s.value.inspect():s;},
         captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session');},
         decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
+        prepareNativeSaveRestore: async function(text,options){
+            if(disposed)return failure('MODULE_DISPOSED','prepare-native-save-restore');
+            const converted=await createNativeSaveSession(host||{}).convert(text,{signal:options?.signal,check:()=>{if(disposed)throw Object.assign(Error('Native restore disposed'),{code:'MODULE_DISPOSED'});}});if(!converted.ok)return converted;
+            const prepared=await recovery().prepareRestore(converted.value.wire,options);return prepared.ok?ok({...prepared.value,targetNativeSha256:converted.value.nativeSha256,nativeHistoryCount:converted.value.historyCount,nativeLoadHooksExecuted:false,migrationsExecuted:false},prepared.warnings):prepared;
+        },
         prepareSessionRestore: function(wire,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','prepare-session-restore')):recovery().prepareRestore(wire,options);},
         applySessionRestore: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-session-restore')):recovery().applyRestore(operationId,options);},
         inspectPendingRecovery: function(){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-pending-recovery')):recovery().pending();},
