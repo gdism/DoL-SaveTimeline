@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,diagnostics,portableVerifier,storedReader,disposed=false;
+    let repository,firstExportState,providerPublication,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
     function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
     function stored(){
         if(storedReader)return storedReader;
@@ -13,6 +13,7 @@ function createBackupServices(host, mode) {
         },{copyBudgets:verifier.copyBudgets,verify:verifier.verify,readNormal:(id,o)=>repo().read(id,o)},readOnly);
     }
     function diagnosticFacts(){const p=host.rewindReadPriority,valid=p==null||p.ok&&p.value?.version===1&&typeof p.value.realtimeBusy==='boolean';return {module:'backup',mode,activeOperations:controllers.size,inFlight:controllers.size>0,preparedExports:exports.size,realtimeBusy:!valid||!!p?.value.realtimeBusy,priorityUnavailable:!valid};}
+    function autoLogs(){return automaticLogs||(automaticLogs=createAutomaticRuntimeLogging(host,logs,'backup'));}
     function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
     const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
     const exports=new Map(),controllers=new Set(),maxExports=4;
@@ -79,6 +80,9 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     const core={
+        enableAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().enable(),
+        configureAutomaticRuntimeLogging:input=>disposed?unavailable('runtime-diagnostics'):autoLogs().configure(input),
+        inspectAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().inspect(),
         configureRuntimeLogBuffer:budget=>disposed?unavailable('runtime-diagnostics'):logs().configureShared(budget),
         enableRuntimeDiagnostics:budget=>disposed?unavailable('runtime-diagnostics'):logs().enable(budget),
         recordRuntimeSnapshot:()=>disposed?unavailable('runtime-diagnostics'):logs().snapshot(),
@@ -135,7 +139,7 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
     const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}

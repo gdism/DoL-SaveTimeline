@@ -9,3 +9,5 @@ window.AutoBackup2Rewind.enableAutomaticTimelineRecording();
 window.AutoBackup2Rewind.enableAutomaticHistoricalExtraction();
 
 window.AutoBackup2Rewind.installRestoreUI();
+
+window.AutoBackup2Rewind.enableAutomaticRuntimeLogging();
