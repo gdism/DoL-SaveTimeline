@@ -278,3 +278,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [历史复用查找100页可调默认与验证](docs/reuse-pages-20261116.md)
 
 - [整链复用验证三限默认](docs/reuse-budget-20261116.md)
+
+- [默认历史后台启动、实际证据与独立包缺口](docs/default-historical-20261116.md)
