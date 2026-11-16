@@ -46,7 +46,8 @@ const exerciseInventoryHistoryExtraction = process.argv.includes('--inventory-hi
 const exerciseHistoryInventoryDiff = process.argv.includes('--history-inventory-diff');
 const exerciseHistoryInventory = process.argv.includes('--history-inventory');
 const exerciseHistoryBatch = process.argv.includes('--history-batch');
-const exerciseSplitModules = process.argv.includes('--split-modules');
+const exerciseReverseSplitModules = process.argv.includes('--split-modules-reverse');
+const exerciseSplitModules = process.argv.includes('--split-modules') || exerciseReverseSplitModules;
 const exerciseBodyCancel = process.argv.includes('--body-cancel');
 const exerciseImplicitHistory = process.argv.includes('--implicit-history') || exerciseBodyCancel || exerciseSplitModules;
 const exerciseAtomicCutoff = process.argv.includes('--atomic-cutoff');
@@ -223,7 +224,7 @@ async function check(profile, html) {
         const name='AutoBackup2-'+profile;
         report.packageSha256=digest(packageBytes);
         const split=exerciseSplitModules&&profile==='rewind-only',packages=[{name,base64:packageBytes.toString('base64')}];
-        if(split){const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));packages.unshift({name:'AutoBackup2-backup-only',base64:extra.toString('base64')});report.splitModules={backupPackageSha256:digest(extra),expectedBackupSourceSha256:digest(fs.readFileSync(path.join(build,'backup-only/script/entry.js')))};}
+        if(split){const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));packages[exerciseReverseSplitModules?'push':'unshift']({name:'AutoBackup2-backup-only',base64:extra.toString('base64')});report.splitModules={requestedOrder:packages.map(p=>p.name),reverseRequested:exerciseReverseSplitModules,backupPackageSha256:digest(extra),expectedBackupSourceSha256:digest(fs.readFileSync(path.join(build,'backup-only/script/entry.js')))};}
         const persistExpression='(async()=>{const c=modUtils.getModLoadController();if((await c.listModIndexDB()).length || (await c.loadHiddenModList()).length)throw Error("Origin not empty");const packages='+JSON.stringify(packages)+';for(const p of packages){const boot=await c.checkModZipFileIndexDB(p.base64);if(boot.name!==p.name)throw Error("Wrong mod package");await c.addModIndexDB(p.name,p.base64);}return (await c.listModIndexDB()).length===packages.length;})()';
         report.stage='persist';save();
         if(!await client.evaluate(persistExpression))throw new Error('Mod write not confirmed');
@@ -238,7 +239,7 @@ async function check(profile, html) {
         const checkExpression='(()=>{const info=modUtils.getModAndFromInfo('+JSON.stringify(name)+');' +
             'return {from:info.from,version:info.mod.version,declaredScripts:info.mod.bootJson.scriptFileList,source:info.mod.cache.scriptFileItems.items,' +
             'backup:window.AutoBackup2Backup?.inspectGame(),rewind:window.AutoBackup2Rewind?.inspectGame(),' +
-            (split?'extra:modUtils.getModAndFromInfo("AutoBackup2-backup-only").mod.cache.scriptFileItems.items,':'')+
+            (split?'extra:modUtils.getModAndFromInfo("AutoBackup2-backup-only").mod.cache.scriptFileItems.items,orderedModules:modUtils.getModListNameNoAlias(),':'')+
             'backupStatus:window.AutoBackup2Backup?.status(),rewindStatus:window.AutoBackup2Rewind?.status()};})()';
         const loaded=await client.evaluate(checkExpression);
         const expectedSource=fs.readFileSync(path.join(build,profile,'script/entry.js')),expectedScript=JSON.parse(fs.readFileSync(path.join(build,profile,'boot.json'),'utf8')).scriptFileList[0];
@@ -246,7 +247,7 @@ async function check(profile, html) {
             JSON.stringify(loaded.declaredScripts)!==JSON.stringify([expectedScript]))throw new Error('Unexpected loaded script list');
         loaded.sourceSha256=digest(loaded.source[0].content);
         delete loaded.source;
-        if(split){report.splitModules.observedExtra=Array.isArray(loaded.extra)?loaded.extra.map(x=>({name:x.name,sha256:digest(x.content),chars:x.content?.length})):typeof loaded.extra;report.splitModules.backupStarted=!!loaded.backup?.ok;save();if(!Array.isArray(loaded.extra)||loaded.extra.length!==1||digest(loaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Split backup source differs');report.splitModules.loadedBackupSourceSha256=digest(loaded.extra[0].content);delete loaded.extra;}
+        if(split){report.splitModules.observedOrder=loaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.observedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Split loader order differs from requested order');report.splitModules.observedExtra=Array.isArray(loaded.extra)?loaded.extra.map(x=>({name:x.name,sha256:digest(x.content),chars:x.content?.length})):typeof loaded.extra;report.splitModules.backupStarted=!!loaded.backup?.ok;save();if(!Array.isArray(loaded.extra)||loaded.extra.length!==1||digest(loaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Split backup source differs');report.splitModules.loadedBackupSourceSha256=digest(loaded.extra[0].content);delete loaded.extra;}
         report.loaded=loaded;save();
         if(loaded.from!=='IndexDB'||loaded.sourceSha256!==digest(expectedSource))throw new Error('Loaded package/source identity mismatch');
         const names=profile==='backup-only'?['backup']:profile==='rewind-only'?['rewind']:['backup','rewind'];
@@ -405,7 +406,7 @@ async function check(profile, html) {
                 await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
                 const reloaded=await client.evaluate(checkExpression);
                 if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
-                if(split){if(!Array.isArray(reloaded.extra)||reloaded.extra.length!==1||digest(reloaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Cold split backup source differs');report.splitModules.newProcessIdentityVerified=true;}
+                if(split){report.splitModules.newProcessObservedOrder=reloaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.newProcessObservedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Cold split loader order changed');if(!Array.isArray(reloaded.extra)||reloaded.extra.length!==1||digest(reloaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Cold split backup source differs');report.splitModules.newProcessIdentityVerified=true;}
                 report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
                 report.stage='timeline-after-process-restart';save();
                 const resumeExpression='('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report[key])+','+JSON.stringify(exerciseTimelineAudit?'audit-import':exerciseStoredArchive?'stored-archive':exerciseImportedRestore?'import-restore':exerciseTimelineImport?'import':exerciseTimelineArchive?'archive':exerciseAttachmentPersistence?'persistence':exerciseWarmRestore?'warm-restore':exerciseWindowCache?'window-cache':exerciseBodyCancel?'body-cancel':exerciseLongerRestore?'longer':exerciseHistoricalScope?'scope':exercisePlayerPreheat?'preheat-ui':exerciseRuntimeJSONL?'jsonl':exerciseLegacyLoad?'legacy-load':exerciseNativeLoadCompatibility?'load-compatibility':exerciseWindowPreheat?'window-preheat':exercisePreheatPriority?'preheat-priority':exerciseConfigurationApply?'apply':exerciseTimelineNavigation?'navigation':exerciseTimelinePreheat?'preheat':exerciseTimelineAdjacent?'adjacent':exerciseAutomaticHistorical?true:exerciseHistoricalPacing?'pacing':exerciseHistoricalSourceReuse?'reuse':exerciseHistoricalSourceProof?'proof':exerciseHistoricalSourceRecords?'records':exercisePeriodicAnchors||exerciseRestoreUI)+')';report[resumeKey]=exerciseHistoricalBackground||exerciseTimelineCatalog||exerciseLongRestore||exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory||exerciseImplicitHistory||exerciseHistoryBatch||exerciseInventoryHistoryExtraction||exerciseRuntimeDiagnostics||exerciseLongChain?await observedProbe(client,resumeExpression,report,resumeKey,exerciseLongRestore||exerciseHealthyLoad?240:180):await client.evaluate(resumeExpression);
