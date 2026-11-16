@@ -1,0 +1,65 @@
+// Read-only admission for the existing selected-content container. No restore or installation.
+function createFullArchiveInspector(host){
+    const raw=createDataTools(host.JSON),bytes=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host),continuity=createContinuityCodec(host);
+    const sha=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v),uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v),error=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+    const exact=(v,keys,optional=[])=>{if(!v||typeof v!=='object'||Array.isArray(v)||keys.some(k=>!Object.hasOwn(v,k))||Object.keys(v).some(k=>!keys.includes(k)&&!optional.includes(k)))error('ARCHIVE_FORMAT_INVALID','Unknown or missing container fields');};
+    const same=(a,b)=>raw.stringify(a)===raw.stringify(b),text=v=>typeof v==='string'&&v.length>0&&v.length<=4096,utc=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+    async function inspect(input,budget,options){try{
+        const descriptors=Object.getOwnPropertyDescriptors(budget||{}),maxMs=descriptors.maxMs?.value,now=()=>host.performance?.now?.()??Date.now(),started=now();
+        const check=()=>{if(options?.signal?.aborted)error('CANCELLED','Container inspection cancelled');options?.check?.();if(typeof host.Engine?.isIdle==='function'&&!host.Engine.isIdle())error('OPERATION_BUSY','Game has priority over container inspection');const priority=host.rewindReadPriority;if(priority!==undefined&&priority!==null){if(!priority.ok||priority.value?.version!==1||typeof priority.value.realtimeBusy!=='boolean')error('PRIORITY_UNAVAILABLE','Known readonly rewind priority protocol required');if(priority.value.realtimeBusy)error('OPERATION_BUSY','Realtime recording has priority over container inspection');}if(Number.isSafeInteger(maxMs)&&now()-started>maxMs)error('ARCHIVE_BUDGET_EXCEEDED','Whole container inspection elapsed budget exceeded');};
+        const parsed=await zip.read(input,budget,{signal:options?.signal,check});check();const files=new Map(parsed.files.map(f=>[f.path,f])),used=new Set(['manifest.json']),decoder=new host.TextDecoder('utf-8',{fatal:true});
+        function json(path,limit){const f=files.get(path);if(!f||f.bytes.length>limit)error('ARCHIVE_FORMAT_INVALID','Required JSON entry missing or too large');try{return raw.parsePlain(decoder.decode(f.bytes),limit);}catch(_){error('ARCHIVE_FORMAT_INVALID','Invalid bounded UTF-8 JSON entry');}}
+        const m=json('manifest.json',8*1024*1024);exact(m,['packageVersion','producerVersion','createdAt','requestId','selection','completion','coverage','continuity','environment','entries','warnings','missingItems']);
+        if(m.packageVersion!==1||!text(m.producerVersion)||!uuid(m.requestId)||!utc(m.createdAt)||!['complete','partial'].includes(m.completion))error('ARCHIVE_FORMAT_INVALID','Unsupported selected-content container');
+        exact(m.coverage,['scope','fullClone']);if(m.coverage.scope!=='selected-content'||m.coverage.fullClone!==false)error('ARCHIVE_FORMAT_INVALID','Container coverage claim unsupported');
+        exact(m.environment,['gameVersion','engineVersion','loaderVersion']);if(Object.values(m.environment).some(v=>!text(v)))error('ARCHIVE_FORMAT_INVALID','Invalid recorded environment');
+        exact(m.selection,['saves','mods']);if(!Array.isArray(m.selection.saves)||!Array.isArray(m.entries)||m.entries.length!==parsed.entryCount-1||!Array.isArray(m.warnings)||!Array.isArray(m.missingItems)||m.missingItems.length>4096)error('ARCHIVE_FORMAT_INVALID','Invalid manifest collections');
+        if(m.completion!==(m.missingItems.length?'partial':'complete'))error('ARCHIVE_FORMAT_INVALID','Missing content contradicts completion');
+        for(const v of m.missingItems){exact(v,['kind','ref','code']);if(![v.kind,v.ref,v.code].every(text))error('ARCHIVE_FORMAT_INVALID','Invalid missing item');}
+        const selection=createFullArchive(host).freeze({requestId:m.requestId,saves:m.selection.saves.map(v=>({...v,text:''})),mods:m.selection.mods,missingPolicy:'stop',continuity:null});
+        if(m.selection.saves.some(v=>Object.hasOwn(v,'text')))error('ARCHIVE_FORMAT_INVALID','Unexpected body in selection');
+        const key=s=>s.kind==='slot'?s.kind+':'+s.slotRef.backend+':'+s.slotRef.kind+':'+s.slotRef.id:s.kind==='implicit'?s.kind+':'+s.backupId:s.kind;
+        const wanted=new Map(selection.saves.map((s,i)=>[key(s),{metadata:m.selection.saves[i],index:i}])),seen=new Set(),ids=new Set(),saves=[],packages=new Map();let modManifest=null,continuityRecord=null;
+        for(const e of m.entries){check();exact(e,['entryId','kind','path','bytes','sha256','formatVersion'],['historyCount','activeIndex','slotRef','backupId','nativeOnly','profileRef','sourceRevision','provenance']);
+            if(!uuid(e.entryId)||ids.has(e.entryId)||!sha(e.sha256)||!Number.isSafeInteger(e.bytes)||e.bytes<0||used.has(e.path))error('ARCHIVE_FORMAT_INVALID','Duplicate or invalid entry binding');ids.add(e.entryId);
+            const f=files.get(e.path);if(!f||f.sha256!==e.sha256||f.bytes.length!==e.bytes)error('HASH_MISMATCH','Declared entry bytes differ');used.add(e.path);
+            if(['current-save','slot-save','implicit-save'].includes(e.kind)){
+                const kind=e.kind.slice(0,-5),expected=(kind==='implicit'?'implicit/':kind==='slot'?'saves/slots/':'saves/current/')+e.entryId+'.save';
+                if(e.path!==expected||e.formatVersion!=='dol-native-save-v1'||Object.hasOwn(e,'provenance'))error('ARCHIVE_FORMAT_INVALID','Save entry path or format differs');
+                const metadata={kind};for(const k of ['slotRef','backupId','nativeOnly','profileRef','sourceRevision'])if(Object.hasOwn(e,k))metadata[k]=e[k];
+                const selected=wanted.get(key(metadata));if(!selected||seen.has(key(metadata))||Object.keys(selected.metadata).length!==Object.keys(metadata).length||Object.keys(metadata).some(k=>!same(metadata[k],selected.metadata[k])))error('ARCHIVE_FORMAT_INVALID','Save selection binding differs');
+                let normal;try{normal=decoder.decode(f.bytes);}catch(_){error('ARCHIVE_FORMAT_INVALID','Native save text is not UTF-8');}const valid=validator.verify(normal);if(!valid.ok)error(valid.code,valid.details?.reason||valid.code);
+                if(e.historyCount!==valid.value.summary.historyCount||e.activeIndex!==valid.value.summary.activeIndex)error('HASH_MISMATCH','Native summary differs');seen.add(key(metadata));saves.push({...metadata,text:normal,entryId:e.entryId,sha256:e.sha256});
+            }else if(e.kind==='mod-package'){
+                exact(e,['entryId','kind','path','bytes','sha256','formatVersion','provenance']);if(e.path!=='mods/packages/'+e.entryId+'.zip'||e.formatVersion!=='zip32-store-utf8-v1'||e.provenance!=='repacked')error('ARCHIVE_FORMAT_INVALID','Unknown mod package binding');packages.set(e.entryId,f);
+            }else if(e.kind==='mod-manifest'){
+                exact(e,['entryId','kind','path','bytes','sha256','formatVersion']);if(modManifest||e.path!=='mods/manifest.json'||e.formatVersion!=='autobackup-mod-manifest-v1')error('ARCHIVE_FORMAT_INVALID','Unknown mod manifest');modManifest=json(e.path,8*1024*1024);
+            }else if(e.kind==='continuity'){
+                exact(e,['entryId','kind','path','bytes','sha256','formatVersion']);if(continuityRecord||e.path!=='state/continuity.json'||e.formatVersion!=='autobackup-continuity-v1')error('ARCHIVE_FORMAT_INVALID','Unknown continuity entry');continuityRecord=continuity.freeze(json(e.path,16384));
+            }else error('ARCHIVE_FORMAT_INVALID','Unsupported selected-content entry kind');
+        }
+        if(used.size!==files.size)error('ARCHIVE_FORMAT_INVALID','Undeclared container files');
+        for(const [k,w] of wanted)if(!seen.has(k)&&!m.missingItems.some(x=>x.kind==='save'&&x.ref===String(w.index)))error('ARCHIVE_FORMAT_INVALID','Selected save missing without a declared failure');
+        exact(m.continuity,['state','path']);if(continuityRecord?m.continuity.state!=='included'||m.continuity.path!=='state/continuity.json':m.continuity.state!=='not-provided'||m.continuity.path!==null)error('ARCHIVE_FORMAT_INVALID','Continuity coverage differs');
+        if(m.selection.mods===null){if(modManifest||packages.size)error('ARCHIVE_FORMAT_INVALID','Unselected mod contents');}
+        else{
+            if(!modManifest)error('ARCHIVE_FORMAT_INVALID','Selected mod manifest absent');const sm=m.selection.mods;exact(sm,['packages','names'],['expectedRevision']);if(typeof sm.packages!=='boolean'||!(sm.names==='all'||Array.isArray(sm.names)&&sm.names.every(text)&&new Set(sm.names).size===sm.names.length))error('ARCHIVE_FORMAT_INVALID','Invalid mod selection');
+            const mm=modManifest;exact(mm,['schemaVersion','loaderVersion','revision','completion','entries','missingItems']);if(mm.schemaVersion!==1||mm.loaderVersion!==m.environment.loaderVersion||!text(mm.loaderVersion)||!sha(mm.revision)||!Array.isArray(mm.entries)||mm.entries.length>2048||!Array.isArray(mm.missingItems)||mm.completion!==(mm.missingItems.length?'partial':'complete'))error('ARCHIVE_FORMAT_INVALID','Unknown mod manifest format');
+            const names=new Set(),entryIds=new Set(),base=[];let included=0;
+            for(let i=0;i<mm.entries.length;i++){check();const e=mm.entries[i];exact(e,['name','version','order','source','metadataStatus','entryId','packageStatus','byteSha256','contentSha256'],['byteCount','packagePath','packageError']);
+                if(!text(e.name)||names.has(e.name)||e.order!==i||!text(e.source)||!uuid(e.entryId)||entryIds.has(e.entryId)||!['available','unavailable'].includes(e.metadataStatus)||e.metadataStatus==='available'&&!text(e.version)||e.metadataStatus==='unavailable'&&e.version!==null||e.contentSha256!==null)error('ARCHIVE_FORMAT_INVALID','Invalid ordered mod metadata');names.add(e.name);entryIds.add(e.entryId);base.push({name:e.name,version:e.version,order:e.order,source:e.source,metadataStatus:e.metadataStatus});
+                const selected=sm.packages&&(sm.names==='all'||sm.names.includes(e.name));if(!selected&&e.packageStatus!=='not-selected'||selected&&!['repacked','unavailable','incompatible-api'].includes(e.packageStatus))error('ARCHIVE_FORMAT_INVALID','Mod selection contradicts package status');
+                if(e.packageStatus==='repacked'){
+                    const f=packages.get(e.entryId);if(!f||e.byteSha256!==f.sha256||e.byteCount!==f.bytes.length||e.packagePath!=='mods/packages/'+e.entryId+'.zip')error('HASH_MISMATCH','Mod manifest package binding differs');
+                    const inner=await zip.read(f.bytes,budget,{signal:options?.signal,check});check();const boot=inner.files.find(f=>f.path==='boot.json');if(!boot||boot.bytes.length>1048576)error('ARCHIVE_FORMAT_INVALID','Mod boot manifest missing');const b=raw.parsePlain(decoder.decode(boot.bytes),1048576);if(b.name!==e.name||b.version!==e.version)error('HASH_MISMATCH','Mod body identity differs');included++;
+                }else if(packages.has(e.entryId)||e.byteSha256!==null||Object.hasOwn(e,'packagePath')||Object.hasOwn(e,'byteCount'))error('ARCHIVE_FORMAT_INVALID','Unexpected unselected mod package');
+                if(e.metadataStatus==='unavailable'&&!mm.missingItems.some(x=>x.kind==='mod-metadata'&&x.name===e.name&&x.order===i)||selected&&e.packageStatus!=='repacked'&&!mm.missingItems.some(x=>x.kind==='mod-package'&&x.name===e.name&&x.order===i&&x.code===e.packageError))error('ARCHIVE_FORMAT_INVALID','Undeclared mod failure');
+            }
+            if(included!==packages.size||Array.isArray(sm.names)&&sm.names.some(n=>!names.has(n))||sm.expectedRevision!==undefined&&sm.expectedRevision!==mm.revision)error('ARCHIVE_FORMAT_INVALID','Mod set differs from selection');
+            if(await bytes.sha256(bytes.bytes(raw.stringify({loaderVersion:mm.loaderVersion,entries:base})))!==mm.revision)error('HASH_MISMATCH','Ordered mod inventory checksum differs');check();
+            for(const v of mm.missingItems)if(!m.missingItems.some(x=>x.kind===v.kind&&x.ref===v.name&&x.code===v.code))error('ARCHIVE_FORMAT_INVALID','Outer manifest omits mod failures');
+        }
+        check();return ok({manifest:m,sha256:parsed.sha256,byteCount:parsed.byteCount,saves,modManifest,continuity:continuityRecord,contentVerified:true,compatibility:{gameVersion:m.environment.gameVersion===host.StartConfig?.version,engineVersion:m.environment.engineVersion===host.engineVersion,loaderVersion:m.environment.loaderVersion===host.modUtils?.version},sourceAuthenticated:false,fullGameClone:false,persistentDataWritten:false,stateApplied:false,settingsApplied:false,modsInstalled:false});
+    }catch(e){return failure(typeof e.code==='string'?e.code:'ARCHIVE_FORMAT_INVALID','inspect-full-archive',{reason:e.message,partialResultReturned:false,persistentDataWritten:false,stateApplied:false,fullGameClone:false});}}
+    return Object.freeze({inspect});
+}

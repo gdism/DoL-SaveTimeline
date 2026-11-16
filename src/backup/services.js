@@ -93,6 +93,7 @@ function createBackupServices(host, mode) {
         removeBatch:(request,options)=>controlled('delete-implicit-batch',options,signal=>repo().removeBatch(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
+        inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
             // Preserve the frozen request guarantee before reading any persistent state.

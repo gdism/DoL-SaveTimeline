@@ -1,5 +1,6 @@
 function resolveGameHost() {
     return {
+        get rewindReadPriority(){const api=window.AutoBackup2Rewind;return api?(typeof api.inspectReadPriority==='function'?api.inspectReadPriority():{ok:false,code:'PRIORITY_UNAVAILABLE'}):null;},
         get location() { return window.location; },
         get ClothesItem() { return typeof ClothesItem === 'undefined' ? window.ClothesItem : ClothesItem; },
         get State() { return typeof State === 'undefined' ? window.SugarCube && window.SugarCube.State : State; },

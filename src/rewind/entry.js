@@ -80,6 +80,7 @@ function createRewindModule(adapter,host,options) {
     }
     const apiForRestoreUI=Object.freeze({
         version: '0.1.0-m0',
+        inspectReadPriority: function(){return disposed?failure('MODULE_DISPOSED','inspect-read-priority'):ok({version:1,realtimeBusy:!!recorder?.hasPendingWork()});},
         status: function () {
             return ok({ module: 'rewind', phase: disposed ? 'disposed' : 'p3-default-recording-with-source-controller', implemented: ['capability-inspection','explicit-single-moment-codec','complete-session-snapshot','explicit-protected-session-restore','pure-native-moment-delta','explicit-timeline-source-and-capture','verified-timeline-storage','explicitly-started-automatic-native-step-recording','protected-native-entry-restore','verified-restored-fork','explicit-finite-history-entry-extraction','explicit-native-boundary-recording-start','owned-native-navigation-fork','unpublished-parent-dependency','explicitly-activated-source-controller','default-event-driven-native-recording','owned-queue-diagnostics-and-explicit-retry','retained-historical-window','explicit-native-save-history-source','revision-bound-native-slot-history-source','optional-verified-implicit-backup-history-source','explicit-finite-historical-source-batches'] });
         },

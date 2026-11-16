@@ -266,3 +266,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - 2026-11-16：[自动历史提取已确认配置组归一](docs/historical-default-group-20261116.md)。
 
 - 2026-11-16：[共用受限ZIP只读读取](docs/shared-zip-read-20261116.md)。
+
+- 2026-11-16：[共用所选内容容器只读导入检查](docs/full-archive-inspection-20261116.md)。
