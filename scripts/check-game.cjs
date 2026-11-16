@@ -908,6 +908,7 @@ async function check(profile, html) {
             if(!await client.evaluate('!document.getElementById("ab2-backup-ui") && AutoBackup2Backup.status().value.phase==="disposed"'))throw new Error('UI dispose left controls mounted');
             report.uiDisposed=true;save();
         }
+        if(process.argv.includes('--runtime-configuration')){const exercise=require('../tests/browser-runtime-configuration.cjs');report.stage='runtime-configuration';report.runtimeConfiguration=await client.evaluate('('+exercise.toString()+')()');if(report.runtimeConfiguration.status!=='passed')throw Error('Runtime settings proof failed');save();}
         if(process.argv.includes('--automatic-runtime-log')){const exercise=require('../tests/browser-automatic-runtime-log.cjs');report.stage='automatic-runtime-log';report.automaticRuntimeLog=await observedProbe(client,'('+exercise.toString()+')()',report,'automaticRuntimeLog',180);if(report.automaticRuntimeLog.status!=='passed')throw Error('Default logging proof failed');save();
                 const restartKey='automaticRuntimeLogRestart';report.stage='automatic-log-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
                 try{await client.send('Browser.close');}catch(_){}client.close();client=null;

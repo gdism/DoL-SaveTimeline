@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
+    let repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
     function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
     function stored(){
         if(storedReader)return storedReader;
@@ -80,6 +80,7 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     const core={
+        captureRuntimeConfiguration:options=>disposed?Promise.resolve(unavailable('runtime-configuration')):(runtimeConfiguration||(runtimeConfiguration=createRuntimeConfigurationCapture(host,'backup',()=>{const a=autoLogs().inspect().value;return {logging:{...logs().configuration(),automatic:a.enabled,intervalMs:a.intervalMs},rewind:null};},()=>disposed))).capture(options),
         enableAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().enable(),
         configureAutomaticRuntimeLogging:input=>disposed?unavailable('runtime-diagnostics'):autoLogs().configure(input),
         inspectAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().inspect(),

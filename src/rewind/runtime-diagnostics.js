@@ -33,6 +33,7 @@ function createRuntimeDiagnostics(host,getFacts,providedStore,moduleName="rewind
         }catch(e){q.problem=error(e.code||'LOG_EVENT_INVALID',e.message);return q.problem;}
     }
     function enable(budget){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{const b=bounds(budget);buffer();if(busy||q.pending.length>b.maxEvents||q.pendingBytes>b.maxBytes)return error('OPERATION_BUSY','New diagnostic bounds cannot discard pending events');q.config=b;q.followShared=false;return record('enabled',{parameters:copy(b)});}catch(e){return error(e.code||'REQUEST_INVALID',e.message);}}
+    function configuration(){const total=buffer().inspect();return {enabled:!!q.config,sharedLimits:{...total.parameters},localLimits:q.config?copy(q.config):null,usesSharedLimits:!!q.followShared};}
     function enableDefault(){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{buffer();q.config={...shared.inspect().parameters};q.followShared=true;return record('enabled',{parameters:{...q.config},shared:true,automatic:true});}catch(e){return error(e.code||'LOG_ENABLE_FAILED',e.message);}}
     function queueGap(){if(q.rejected<=q.reported)return false;const total=q.rejected,r=record('log-details-missing',{from:q.reported+1,through:total,count:total-q.reported},true);if(r.ok){q.reported=total;return true;}return false;}
     function snapshot(){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{return record('snapshot',getFacts());}catch(e){return error('LOG_SNAPSHOT_FAILED',e.message);}}
@@ -56,7 +57,7 @@ function createRuntimeDiagnostics(host,getFacts,providedStore,moduleName="rewind
         }catch(e){return error(e.code||'LOG_PREPARE_FAILED',e.message);}
         finally{if(controller){preparations.delete(controller);options?.signal?.removeEventListener('abort',forward);preparing=false;}}
     }
-    return Object.freeze({enable,enableDefault,setAutomatic:enabled=>{q.automatic=!!enabled;},configureShared,record,snapshot,inspect,flush,page,prepare,dispose:function(){disposed=true;for(const c of preparations)c.abort();shared?.detach(moduleName,owner);}});
+    return Object.freeze({enable,configuration,enableDefault,setAutomatic:enabled=>{q.automatic=!!enabled;},configureShared,record,snapshot,inspect,flush,page,prepare,dispose:function(){disposed=true;for(const c of preparations)c.abort();shared?.detach(moduleName,owner);}});
 }
 
 // Event-driven readiness; one delayed attempt per module, with the pool serializing writes.

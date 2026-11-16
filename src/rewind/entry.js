@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let exportPublication,automaticLogs;
+    let exportPublication,automaticLogs,runtimeConfiguration;
     let disposed = false,timelinePolicy=defaultTimelinePolicy(),timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
@@ -91,6 +91,7 @@ function createRewindModule(adapter,host,options) {
         clearTimelineCache:()=>disposed?failure('MODULE_DISPOSED','timeline-cache'):ok(timeline().clearCache()),
         configureTimelinePolicy:configureTimelinePolicy,
         inspectTimelinePolicy:inspectTimelinePolicy,
+        captureRuntimeConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','runtime-configuration')):(runtimeConfiguration||(runtimeConfiguration=createRuntimeConfigurationCapture(host,'rewind',()=>{const a=autoLogs().inspect().value,h=automaticHistorical().inspect().value;return {logging:{...runtimeDiagnostics().configuration(),automatic:a.enabled,intervalMs:a.intervalMs},rewind:{historical:{historicalDelayMs:historicalPacing().inspect().value.delayMs,automaticHistoricalParameters:h.parameters},timelinePolicy:copyTimelinePolicy(timelinePolicy),verifiedCache:timelineService?timelineService.inspectCache().limits:null,automaticRecording:!!startupService?.inspect().value?.enabled,automaticHistorical:!!h.enabled}};},()=>disposed))).capture(options),
         enableAutomaticRuntimeLogging:()=>disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):autoLogs().enable(),
         configureAutomaticRuntimeLogging:input=>disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):autoLogs().configure(input),
         inspectAutomaticRuntimeLogging:()=>disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):autoLogs().inspect(),
