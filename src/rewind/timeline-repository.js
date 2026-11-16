@@ -16,13 +16,13 @@ function copyHistoricalSourceSelection(host,input){
 function copyReconstructionBudget(value){
     const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxReads','maxPayloadBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite reconstruction budget required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxReads<1||b.maxReads>1000000||b.maxPayloadBytes<1||b.maxPayloadBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Reconstruction budget outside finite experiment range'),{code:'REQUEST_INVALID'});return b;
 }
-// Explicit policy only: no interval or reconstruction limits are inferred.
+// Confirmed anchor interval is independent of unconfirmed reconstruction limits.
 function copyTimelinePolicy(value){
     if(value===null)return null;
     const d=Object.getOwnPropertyDescriptors(value||{}),keys=['everySteps','reconstructionBudget'];
-    if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set)||!Number.isSafeInteger(d.everySteps.value)||d.everySteps.value<1||d.everySteps.value>10000)throw Object.assign(Error('Explicit anchor interval and reconstruction budget required'),{code:'REQUEST_INVALID'});
-    const budget=copyReconstructionBudget(d.reconstructionBudget.value);
-    if(budget.maxReads<2*d.everySteps.value+1)throw Object.assign(Error('Read budget cannot cover one full anchor interval on an unbranched path'),{code:'REQUEST_INVALID'});
+    if(Reflect.ownKeys(d).length!==2||keys.some(k=>!d[k]||d[k].get||d[k].set)||!Number.isSafeInteger(d.everySteps.value)||d.everySteps.value<1||d.everySteps.value>10000)throw Object.assign(Error('Explicit anchor interval and a budget or null required'),{code:'REQUEST_INVALID'});
+    const budget=d.reconstructionBudget.value===null?null:copyReconstructionBudget(d.reconstructionBudget.value);
+    if(budget&&budget.maxReads<2*d.everySteps.value+1)throw Object.assign(Error('Read budget cannot cover one full anchor interval on an unbranched path'),{code:'REQUEST_INVALID'});
     return {everySteps:d.everySteps.value,reconstructionBudget:budget};
 }
 function decideTimelineAnchor(policy,state,ordinal,root,explicit){

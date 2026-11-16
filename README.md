@@ -258,3 +258,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - 2026-11-16：[原生保存与附件20项接续检查点](docs/continuation-20261116-native-attachments.md)，产品34df27d，630项回归，五小时90%已用停止新增；第一版未完成。
 
 - 2026-11-16：[正常隐式条目与冻结附件完成状态协调](docs/normal-timeline-completion-20261116.md)。
+
+- 2026-11-16：[每8步完整锚点的可调默认值](docs/default-anchors-20261116.md)。

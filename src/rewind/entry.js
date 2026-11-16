@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let disposed = false,timelinePolicy=null,timelinePolicyGeneration=0;
+    let disposed = false,timelinePolicy={everySteps:8,reconstructionBudget:null},timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
     const replayContextCodec=host?createReplayContextCodec(host):null;
@@ -68,7 +68,7 @@ function createRewindModule(adapter,host,options) {
         if(disposed)return failure('MODULE_DISPOSED','timeline-cache');
         try{if(!host?.Engine?.isIdle?.())return failure('ENGINE_NOT_IDLE','timeline-cache');const acquired=session();if(!acquired.ok)return acquired;const state=acquired.value.inspect();if(!state.ok)return state;if(state.value.activeMutation||state.value.recoveryPending)return failure(state.value.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','timeline-cache');const configured=timeline().configureCache(value);diagnosticEvent('timeline-cache-changed',configured);return ok(configured);}catch(e){return failure(e.code||'REQUEST_INVALID','timeline-cache',{reason:e.message});}
     }
-    function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:false,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
+    function inspectTimelinePolicy(){return disposed?failure('MODULE_DISPOSED','timeline-policy'):ok({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration,defaultEnabled:true,defaultPolicy:{everySteps:8,reconstructionBudget:null},reconstructionBudgetConfirmed:!!timelinePolicy?.reconstructionBudget,scope:'Future captures and public node reads only; window total and commit budgets remain separate'});}
     function configureTimelinePolicy(value){
         if(disposed)return failure('MODULE_DISPOSED','timeline-policy');
         try{
@@ -145,7 +145,7 @@ function createRewindModule(adapter,host,options) {
         verifyNormalTimelineAttachment: function(wire,normalText,budgets,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','verify-normal-timeline-attachment')):timelineOperationAudit.run('verifyNormalTimelineAttachment',()=>timelineAttachments().verify(wire,normalText,budgets,options));},
         captureTimelineAttachmentCutoff: function(snapshotBudget,frontierBudget,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','capture-timeline-attachment-cutoff')):timelineOperationAudit.run('captureTimelineAttachmentCutoff',()=>timelineSnapshots().captureCutoff(snapshotBudget,frontierBudget,options));},
         captureTimelineTableSnapshot: function(budget,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','capture-timeline-table-snapshot')):timelineOperationAudit.run('captureTimelineTableSnapshot',()=>timelineSnapshots().capture(budget,options));},
-        readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?timelinePolicy?.reconstructionBudget:options.budget}));},
+        readTimelineNode: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-node')):timeline().reconstruct(nodeId,Object.assign({},options,{budget:options?.budget===undefined?(timelinePolicy?.reconstructionBudget??undefined):options.budget}));},
         readTimelineReplayContext: function(rootNodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-timeline-replay-context')):timeline().readReplayContext(rootNodeId,options);},
         readTimelineReplayWindow: function(nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-native-replay-window')):timeline().readReplayWindow(nodeId,options);},
         prepareTimelineRestore: prepareTimelineRestore,
