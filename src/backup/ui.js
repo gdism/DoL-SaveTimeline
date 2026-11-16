@@ -3,7 +3,7 @@ function installBackupUI(host, api) {
     if (!doc?.createElement) return { dispose: function () {} };
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative;
-    let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager;
+    let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore;
     let inventory = [], notices = [];
     function element(tag, text, parent) {
         const node = doc.createElement(tag); if (text !== undefined) node.textContent = text;
@@ -243,8 +243,9 @@ function installBackupUI(host, api) {
         listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); open(false); } });
         render();
         manager = installImplicitManager(host, api, root);
+        nativeRestore = installNativeRestoreUI(host, api, root);
     }
     mount();
     if (host.jQuery) { const target = host.jQuery(doc), event = ':storyready.ab2BackupUI'; target.on(event, mount); cleanup.push(() => target.off(event, mount)); }
-    return { dispose: function () { disposed = true; ++generation; controller?.abort(); manager?.dispose(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
+    return { dispose: function () { disposed = true; ++generation; controller?.abort(); manager?.dispose(); nativeRestore?.dispose(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
 }
