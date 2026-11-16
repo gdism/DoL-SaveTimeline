@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {webcrypto}=require('node:crypto');
 function setup(count=3){
     const c=vm.createContext({testCrypto:webcrypto,TestAbortController:AbortController});
-    for(const file of ['src/shared/result.js','src/shared/data.js','src/backup/record-content.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
+    for(const file of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/record-content.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
     vm.runInContext(`var host={JSON,AbortController:TestAbortController},fault={},enumerations=0,queries=0,reads=0,captures=0,current='current-before-await';
         function row(){return {backupId:testCrypto.randomUUID(),recordSha256:'a'.repeat(64),payloadSha256:'b'.repeat(64),revision:1,status:'ready',profileRef:null};}
         var library=Array.from({length:${count}},row),slots=[{slotRef:{backend:'idb',kind:'manual',id:'1'},revision:'c'.repeat(64),status:'readable'},
@@ -109,4 +109,20 @@ test('implicit reads receive owned cancellation and an empty library returns an 
     const empty=await setup(0).run('collector.collect({includeCurrent:false,includeImplicitRecords:true})');assert.equal(empty.ok,true);assert.equal(empty.value.implicitRecords.length,0);
     const e=setup(1);completeMetadata(e);const r=await e.run(`(async()=>{const controller=new TestAbortController();api.readImplicit=async(id,options)=>{if(!options?.signal)throw Error('Signal missing');controller.abort();return failure('CANCELLED','fixture');};return collector.collect({includeCurrent:false,includeImplicitRecords:true},{signal:controller.signal});})()`);
     assert.equal(r.code,'CANCELLED');assert.equal(r.value,undefined);
+});
+
+function attachmentSetup(e){completeMetadata(e);e.run(`
+var storedReads=0,storedBudgets=[];library[0].attachmentState='stored-verified';
+createPortableTimelineVerifier=()=>({copyBudgets:b=>{if(!b||!b.envelope)throw Object.assign(Error('Explicit attachment budget required'),{code:'REQUEST_INVALID'});return JSON.parse(JSON.stringify(b));},dispose(){}});
+api.readStoredTimelineAttachment=async(s,b,o)=>{storedReads++;storedBudgets.push(b.envelope.maxChars);fault.onStored?.(o.signal);if(fault.missingStored)return failure('ATTACHMENT_UNAVAILABLE','fixture');return ok({wire:'owned-frozen-chain',storedPreparedChainVerified:!fault.unverified,immutable:true,record:{schemaVersion:1,backupId:s.backupId,normalPayloadSha256:s.payloadSha256,wireSha256:'a'.repeat(64),wireChars:18,storedAt:'2026-11-17T00:00:00.000Z'},recordSha256:'b'.repeat(64)});};
+`);}
+test('explicit stored collection preserves old wire metadata and all normal records without recapturing a chain',async()=>{
+    const e=setup(3);attachmentSetup(e);const r=await e.run(`(async()=>{var requested={includeCurrent:false,includeStoredAttachments:true,attachmentBudgets:{envelope:{maxChars:100}}};fault.onEnumerate=()=>{requested.attachmentBudgets.envelope.maxChars=1;};const result=await collector.collect(requested);return {result,storedReads,storedBudgets,frozen:Object.isFrozen(result.value.timelineAttachments[0].storedRecord)&&Object.isFrozen(result.value.timelineAttachments[0].budgets.envelope)};})()`);
+    assert.equal(r.result.ok,true,JSON.stringify(r));assert.equal(r.result.value.nativeOnly,false);assert.equal(r.result.value.implicitRecords.length,3);assert.equal(r.result.value.timelineAttachments.length,1);assert.equal(r.result.value.saves.filter(s=>s.nativeOnly===false).length,1);assert.equal(r.result.value.timelineAttachments[0].wire,'owned-frozen-chain');assert.equal(r.storedReads,1);assert.equal(r.storedBudgets[0],100);assert.equal(r.frozen,true);assert.equal(r.result.warnings.some(w=>w.code==='CHAIN_ATTACHMENT_NOT_INCLUDED'),false);
+});
+test('missing corrupt unverified or cancelled stored content cannot become a successful native-only fallback',async()=>{
+    for(const mode of ['missingStored','unverified','cancel','changed']){const e=setup(1);attachmentSetup(e);e.run('fault.'+(mode==='cancel'||mode==='changed'?'onStored=()=>{}':mode+'=true'));const r=await e.run(`(async()=>{const ac=new TestAbortController();${mode==='cancel'?'fault.onStored=()=>ac.abort();':mode==='changed'?"fault.onStored=()=>{library[0].revision++;};":''}return collector.collect({includeCurrent:false,includeStoredAttachments:true,attachmentBudgets:{envelope:{maxChars:100}}},{signal:ac.signal});})()`);assert.equal(r.ok,false,mode);assert.equal(r.value,undefined,mode);}
+});
+test('stored attachment collection requires explicit budgets before capturing current and absent attachments need no read',async()=>{
+    const e=setup(1);attachmentSetup(e);const r=await e.run(`(async()=>{const invalid=await collector.collect({includeCurrent:true,includeStoredAttachments:true});library[0].attachmentState='absent';const empty=await collector.collect({includeCurrent:false,includeStoredAttachments:true,attachmentBudgets:{envelope:{maxChars:100}}});return {invalid,empty,captures,storedReads};})()`);assert.equal(r.invalid.code,'REQUEST_INVALID');assert.equal(r.captures,0);assert.equal(r.empty.ok,true);assert.equal(r.empty.value.timelineAttachments.length,0);assert.equal(r.empty.value.implicitRecords.length,1);assert.equal(r.storedReads,0);
 });
