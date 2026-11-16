@@ -1,4 +1,4 @@
-// Target-owned isolated checks, using the selected Paisley 6.1 CDP transport.
+// Target-owned isolated checks, using the explicitly selected DoL Dev Tools CDP transport.
 // Only a new browser profile + randomized localhost origin; no real player profile.
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const { spawn } = require('node:child_process');
@@ -69,7 +69,8 @@ const exerciseManual = process.argv.includes('--manual');
 const exerciseQuery = process.argv.includes('--query');
 const exerciseFirstExportState = process.argv.includes('--first-export-state');
 const exerciseAllNativeUI = process.argv.includes('--all-native-ui');
-const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI;
+const exerciseAllNativeRecords = process.argv.includes('--all-native-records');
+const exerciseAllNative = process.argv.includes('--all-native') || exerciseAllNativeUI || exerciseAllNativeRecords;
 const exerciseDelete = process.argv.includes('--delete-single');
 const exerciseDeleteBatchUI = process.argv.includes('--delete-batch-ui');
 const exerciseDeleteBatch = process.argv.includes('--delete-batch') || exerciseDeleteBatchUI;
@@ -619,19 +620,21 @@ async function check(profile, html) {
             report.stage='owned-all-native';save();const exercise=require('../tests/browser-all-native.cjs');report.allNativeSeed=[];
             const total=exerciseAllNativeUI?511:105;
             for(let batch=0;batch<Math.ceil(total/20);batch++){report.allNativeSeed.push(await client.evaluate('('+exercise.toString()+')('+JSON.stringify('seed')+','+batch+','+JSON.stringify(profile)+','+total+')'));save();}
-            const result=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('collect')+',null,'+JSON.stringify(profile)+')');
+            const result=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('collect')+',null,'+JSON.stringify(profile)+','+total+','+exerciseAllNativeRecords+')');
             if(result?.status!=='passed')throw Error('All-native checks failed');
             const disk=Buffer.from(result.archiveBytes);delete result.archiveBytes;
             fs.writeFileSync(path.join(folder,'all-native.zip'),disk,{flag:'wx'});
             if(digest(disk)!==result.archiveSha256)throw Error('All-native ZIP hash mismatch');
             const Parser=require('../tests/jszip-fixture.cjs'),zip=await Parser.loadAsync(disk,{checkCRC32:true});
             const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
-            if(manifest.completion!=='complete'||manifest.coverage.fullClone!==false||manifest.entries.length!==total+4)throw Error('All-native ZIP coverage mismatch');
+            if(manifest.completion!=='complete'||manifest.coverage.fullClone!==false||manifest.entries.length!==total+4+(exerciseAllNativeRecords?total:0))throw Error('All-native ZIP coverage mismatch');
+            if(exerciseAllNativeRecords&&(manifest.packageVersion!==5||manifest.implicitRecords.entries.length!==total))throw Error('Collected metadata selection incomplete');
             const actual=Object.keys(zip.files).filter(name=>!zip.files[name].dir).sort();
             if(JSON.stringify(actual)!==JSON.stringify(['manifest.json',...manifest.entries.map(entry=>entry.path)].sort()))throw Error('All-native ZIP content mismatch');
             for(const entry of manifest.entries){
                 const bytes=await zip.file(entry.path).async('nodebuffer');
                 if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw Error('All-native entry hash mismatch');
+                if(entry.kind==='implicit-record'){const record=JSON.parse(bytes.toString('utf8'));if(record.backupId===result.pinnedRecord.backupId&&JSON.stringify(record)!==JSON.stringify(result.pinnedRecord))throw Error('Independent pinned metadata differs');continue;}
                 const native=JSON.parse(require('../tests/private/lz.cjs').decompressFromBase64(bytes.toString('utf8')));
                 if(entry.kind==='current-save'){
                     if(native.state.history.length!==125||native.state.history[124].variables.value!==124)throw Error('All-native current lost full frozen history');

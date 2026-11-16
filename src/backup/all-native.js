@@ -13,13 +13,16 @@ function createAllNativeCollector(host, api) {
         let controller,forward;
         try{
             const input=data.parsePlain(data.stringify(data.nativeData(policy)),4096);
-            if(!input||Array.isArray(input)||Object.keys(input).length!==1||typeof input.includeCurrent!=='boolean')issue('REQUEST_INVALID','Explicit includeCurrent boolean required');
+            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeImplicitRecords'].includes(k))||typeof input.includeCurrent!=='boolean'||
+                    Object.hasOwn(input,'includeImplicitRecords')&&typeof input.includeImplicitRecords!=='boolean')issue('REQUEST_INVALID','Explicit includeCurrent and optional includeImplicitRecords booleans required');
             if(!host.AbortController)issue('ENGINE_UNSUPPORTED','Cancellation unavailable');
             controller=new host.AbortController();active=controller;
             forward=()=>controller.abort();options?.signal?.addEventListener('abort',forward,{once:true});
             if(options?.signal?.aborted)controller.abort();const signal=controller.signal;
             check(signal);
-            const saves=[],warnings=[];let chars=0;
+            const saves=[],warnings=[],implicitRecords=[];let chars=0;
+            const recordCodec=input.includeImplicitRecords?createArchiveImplicitRecord(host):null;
+            function freezeTree(value){if(value&&typeof value==='object'){Object.values(value).forEach(freezeTree);Object.freeze(value);}return value;}
             function retain(save){
                 if(typeof save.text!=='string')issue('SOURCE_READ_FAILED','Normal-save text missing');
                 if(save.text.length>8*1024*1024||chars+save.text.length>64*1024*1024||saves.length>=4093)issue('ARCHIVE_LIMIT','Normal-save collection exceeds current archive capacity');
@@ -77,17 +80,20 @@ function createAllNativeCollector(host, api) {
                 warnings.push(...(result.warnings||[]));options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
             }
             for(const item of initial.implicit){
-                const result=await api.readImplicit(item.backupId);check(signal);const source=value(result),record=source.record;
+                const result=await api.readImplicit(item.backupId,{signal:signal});check(signal);const source=value(result),record=source.record;
                 if(!record||record.backupId!==item.backupId||record.recordSha256!==item.recordSha256||record.payloadSha256!==item.payloadSha256||
                         record.revision!==item.revision||record.status!==item.status)issue('SOURCE_CHANGED','Implicit source changed during collection');
                 retain({kind:'implicit',text:source.text,backupId:item.backupId,nativeOnly:true,sourceRevision:item.payloadSha256,
                     profileRef:record.profileRef?{profileId:record.profileRef.profileId}:null});
+                // readImplicit has already verified the original repository record/body. Preserve
+                // that exact record, detached from the provider, rather than reconstructing metadata.
+                if(recordCodec)implicitRecords.push(freezeTree({backupId:item.backupId,record:recordCodec.freeze(record)}));
                 if(item.status==='pending-attachment'||record.attachmentState==='stored-verified')warnings.push({code:'CHAIN_ATTACHMENT_NOT_INCLUDED',backupId:item.backupId});
                 warnings.push(...(result.warnings||[]));options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
             }
             const final=await scan();check(signal);
             if(data.stringify(initial)!==data.stringify(final))issue('SOURCE_CHANGED','Normal-save source inventory changed; collect again explicitly');
-            return ok({scope:'all-native-saves',saves:Object.freeze(saves),counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
+            return ok({scope:'all-native-saves',saves:Object.freeze(saves),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
                 consistency:'bookend-checked',nativeOnly:true},warnings);
         }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}

@@ -1,5 +1,5 @@
 // New check-game profile only: native-slot fixtures plus a synthetic 125-moment current source.
-module.exports=async function exerciseAllNative(phase,batch,mode,total=105){
+module.exports=async function exerciseAllNative(phase,batch,mode,total=105,includeRecords=false){
     const api=window.AutoBackup2Backup,sc=window.SugarCube,stringify=JSON._real_stringify.bind(JSON);
     const ensure=(value,reason)=>{if(!value)throw Error(reason);};
     const signature=()=>stringify({history:sc.State.history,variables:sc.State.variables,index:sc.State.activeIndex,qc:sc.State.qc,seed:sc.State.prng.seed,pull:sc.State.prng.pull});
@@ -66,7 +66,9 @@ module.exports=async function exerciseAllNative(phase,batch,mode,total=105){
     ensure(phase==='collect','Unknown all-native phase');
     ensure(f.ids.length===f.total,'Owned multi-page seed incomplete');
     const pre=new AbortController();pre.abort();ensure((await api.collectAllNativeSaves({includeCurrent:true},{signal:pre.signal})).code==='CANCELLED','Aborted collector captured');
-    const pending=api.collectAllNativeSaves({includeCurrent:true});
+    let pinned;
+    if(includeRecords){const before=await api.readImplicit(f.ids[0]);ensure(before.ok,'Normal record unavailable before pin');const pin=await api.setImplicitPinned({backupId:before.value.record.backupId,expectedRevision:before.value.record.revision,pinned:true});ensure(pin.ok,'Owned metadata pin failed: '+stringify(pin));pinned=(await api.readImplicit(f.ids[0])).value.record;}
+    const pending=api.collectAllNativeSaves({includeCurrent:true,...(includeRecords?{includeImplicitRecords:true}:{})});
     sc.State.history[124].variables.value=98765;sc.State.variables.value=98765;const afterMutation=signature();
     const collected=await pending;ensure(collected.ok,'Real all-native collection failed: '+stringify(collected));
     ensure(collected.value.counts.current===1&&collected.value.counts.slots===3&&collected.value.counts.implicit===f.total&&collected.value.saves.length===f.total+4,'Whole native source collection was truncated');
@@ -74,11 +76,13 @@ module.exports=async function exerciseAllNative(phase,batch,mode,total=105){
     ensure(native.state.history.length===125&&native.state.history[124].variables.value===124,'Current source was truncated or recaptured after an await');
     ensure(new Set(collected.value.saves.filter(save=>save.kind==='implicit').map(save=>save.backupId)).size===f.total,'All-native implicit sources duplicated');
     if(mode==='combined')ensure(collected.warnings.some(w=>w.code==='CHAIN_ATTACHMENT_NOT_INCLUDED'),'Combined source was falsely reported as complete with chain');
+    if(includeRecords){ensure(collected.value.implicitRecords.length===f.total&&collected.value.implicitRecords.every(v=>Object.isFrozen(v)&&Object.isFrozen(v.record)),'Exact metadata not frozen/complete');ensure(stringify(collected.value.implicitRecords.find(v=>v.backupId===pinned.backupId).record)===stringify(pinned),'Pinned metadata was reconstructed or changed');}
     const originalUrl=URL.createObjectURL;let blob,prepared,archiveBytes;
     try{
         URL.createObjectURL=function(value){blob=value;return originalUrl.call(this,value);};
-        prepared=await api.prepareFullExport({requestId:crypto.randomUUID(),saves:collected.value.saves,mods:null,missingPolicy:'stop'});
+        prepared=await api.prepareFullExport({requestId:crypto.randomUUID(),saves:collected.value.saves,...(includeRecords?{implicitRecords:collected.value.implicitRecords}:{}),mods:null,missingPolicy:'stop'});
         ensure(prepared.ok&&blob,'All-native archive failed');archiveBytes=Array.from(new Uint8Array(await blob.arrayBuffer()));
+        if(includeRecords){const inspected=await api.inspectFullArchive(Uint8Array.from(archiveBytes),{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:60000});ensure(inspected.ok&&inspected.value.implicitRecords.length===f.total,'Collected v5 cannot be inspected');ensure(stringify(inspected.value.implicitRecords.find(v=>v.record.backupId===pinned.backupId).record)===stringify(pinned),'ZIP lost latest metadata');}
     }finally{URL.createObjectURL=originalUrl;if(prepared?.ok)api.releaseExport(prepared.value.handle);}
     const legacy=sc.storage.get('saves');let changed=false;
     try{
@@ -92,5 +96,5 @@ module.exports=async function exerciseAllNative(phase,batch,mode,total=105){
     ensure(signature()===afterMutation&&await nativeSlots()===f.beforeSlots&&f.onSave===0&&f.onLoad===0,'All-native collector changed game/slots or called native save/load hooks');
     return {status:'passed',counts:collected.value.counts,currentHistoryCount:125,frozenBeforeAwait:true,allImplicitUnique:true,
         bookendChangeRejected:true,cancellationVerified:true,slotsUnchanged:true,gameUnchanged:true,nativeCallbacks:0,
-        pendingChainExplicit:mode==='combined',archiveBytes:archiveBytes,archiveSha256:prepared.value.sha256};
+        pendingChainExplicit:mode==='combined',...(includeRecords?{implicitRecords:f.total,pinnedRecord:pinned}:{}),archiveBytes:archiveBytes,archiveSha256:prepared.value.sha256};
 };

@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {webcrypto}=require('node:crypto');
 function setup(count=3){
     const c=vm.createContext({testCrypto:webcrypto,TestAbortController:AbortController});
-    for(const file of ['src/shared/result.js','src/shared/data.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
+    for(const file of ['src/shared/result.js','src/shared/data.js','src/backup/record-content.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
     vm.runInContext(`var host={JSON,AbortController:TestAbortController},fault={},enumerations=0,queries=0,reads=0,captures=0,current='current-before-await';
         function row(){return {backupId:testCrypto.randomUUID(),recordSha256:'a'.repeat(64),payloadSha256:'b'.repeat(64),revision:1,status:'ready',profileRef:null};}
         var library=Array.from({length:${count}},row),slots=[{slotRef:{backend:'idb',kind:'manual',id:'1'},revision:'c'.repeat(64),status:'readable'},
@@ -90,4 +90,23 @@ test('completed sidecars are still explicitly omitted from native-only collectio
     const e=setup(1),r=await e.run(`(async()=>{library[0].attachmentState='stored-verified';return await collector.collect({includeCurrent:false});})()`);
     assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.nativeOnly,true);
     assert.equal(r.warnings.some(w=>w.code==='CHAIN_ATTACHMENT_NOT_INCLUDED'),true);
+});
+
+function completeMetadata(e){e.run(`library=library.map((r,i)=>({...r,schemaVersion:1,requestId:testCrypto.randomUUID(),requestFingerprint:'c'.repeat(64),createdAt:'2026-11-17T00:00:00.000Z',reason:'manual',payloadId:testCrypto.randomUUID(),nativeFormatVersion:'dol-native-save-v1',payloadBytes:100,historyCount:2,activeIndex:1,sourceBackend:'current',pinned:i===0,captureRevision:'d'.repeat(64),attachmentState:'absent',verifiedAt:'2026-11-17T00:00:01.000Z',capturedAt:'2026-11-17T00:00:00.000Z'}));`);}
+test('optional complete records traverse pages and preserve exact detached IDs pin state and revisions',async()=>{
+    const e=setup(105);completeMetadata(e);
+    const r=await e.run(`(async()=>{library[0].revision=3;library[0].profileRef={profileId:testCrypto.randomUUID()};const original=JSON.stringify(library);const result=await collector.collect({includeCurrent:false,includeImplicitRecords:true});const frozen=result.value.implicitRecords.every(v=>Object.isFrozen(v)&&Object.isFrozen(v.record)&&(!v.record.profileRef||Object.isFrozen(v.record.profileRef)));library[0].profileRef.profileId=testCrypto.randomUUID();return {result,original,frozen};})()`);
+    assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.result.value.implicitRecords.length,105);assert.equal(r.result.value.nativeOnly,true);assert.equal(r.frozen,true);
+    const original=JSON.parse(r.original);for(const item of r.result.value.implicitRecords)assert.deepEqual(JSON.parse(JSON.stringify(item.record)),original.find(v=>v.backupId===item.backupId));
+});
+test('metadata opt-in is explicit and malformed records cannot yield a partial collection',async()=>{
+    const e=setup(1);completeMetadata(e);let r=await e.run('collector.collect({includeCurrent:false,includeImplicitRecords:false})');
+    assert.equal(r.ok,true);assert.equal(Object.hasOwn(r.value,'implicitRecords'),false);
+    for(const value of ['null','1',"'yes'"]){r=await e.run('collector.collect({includeCurrent:false,includeImplicitRecords:'+value+'})');assert.equal(r.code,'REQUEST_INVALID');}
+    e.run("library[0].unexpected='no'");r=await e.run('collector.collect({includeCurrent:false,includeImplicitRecords:true})');assert.equal(r.code,'SCHEMA_UNSUPPORTED');assert.equal(r.value,undefined);
+});
+test('implicit reads receive owned cancellation and an empty library returns an explicit empty metadata set',async()=>{
+    const empty=await setup(0).run('collector.collect({includeCurrent:false,includeImplicitRecords:true})');assert.equal(empty.ok,true);assert.equal(empty.value.implicitRecords.length,0);
+    const e=setup(1);completeMetadata(e);const r=await e.run(`(async()=>{const controller=new TestAbortController();api.readImplicit=async(id,options)=>{if(!options?.signal)throw Error('Signal missing');controller.abort();return failure('CANCELLED','fixture');};return collector.collect({includeCurrent:false,includeImplicitRecords:true},{signal:controller.signal});})()`);
+    assert.equal(r.code,'CANCELLED');assert.equal(r.value,undefined);
 });
