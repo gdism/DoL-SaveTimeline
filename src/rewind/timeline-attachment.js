@@ -34,5 +34,5 @@ function createTimelineAttachment(host,isDisposed,isRealtimeBusy,services){
   const decoded=requireOk(await services.decode(v.chainWire,work.b.compression,{signal:options?.signal}));work.check();const proof=await auditSnapshot(decoded.snapshotWire,v.recordingFrontierWire,v.chainCutoffAt,work,options);work.check();if(proof.frozenAt!==v.snapshotFrozenAt)error('ATTACHMENT_FORMAT_INVALID','Frozen table time differs');
   return ok({recordSha256,normal:pair.normal,normalCapturedAt:v.normalCapturedAt,normalStoredAt:v.normalStoredAt,chainCutoffAt:v.chainCutoffAt,counts:proof.counts,preparedChainVerified:true,sourceAuthenticated:false,attachmentComplete:false,persistentlyAttached:false,persistentDataWritten:false,stateApplied:false});
  }catch(e){return fail(e,'verify-normal-timeline-attachment');}}
- return Object.freeze({prepare,verify,dispose:()=>{disposed=true;}});
+ return Object.freeze({prepare,verify,copyBudgets:budgets,dispose:()=>{disposed=true;}});
 }
