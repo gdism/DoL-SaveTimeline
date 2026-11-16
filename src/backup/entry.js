@@ -14,6 +14,7 @@ function createBackupModule(adapter, services, host, options) {
         status: function () {
             return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-manual-implicit', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture', 'manual-current-implicit'] });
         },
+        configureRuntimeLogBuffer:budget=>services.configureRuntimeLogBuffer(budget),
         enableRuntimeDiagnostics:budget=>services.enableRuntimeDiagnostics(budget),
         recordRuntimeSnapshot:()=>services.recordRuntimeSnapshot(),
         inspectRuntimeDiagnostics:()=>services.inspectRuntimeDiagnostics(),

@@ -79,6 +79,7 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     const core={
+        configureRuntimeLogBuffer:budget=>disposed?unavailable('runtime-diagnostics'):logs().configureShared(budget),
         enableRuntimeDiagnostics:budget=>disposed?unavailable('runtime-diagnostics'):logs().enable(budget),
         recordRuntimeSnapshot:()=>disposed?unavailable('runtime-diagnostics'):logs().snapshot(),
         inspectRuntimeDiagnostics:()=>disposed?unavailable('runtime-diagnostics'):logs().inspect(),

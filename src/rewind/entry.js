@@ -90,6 +90,7 @@ function createRewindModule(adapter,host,options) {
         clearTimelineCache:()=>disposed?failure('MODULE_DISPOSED','timeline-cache'):ok(timeline().clearCache()),
         configureTimelinePolicy:configureTimelinePolicy,
         inspectTimelinePolicy:inspectTimelinePolicy,
+        configureRuntimeLogBuffer:budget=>disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().configureShared(budget),
         enableRuntimeDiagnostics: function(budget){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().enable(budget);},
         recordRuntimeSnapshot: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().snapshot();},
         inspectRuntimeDiagnostics: function(){return disposed?failure('MODULE_DISPOSED','runtime-diagnostics'):runtimeDiagnostics().inspect();},

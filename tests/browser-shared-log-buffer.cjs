@@ -1,0 +1,10 @@
+module.exports=async function sharedLogs(){
+ const apis=[window.AutoBackup2Backup,window.AutoBackup2Rewind].filter(Boolean),ensure=(v,m)=>{if(!v)throw Error(m);};
+ const defaults=[];for(const api of apis){ensure(api.enableRuntimeDiagnostics({maxEvents:1000,maxBytes:8388608}).ok,'Enable shared logger');defaults.push(api.inspectRuntimeDiagnostics().value.sharedBuffer.parameters);}
+ ensure(defaults.every(p=>p.maxEvents===1000&&p.maxBytes===8388608),'Shared defaults differ');ensure(apis[0].configureRuntimeLogBuffer({maxEvents:4,maxBytes:16384}).ok,'Adjust total buffer');
+ let count=0;while(apis[0].inspectRuntimeDiagnostics().value.sharedBuffer.pendingEvents<4){ensure(apis[count++%apis.length].recordRuntimeSnapshot().ok,'Fill shared buffer');}const rejected=apis.at(-1).recordRuntimeSnapshot(),before=apis.map(a=>a.inspectRuntimeDiagnostics().value);ensure(rejected.code==='LOG_BUFFER_FULL'&&before.every(s=>s.sharedBuffer.pendingEvents===4),'Buffer doubled or evicted old rows');
+ ensure(apis[0].configureRuntimeLogBuffer({maxEvents:3,maxBytes:16384}).code==='OPERATION_BUSY','Shrink dropped pending');
+ for(const api of apis){let r;for(let n=0;n<300;n++){r=await api.flushRuntimeDiagnostics();if(r.ok)break;ensure(['DIAGNOSTICS_DEFERRED','OPERATION_BUSY'].includes(r.code),'Log flush failed');await new Promise(resolve=>setTimeout(resolve,20));}ensure(r.ok,'Flush never completed');}
+ const after=apis.map(a=>a.inspectRuntimeDiagnostics().value);ensure(after.every(s=>s.sharedBuffer.pendingEvents===0&&s.sharedBuffer.pendingBytes===0),'Verified flush did not release shared capacity');ensure(apis[0].configureRuntimeLogBuffer({maxEvents:1000,maxBytes:8388608}).ok,'Restore total defaults');
+ return {status:'passed',modules:apis.length,defaults,before:before.map(s=>({pending:s.pendingEvents,shared:s.sharedBuffer,rejected:s.rejectedEvents})),after:after.map(s=>({pending:s.pendingEvents,shared:s.sharedBuffer,rejected:s.rejectedEvents,verifiedWrites:s.verifiedWrites})),sharedCountAndByteBudget:true,adjustable:true,shrinkRejected:true,originalPendingVerified:true};
+};
