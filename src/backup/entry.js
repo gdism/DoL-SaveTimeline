@@ -66,6 +66,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareNativeExport: function (backupId) { return services.prepare(backupId); },
         requestNativeDownload: function (handle) { return services.download(handle); },
         releaseNativeExport: function (handle) { return services.release(handle); },
+        prepareFullArchiveNativeRestore: function(input,selection,budget,options){return createFullArchiveNativeRestore(host||{},()=>disposed,(v,b,o)=>services.inspectFull(v,b,o),(t,o)=>api.prepareNativeSaveRestore(t,o)).prepare(input,selection,budget,options);},
         inspectFullArchive: function(input,budget,options){return services.inspectFull(input,budget,options);},
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
