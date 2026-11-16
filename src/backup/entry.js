@@ -1,6 +1,7 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
     let ui,nativeCollection;
+    const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations;}
@@ -43,6 +44,8 @@ function createBackupModule(adapter, services, host, options) {
         },
         readFirstExportRecord: function (options) { return services.readFirstExport(options); },
         recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
+        captureConnectedHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.captureHistoricalConfiguration(options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
+        prepareConnectedRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.prepareRuntimeLogJSONL(budget,options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
