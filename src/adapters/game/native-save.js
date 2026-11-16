@@ -1,5 +1,9 @@
 function createNativeSaveCodec(host) {
-    const data = createDataTools(host.JSON);
+    const known = createKnownGameMethods(host);
+    // Native .save uses SugarCube markers only; never emit internal AB2 type tags.
+    const data = createDataTools(host.JSON, {encode:known.encode,decode:known.decode,
+        encodePrototype:known.encodePrototype,plainGameObjects:true});
+    const sourceData = createDataTools(host.JSON, known);
     // Parser limits, not player-selected defaults. No storage or lifecycle effects.
     const maxCompressedChars = 8 * 1024 * 1024;
     const maxExpandedChars = 32 * 1024 * 1024;
@@ -57,7 +61,8 @@ function createNativeSaveCodec(host) {
     function encode(envelope, domId) {
         try {
             const summary = validate(envelope);
-            const jsonText = data.stringify(data.nativeData(envelope));
+            const nativeEnvelope = data.nativeData(envelope);
+            const jsonText = data.stringify(nativeEnvelope);
             if (jsonText.length > maxExpandedChars) throw new Error('expanded save limit exceeded');
             const encoded = host.LZString.compressToBase64(jsonText);
             const trailer = {};
@@ -65,7 +70,8 @@ function createNativeSaveCodec(host) {
             const text = encoded + host.LZString.compressToBase64(data.stringify(trailer));
             const checked = decode(text, envelope.id, domId);
             if (!checked.ok) return checked;
-            if (!checked.value.typedSupported || data.signature(checked.value.envelope) !== data.signature(envelope)) throw new Error('save round-trip mismatch');
+            if (!checked.value.typedSupported || data.stringify(checked.value.nativeEnvelope) !== jsonText ||
+                    data.signature(checked.value.envelope) !== jsonText) throw new Error('save round-trip mismatch');
             return ok({ text: text, summary: summary, formatVersion: 'dol-native-save-v1' });
         } catch (error) { return fail(error, 'encode'); }
     }
@@ -95,7 +101,7 @@ function createNativeSaveCodec(host) {
             signature.seed = state.prng.seed;
             signature.pull = state.prng.pull;
         }
-        return data.signature(signature);
+        return sourceData.signature(signature);
     }
     function captureCurrent(policy) {
         try {

@@ -34,7 +34,7 @@ function engine() {
         between('function _unmarshal(saveObj)', 'return Object.freeze(Object.defineProperties({},{init:') + ';' +
         between('function deserialize(base64Str)', 'function _appendSlots(') + ';' +
         'var Save = {serialize: markSave, slots: {save: markSave}};', context);
-    for (const file of ['src/shared/result.js', 'src/shared/data.js', 'src/shared/bounded-lz.js', 'src/adapters/game/native-save.js']) {
+    for (const file of ['src/shared/result.js', 'src/shared/data.js', 'src/shared/bounded-lz.js', 'src/adapters/game/known-methods.js', 'src/adapters/game/native-save.js']) {
         vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
     }
     vm.runInContext('var host = {State, Config, Story, LZString, JSON};' +

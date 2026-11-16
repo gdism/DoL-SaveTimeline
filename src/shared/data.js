@@ -82,7 +82,8 @@ function createDataTools(json, methods) {
                 checkKey(key, path + '.' + key);
                 result[key] = visit(v[key], path + '.' + key, depth + 1);
             }
-            return gameType?['(revive:ab2-game-object)',{type:gameType,properties:result}]:proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;
+            // Native SugarCube JSON flattens this audited public-field class; internal snapshots retain its type.
+            return gameType&&!methods?.plainGameObjects?['(revive:ab2-game-object)',{type:gameType,properties:result}]:proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;
         }
         return visit(value, '$', 0);
     }
