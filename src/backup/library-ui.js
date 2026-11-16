@@ -14,7 +14,7 @@ function installImplicitManager(host, api, parent) {
     function say(text){if(message)message.textContent=text;}
     function describe(result){return result.code+(result.details?.reason?'：'+result.details.reason:'');}
     const statusText=value=>({ready:'正常主体已验证','pending-attachment':'正常主体已验证，链附件待补',staged:'暂存，尚未发布',invalid:'元数据校验失败'}[value]||'未知状态');
-    const chainText=value=>({absent:'无回溯附件','required-unavailable':'等待回溯链附件'}[value]||'附件状态未知');
+    const chainText=value=>({absent:'无回溯附件','required-unavailable':'等待回溯链附件','stored-verified':'附件完成记录已保存，完整性须回读核验'}[value]||'附件状态未知');
     const reasonText=value=>value==='manual'?'手动备份':'未知原因';
     function release(){if(prepared)api.releaseNativeExport(prepared.handle);prepared=null;}
     function alive(ticket){return !disposed&&dialog?.open&&ticket===generation;}
@@ -22,7 +22,7 @@ function installImplicitManager(host, api, parent) {
     function clearDelete(){deleteIntent=null;if(deleteDetail)deleteDetail.textContent='';if(confirmDeleteButton)confirmDeleteButton.hidden=true;if(keepButton)keepButton.hidden=true;}
     function clearBatch(clearSelection=true){batchIntent=null;if(clearSelection){selected.clear();for(const check of list?.querySelectorAll('input[type=checkbox]')||[])check.checked=false;}if(batchDetail)batchDetail.textContent='';if(batchConfirmButton)batchConfirmButton.hidden=true;if(batchKeepButton)batchKeepButton.hidden=true;}
     function shownEntries(){const wanted=filter.value.trim(),reason=reasonFilter.value;return queryMode?entries:entries.filter(entry=>(!wanted||(entry.profileRef?.profileId||'').includes(wanted))&&(!reason||entry.reason===reason));}
-    function selectable(entry){return entry.pinned===false&&entry.reason==='manual'&&['ready','pending-attachment'].includes(entry.status)&&typeof entry.recordSha256==='string'&&Number.isSafeInteger(entry.revision)&&entry.revision>0;}
+    function selectable(entry){return entry.attachmentState!=='stored-verified'&&entry.pinned===false&&entry.reason==='manual'&&['ready','pending-attachment'].includes(entry.status)&&typeof entry.recordSha256==='string'&&Number.isSafeInteger(entry.revision)&&entry.revision>0;}
     function button(text,container,id,action){const item=node('button',text,container);item.type='button';item.id=id;item.onclick=action;return item;}
     function controls(){
         if(!dialog)return;

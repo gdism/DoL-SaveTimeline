@@ -84,3 +84,10 @@ test('cancellation after a read and callback errors release the collector for an
         const retry=await collector.collect({includeCurrent:false});return {cancelled,callback,retry};})()`);
     assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.callback.code,'COLLECTION_FAILED');assert.equal(r.retry.ok,true);
 });
+
+
+test('completed sidecars are still explicitly omitted from native-only collections',async()=>{
+    const e=setup(1),r=await e.run(`(async()=>{library[0].attachmentState='stored-verified';return await collector.collect({includeCurrent:false});})()`);
+    assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.nativeOnly,true);
+    assert.equal(r.warnings.some(w=>w.code==='CHAIN_ATTACHMENT_NOT_INCLUDED'),true);
+});

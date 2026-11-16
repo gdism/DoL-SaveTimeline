@@ -36,6 +36,35 @@ function createBackupRepository(host, store, attachmentState) {
         if(Object.hasOwn(value,'capturedAt')){captureTime(value.capturedAt,'REQUEST_INVALID');if(value.sourceBackend!=='current')issue('REQUEST_INVALID','Capture timestamp requires an explicit current capture');}
         return value;
     }
+    function checkAttachmentRef(ref,backupId,payloadSha256){
+        const keys=['format','backupId','normalPayloadSha256','wireSha256','wireChars','attachmentRecordSha256'];
+        if(!ref||Object.keys(ref).length!==keys.length||keys.some(k=>!Object.hasOwn(ref,k))||ref.format!=='ab2-normal-timeline-completion-v1'||ref.backupId!==backupId||ref.normalPayloadSha256!==payloadSha256||!['wireSha256','attachmentRecordSha256'].every(k=>typeof ref[k]==='string'&&digestPattern.test(ref[k]))||!Number.isSafeInteger(ref.wireChars)||ref.wireChars<1||ref.wireChars>134217728)issue('SCHEMA_UNSUPPORTED','Invalid immutable attachment completion reference');
+    }
+    // Private combined-module route. The caller supplies the reference only after full sidecar verification.
+    async function completeAttachment(inputSelection,inputRef,options){
+        let committed=false,backupId;
+        try{
+            const signal=options?.signal,selected=plain(inputSelection),ref=plain(inputRef),keys=['backupId','recordSha256','payloadSha256','revision'];
+            if(!selected||Object.keys(selected).length!==4||keys.some(k=>!Object.hasOwn(selected,k)))issue('REQUEST_INVALID','Exact normal selection required');
+            backupId=uuid(selected.backupId);if(!Number.isSafeInteger(selected.revision)||selected.revision<1||!['recordSha256','payloadSha256'].every(k=>typeof selected[k]==='string'&&digestPattern.test(selected[k])))issue('REQUEST_INVALID','Invalid completion selection');
+            checkAttachmentRef(ref,backupId,selected.payloadSha256);cancelled(signal);options?.check?.();
+            const current=await validate(await store.read(backupId,signal),signal);options?.check?.();
+            if(keys.some(k=>current.record[k]!==selected[k]))issue('SOURCE_CHANGED','Refresh the normal backup selection before completion');
+            if(current.record.attachmentState==='stored-verified'){
+                if(data.stringify(current.record.attachmentRef)!==data.stringify(ref))issue('ATTACHMENT_IMMUTABLE','Completed attachment reference cannot be replaced');
+                return ok({record:current.record,alreadyComplete:true,committed:false,persistentDataWritten:false});
+            }
+            if(current.record.status!=='pending-attachment'||current.record.attachmentState!=='required-unavailable')issue('REQUEST_INVALID','This normal backup does not require a chain attachment');
+            if(selected.revision===Number.MAX_SAFE_INTEGER)issue('WRITE_CONFLICT','Revision counter exhausted');
+            const next={...current.record,attachmentState:'stored-verified',attachmentRef:ref,status:'ready',revision:selected.revision+1};
+            next.recordSha256=await hash(immutable(next));cancelled(signal);options?.check?.();
+            await store.replaceRecord(current,next,signal,options?.check);committed=true;
+            // Verify committed facts even if cancellation arrives after the transaction.
+            const after=await validate(await store.read(backupId));
+            if(data.stringify(after.record)!==data.stringify(next)||after.payload.text!==current.payload.text)issue('WRITE_CONFLICT','Normal completion changed before readback');
+            cancelled(signal);options?.check?.();return ok({record:after.record,alreadyComplete:false,committed:true,persistentDataWritten:true});
+        }catch(e){return failure(committed?'RECOVERY_PENDING':e.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof e.code==='string'?e.code:'BACKUP_STORAGE_FAILED','complete-normal-attachment',{reason:e.message,cause:e.code||e.name,backupId:backupId||null,committed,normalCompletionStateUpdated:committed});}
+    }
     async function validate(snapshot,signal){
         cancelled(signal);
         if(!snapshot?.record || !snapshot.payload)issue('RECOVERY_PENDING','Backup record or payload missing');
@@ -43,10 +72,11 @@ function createBackupRepository(host, store, attachmentState) {
         uuid(record.backupId);uuid(record.payloadId);uuid(record.requestId);
         if(record.schemaVersion!==1 || record.payloadId!==payload.payloadId || record.reason!=='manual' ||
             !['staged','ready','pending-attachment'].includes(record.status)||
-            !['absent','required-unavailable'].includes(record.attachmentState)||
-            record.status==='ready'&&record.attachmentState!=='absent'||
+            !['absent','required-unavailable','stored-verified'].includes(record.attachmentState)||
+            record.status==='ready'&&!['absent','stored-verified'].includes(record.attachmentState)||
             record.status==='pending-attachment'&&record.attachmentState!=='required-unavailable'||
             typeof record.createdAt!=='string'||!Number.isFinite(Date.parse(record.createdAt))||typeof record.pinned!=='boolean')issue('SCHEMA_UNSUPPORTED','Invalid backup schema/state');
+        if(record.attachmentState==='stored-verified'){if(record.status!=='ready')issue('SCHEMA_UNSUPPORTED','Completed attachment requires published native body');checkAttachmentRef(record.attachmentRef,record.backupId,record.payloadSha256);}else if(Object.hasOwn(record,'attachmentRef'))issue('SCHEMA_UNSUPPORTED','Unexpected attachment completion reference');
         if(record.status==='staged' ? record.revision!==0 || record.verifiedAt!==undefined :
             !Number.isSafeInteger(record.revision) || record.revision<1 || typeof record.verifiedAt!=='string' || !Number.isFinite(Date.parse(record.verifiedAt)))issue('SCHEMA_UNSUPPORTED','Invalid publication revision');
         if(Object.hasOwn(record,'capturedAt')){captureTime(record.capturedAt,'SCHEMA_UNSUPPORTED');if(record.sourceBackend!=='current')issue('SCHEMA_UNSUPPORTED','Capture timestamp source mismatch');}
@@ -94,6 +124,7 @@ function createBackupRepository(host, store, attachmentState) {
             if(!['ready','pending-attachment'].includes(published.record.status))issue('RECOVERY_PENDING','Publication not confirmed');
             const warnings=published.warnings.slice();
             if(published.record.status==='pending-attachment')warnings.push({code:'ATTACHMENT_INCOMPLETE',reason:'Native save preserved; timeline attachment not available'});
+            if(published.record.attachmentState==='stored-verified')warnings.push({code:'ATTACHMENT_READ_REQUIRED',reason:'Native body verified; completion reference requires separate sidecar verification'});
             if(signal?.aborted)warnings.push({code:'CANCEL_AFTER_COMMIT',reason:'Publication already committed and verified'});
             return ok(published.record,warnings);
         }catch(e){
@@ -108,7 +139,8 @@ function createBackupRepository(host, store, attachmentState) {
             const verified=await validate(stored,signal);cancelled(signal);
             if(verified.record.backupId!==backupId)issue('HASH_MISMATCH','Backup identity mismatch');
             if(verified.record.status==='staged')issue('RECOVERY_PENDING','Staged backup not published; retry original request explicitly');
-            return ok({record:verified.record,text:verified.payload.text},verified.warnings);
+            const warnings=verified.warnings.slice();if(verified.record.attachmentState==='stored-verified')warnings.push({code:'ATTACHMENT_READ_REQUIRED',reason:'Completion reference recorded; verify the frozen sidecar before claiming a complete pair'});
+            return ok({record:verified.record,text:verified.payload.text},warnings);
         }catch(e){return fail(e,'read-implicit',backupId);}
     }
     async function list(query,options){
@@ -287,5 +319,5 @@ function createBackupRepository(host, store, attachmentState) {
             return ok(summary,signal?.aborted?[{code:'CANCEL_AFTER_COMMIT',reason:'All batch entries already deleted and verified'}]:[]);
         }catch(error){return failure(typeof error.code==='string'?error.code:'BACKUP_STORAGE_FAILED','delete-implicit-batch',{reason:error.message,summary:summary});}
     }
-    return Object.freeze({save:save,read:read,list:list,query:query,pin:pin,remove:remove,removeBatch:removeBatch});
+    return Object.freeze({completeAttachment:completeAttachment,save:save,read:read,list:list,query:query,pin:pin,remove:remove,removeBatch:removeBatch});
 }

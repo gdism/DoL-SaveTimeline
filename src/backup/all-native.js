@@ -82,7 +82,7 @@ function createAllNativeCollector(host, api) {
                         record.revision!==item.revision||record.status!==item.status)issue('SOURCE_CHANGED','Implicit source changed during collection');
                 retain({kind:'implicit',text:source.text,backupId:item.backupId,nativeOnly:true,sourceRevision:item.payloadSha256,
                     profileRef:record.profileRef?{profileId:record.profileRef.profileId}:null});
-                if(item.status==='pending-attachment')warnings.push({code:'CHAIN_ATTACHMENT_NOT_INCLUDED',backupId:item.backupId});
+                if(item.status==='pending-attachment'||record.attachmentState==='stored-verified')warnings.push({code:'CHAIN_ATTACHMENT_NOT_INCLUDED',backupId:item.backupId});
                 warnings.push(...(result.warnings||[]));options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
             }
             const final=await scan();check(signal);
