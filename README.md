@@ -306,3 +306,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [隐式备份原记录与固定状态入包（v5兼容v1—v4）](docs/archive-record-20261116.md)
 
 - [日志20000条/16MiB真实边界与分阶段响应观测](docs/log-budget-boundary-20261116.md)
+
+- [晚间全量内容整合九项接续检查点](docs/continuation-20261116-full-content.md)
