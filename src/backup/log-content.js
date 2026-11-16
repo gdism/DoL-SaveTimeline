@@ -21,3 +21,11 @@ function createArchiveLogContent(host){
     }
     return Object.freeze({freeze,verify});
 }
+
+// One full-export admission budget across known module packets, never one budget per module.
+function createArchiveLogSet(host){
+ const codec=createArchiveLogContent(host),issue=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+ function freeze(input,budget){if(!Array.isArray(input)||input.length<1||input.length>2)issue('REQUEST_INVALID','One or two known module log packets required');const packets=input.map(v=>codec.freeze(v)),modules=packets.map(p=>p.scope.split('|')[0]);if(new Set(modules).size!==modules.length)issue('REQUEST_INVALID','Duplicate module log packets');const b=copyRuntimeLogExportBudget(budget),entries=packets.reduce((n,p)=>n+p.entries,0),byteCount=packets.reduce((n,p)=>n+p.byteCount,0);if(entries>b.maxEntries||byteCount>b.maxBytes)issue('LOG_EXPORT_LIMIT','Combined module logs exceed full-export budget');return {packets,budget:b,entries,byteCount};}
+ async function verify(input,budget,options){const set=freeze(input,budget),checked=[];for(const p of set.packets)checked.push(await codec.verify(p,options));return {...set,checked};}
+ return Object.freeze({freeze,verify});
+}
