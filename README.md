@@ -262,3 +262,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - 2026-11-16：[每8步完整锚点的可调默认值](docs/default-anchors-20261116.md)。
 
 - 2026-11-16：[单节点重建三限可调默认值](docs/default-reconstruction-20261116.md)。
+
+- 2026-11-16：[自动历史提取已确认配置组归一](docs/historical-default-group-20261116.md)。
