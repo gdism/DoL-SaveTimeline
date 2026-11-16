@@ -288,3 +288,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [ZIP内选定正常存档的受保护准备](docs/archive-native-restore-20261116.md)
 
 - [完成状态与全量整合轮15项接续检查点](docs/continuation-20261116-integration.md)
+
+- [全量内容容器的操作日志接入（v2兼容v1）](docs/archive-log-20261116.md)

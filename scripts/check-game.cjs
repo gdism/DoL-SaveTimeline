@@ -74,7 +74,8 @@ const backupProfilesOnly = process.argv.includes('--backup-profiles-only');
 const exercisePin = process.argv.includes('--pin') || exerciseLibrary;
 const exerciseRepository = process.argv.includes('--repository') || exercisePin;
 const exerciseMods = process.argv.includes('--mods');
-const exerciseArchive = process.argv.includes('--archive');
+const exerciseArchiveLog = process.argv.includes('--archive-log');
+const exerciseArchive = process.argv.includes('--archive') || exerciseArchiveLog;
 const exerciseCurrent = process.argv.includes('--current');
 const exerciseUI = process.argv.includes('--ui') || exerciseCurrent;
 const exerciseMomentCodec = process.argv.includes('--moment-codec');
@@ -772,7 +773,7 @@ async function check(profile, html) {
             const firstEvent=downloadEvents.length;
             const downloadFolder=path.join(folder,'downloads');fs.mkdirSync(downloadFolder,{recursive:true});
             await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
-            const prepared=await client.evaluate('('+exercise.toString()+')()');report.archiveChecks=prepared;save();
+            const prepared=await client.evaluate('('+exercise.toString()+')('+JSON.stringify(exerciseArchiveLog?'log':null)+')');report.archiveChecks=prepared;save();
             if(!/^[0-9a-f-]{36}\.zip$/.test(prepared.filename))throw new Error('Unsafe generated archive filename');
             const point=await client.evaluate('(()=>{const r=document.getElementById("ab2-owned-archive-download").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
             await client.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
@@ -782,9 +783,10 @@ async function check(profile, html) {
             if(!fs.existsSync(diskFile))throw new Error('Full archive download not observed');
             const disk=fs.readFileSync(diskFile);
             if(digest(disk)!==prepared.sha256||disk.length!==prepared.byteCount)throw new Error('Full ZIP disk identity mismatch');
-            const inspected=await client.evaluate('(async()=>{const bytes=Uint8Array.from(atob('+JSON.stringify(disk.toString('base64'))+'),x=>x.charCodeAt(0));const r=await AutoBackup2Backup.inspectFullArchive(bytes,{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:60000});if(!r.ok)throw Error(JSON._real_stringify(r));return {sha256:r.value.sha256,byteCount:r.value.byteCount,saves:r.value.saves.length,contentVerified:r.value.contentVerified,completion:r.value.manifest.completion,fullGameClone:r.value.fullGameClone,stateApplied:r.value.stateApplied,persistentDataWritten:r.value.persistentDataWritten,modsInstalled:r.value.modsInstalled};})()');
+            const inspected=await client.evaluate('(async()=>{const bytes=Uint8Array.from(atob('+JSON.stringify(disk.toString('base64'))+'),x=>x.charCodeAt(0));const r=await AutoBackup2Backup.inspectFullArchive(bytes,{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:60000});if(!r.ok)throw Error(JSON._real_stringify(r));return {sha256:r.value.sha256,byteCount:r.value.byteCount,saves:r.value.saves.length,contentVerified:r.value.contentVerified,completion:r.value.manifest.completion,fullGameClone:r.value.fullGameClone,stateApplied:r.value.stateApplied,persistentDataWritten:r.value.persistentDataWritten,modsInstalled:r.value.modsInstalled,logEntries:r.value.runtimeLog?.entries??null,logSha256:r.value.runtimeLog?.sha256??null,logSourceAuthenticated:r.value.runtimeLog?.sourceAuthenticated??null};})()');
             if(inspected.sha256!==digest(disk)||inspected.byteCount!==disk.length||inspected.saves!==3||!inspected.contentVerified||inspected.completion!=='partial'||inspected.fullGameClone||inspected.stateApplied||inspected.persistentDataWritten||inspected.modsInstalled)throw Error('Product read-only container admission failed');report.archiveInspection=inspected;save();
             const Parser=require('../tests/jszip-fixture.cjs'),parsed=await Parser.loadAsync(new Uint8Array(disk),{checkCRC32:true});
+            if(exerciseArchiveLog){const body=await parsed.file('logs/rewind.jsonl').async('string'),info=JSON.parse(await parsed.file('logs/rewind.json').async('string')),rows=body.split('\n').filter(Boolean).map(line=>JSON.parse(line));if(inspected.logEntries!==prepared.logEntries||inspected.logSha256!==prepared.logSha256||inspected.logSourceAuthenticated!==false||rows.length!==prepared.logEntries||digest(Buffer.from(body,'utf8'))!==prepared.logSha256||info.sha256!==prepared.logSha256||info.text!==undefined||info.pendingIncluded!==false)throw Error('Independent runtime log content mismatch');report.archiveLog={entries:rows.length,sha256:info.sha256,source:prepared.logSource,independentJSONL:true,sourceAuthenticated:false};save();}
             const manifestText=await parsed.file('manifest.json').async('string'),manifest=JSON.parse(manifestText);
             if(digest(Buffer.from(manifestText,'utf8'))!==prepared.manifestSha256||manifest.completion!=='partial')throw new Error('Full ZIP manifest mismatch');
             const actual=Object.keys(parsed.files).filter(p=>!parsed.files[p].dir).sort();

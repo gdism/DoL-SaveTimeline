@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
@@ -45,6 +45,7 @@ function createFullArchive(host) {
             if(!item||Object.keys(item).some(k=>!['kind','ref','code'].includes(k))||
                 ['kind','ref','code'].some(k=>typeof item[k]!=='string'||!item[k]||item[k].length>4096))issue('REQUEST_INVALID','Invalid missing-item descriptor');
         }
+        if(input.runtimeLog!==undefined&&input.runtimeLog!==null)input.runtimeLog=createArchiveLogContent(host).freeze(input.runtimeLog);
         if(input.continuity!==undefined&&input.continuity!==null)input.continuity=continuity.freeze(input.continuity);
         return input;
     }
@@ -52,14 +53,15 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.saves.length&&input.mods===null)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.saves.length&&input.mods===null&&!input.runtimeLog)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.runtimeLog?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
                 environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
                 entries:entries,warnings:warnings,missingItems:missingItems};
+            if(input.runtimeLog){manifest.selection.runtimeLog=true;manifest.runtimeLog={state:'included',path:'logs/rewind.jsonl',descriptorPath:'logs/rewind.json'};}
             async function add(path,bytes,metadata){
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
@@ -92,6 +94,12 @@ function createFullArchive(host) {
                 const modManifestText=data.stringify(mods.value.manifest);data.parsePlain(modManifestText,8*1024*1024);
                 await add('mods/manifest.json',byteTools.bytes(modManifestText),{kind:'mod-manifest',formatVersion:'autobackup-mod-manifest-v1'});
                 warnings.push(...mods.warnings);
+            }
+            if(input.runtimeLog){
+                const checked=await createArchiveLogContent(host).verify(input.runtimeLog,{signal});const {text,...descriptor}=checked.content;
+                await add('logs/rewind.jsonl',byteTools.bytes(text),{kind:'runtime-log',formatVersion:'ab2-runtime-log-jsonl-v1'});
+                await add('logs/rewind.json',byteTools.bytes(data.stringify(descriptor)),{kind:'runtime-log-info',formatVersion:'ab2-runtime-log-info-v1'});
+                if(checked.pendingExcluded)warnings.push({code:'LOG_PENDING_EXCLUDED',reason:'Pending diagnostic events are outside the durable snapshot'});
             }
             if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});

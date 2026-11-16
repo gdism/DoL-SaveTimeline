@@ -1,4 +1,4 @@
-module.exports=async function exerciseFullArchive(){
+module.exports=async function exerciseFullArchive(mode){
     const api=window.AutoBackup2Backup,sc=window.SugarCube,stringify=JSON._real_stringify.bind(JSON);
     function ensure(value,reason){if(!value)throw new Error(reason);}
     const signature=()=>stringify({history:sc.State.history,variables:sc.State.variables,index:sc.State.activeIndex,qc:sc.State.qc,expired:sc.State.expired,seed:sc.State.prng.seed,pull:sc.State.prng.pull});
@@ -14,6 +14,11 @@ module.exports=async function exerciseFullArchive(){
         {kind:'slot',text:legacySave.value.text,slotRef:legacyRef,sourceRevision:legacySave.value.revision},
         {kind:'implicit',text:implicit.value.text,backupId:hidden.value.backupId,nativeOnly:true}
     ],mods:{packages:true,names:['AutoBackup2-Owned-Fixture-Z','AutoBackup2-Owned-Fixture-A']},missingPolicy:'stop'};
+    let logSource=null;if(mode==='log'){
+        const rewind=window.AutoBackup2Rewind;
+        if(rewind){rewind.cancelAutomaticHistoricalExtraction();rewind.cancelAutomaticTimelineRecording();for(let i=0;i<1000&&rewind.inspectReadPriority().value.realtimeBusy;i++)await new Promise(r=>setTimeout(r,10));ensure(rewind.enableRuntimeDiagnostics({maxEvents:100,maxBytes:1048576}).ok,'Log admission failed');ensure(rewind.recordRuntimeSnapshot().ok,'Owned log snapshot failed');const flush=await rewind.flushRuntimeDiagnostics();ensure(flush.ok,'Owned log flush failed '+stringify(flush));const logs=await rewind.prepareRuntimeLogJSONL({maxEntries:1000,maxBytes:1048576});ensure(logs.ok,'Owned durable log prepare failed '+stringify(logs));request.runtimeLog=logs.value;logSource='real-durable-runtime-snapshot';}
+        else{const row={schemaVersion:1,id:crypto.randomUUID(),scope:'rewind|'+sc.Config.saves.id,createdAt:new Date().toISOString(),kind:'owned-transport-fixture',environment:{namespace:sc.Config.saves.id},details:{note:'中文\n下一行'}},text=stringify(row)+'\n',encoded=new TextEncoder().encode(text),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoded)),v=>v.toString(16).padStart(2,'0')).join('');request.runtimeLog={format:'ab2-runtime-log-jsonl-v1',mimeType:'application/x-ndjson;charset=utf-8',scope:row.scope,text,entries:1,byteCount:encoded.length,sha256,durableSnapshot:true,indexCoverageVerified:true,pendingIncluded:false,pendingEventsAtStart:0,pendingEventsAtFinish:0,downloadRequested:false,fullClone:false};logSource='owned-transport-fixture';}
+    }
     const stopped=await api.prepareFullExport(request);ensure(stopped.code==='MOD_PACKAGE_UNAVAILABLE','Full archive silently accepted GC body');
     const complete=await api.prepareFullExport(Object.assign({},request,{requestId:crypto.randomUUID(),mods:{packages:true,names:['AutoBackup2-Owned-Fixture-A']}}));
     ensure(complete.ok&&complete.value.completion==='complete','Complete selected scope failed');api.releaseExport(complete.value.handle);
@@ -33,6 +38,6 @@ module.exports=async function exerciseFullArchive(){
     const rawAfter=stringify({idb:await idb.getAllSaves(),details:await idb.getSaveDetails(),legacy:sc.storage.get('saves')});
     ensure(before===signature()&&rawBefore===rawAfter,'Archive pipeline changed game/slot state');
     return {status:'passed',filename:prepared.value.filename,sha256:prepared.value.sha256,byteCount:prepared.value.byteCount,
-        manifestSha256:prepared.value.manifestSha256,manifest:prepared.value.manifest,completeSelectionPassed:true,
+        logEntries:request.runtimeLog?.entries??null,logSha256:request.runtimeLog?.sha256??null,logSource,manifestSha256:prepared.value.manifestSha256,manifest:prepared.value.manifest,completeSelectionPassed:true,
         missingStopped:true,cancelled:true,backgroundBlocked:true,gameAndSlotsUnchanged:true,implicitStatus:hidden.value.status};
 };
