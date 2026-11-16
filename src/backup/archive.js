@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
@@ -31,7 +31,7 @@ function createFullArchive(host) {
             let key=save.kind;
             if(save.kind==='slot'){slotRef(save.slotRef);key+=':'+save.slotRef.backend+':'+save.slotRef.kind+':'+save.slotRef.id;}
             else if(save.slotRef!==undefined)issue('REQUEST_INVALID','Unexpected slot reference');
-            if(save.kind==='implicit'){key+=':'+uuid(save.backupId);if(save.nativeOnly!==true)issue('ARCHIVE_UNSUPPORTED','Explicit native-only implicit export required');}
+            if(save.kind==='implicit'){key+=':'+uuid(save.backupId);if(save.nativeOnly!==true&&!(save.nativeOnly===false&&Array.isArray(input.timelineAttachments)&&input.timelineAttachments.some(a=>a?.backupId===save.backupId)))issue('ARCHIVE_UNSUPPORTED','Implicit save requires explicit native-only or selected attachment');}
             else if(save.backupId!==undefined||save.nativeOnly!==undefined)issue('REQUEST_INVALID','Unexpected implicit export field');
             if(selected.has(key))issue('REQUEST_INVALID','Duplicate selected save source');selected.add(key);
         }
@@ -44,6 +44,10 @@ function createFullArchive(host) {
         for(const item of input.missingItems){
             if(!item||Object.keys(item).some(k=>!['kind','ref','code'].includes(k))||
                 ['kind','ref','code'].some(k=>typeof item[k]!=='string'||!item[k]||item[k].length>4096))issue('REQUEST_INVALID','Invalid missing-item descriptor');
+        }
+        if(Object.hasOwn(input,'timelineAttachments')){
+            if(!Array.isArray(input.timelineAttachments)||!input.timelineAttachments.length||input.timelineAttachments.length>4093)issue('REQUEST_INVALID','Explicit bounded attachment list required');const ids=new Set(),reader=createPortableTimelineVerifier(host);let chars=0;
+            try{input.timelineAttachments=input.timelineAttachments.map(a=>{if(!a||Object.keys(a).length!==3||!['backupId','wire','budgets'].every(k=>Object.hasOwn(a,k)))issue('REQUEST_INVALID','Exact attachment selection required');uuid(a.backupId);if(ids.has(a.backupId)||typeof a.wire!=='string'||!a.wire.length||(chars+=a.wire.length)>96*1024*1024)issue('REQUEST_INVALID','Duplicate or oversized attachment selection');ids.add(a.backupId);const normal=input.saves.find(s=>s.kind==='implicit'&&s.backupId===a.backupId);if(!normal||normal.nativeOnly!==false)issue('REQUEST_INVALID','Attachment requires matching selected implicit body');return {backupId:a.backupId,wire:a.wire,budgets:reader.copyBudgets(a.budgets)};});}finally{reader.dispose();}
         }
         if(input.historicalSettings!==undefined&&input.historicalSettings!==null)input.historicalSettings=data.parsePlain(data.stringify(data.nativeData(input.historicalSettings)),65536);
         if(input.runtimeLog!==undefined&&input.runtimeLog!==null)input.runtimeLog=createArchiveLogContent(host).freeze(input.runtimeLog);
@@ -58,15 +62,16 @@ function createFullArchive(host) {
             cancelled(signal);const input=freeze(request);
             if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
                 environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
                 entries:entries,warnings:warnings,missingItems:missingItems};
             if(manifest.packageVersion===2){manifest.selection.runtimeLog=!!input.runtimeLog;manifest.runtimeLog={state:input.runtimeLog?'included':'not-provided',path:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.jsonl':null,descriptorPath:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.json':null};}
-            if(manifest.packageVersion===3){const set=createArchiveLogSet(host).freeze(input.runtimeLogs,input.runtimeLogBudget);manifest.selection.runtimeLogs=set.packets.map(p=>p.scope.split('|')[0]);manifest.runtimeLogs={state:'included',entries:set.packets.map(p=>{const module=p.scope.split('|')[0];return {module,scope:p.scope,state:'included',path:'logs/'+module+'.jsonl',descriptorPath:'logs/'+module+'.json'};}),budget:set.budget,totalEntries:set.entries,totalBytes:set.byteCount};}
+            if(manifest.packageVersion===3||manifest.packageVersion===4&&(input.runtimeLogs||input.runtimeLog)){const set=createArchiveLogSet(host).freeze(input.runtimeLogs||[input.runtimeLog],input.runtimeLogBudget);manifest.selection.runtimeLogs=set.packets.map(p=>p.scope.split('|')[0]);manifest.runtimeLogs={state:'included',entries:set.packets.map(p=>{const module=p.scope.split('|')[0];return {module,scope:p.scope,state:'included',path:'logs/'+module+'.jsonl',descriptorPath:'logs/'+module+'.json'};}),budget:set.budget,totalEntries:set.entries,totalBytes:set.byteCount};}
             if(manifest.packageVersion>=2&&input.historicalSettings){manifest.selection.historicalSettings=true;manifest.historicalSettings={state:'included',path:'settings/historical.json',coverage:'historical-runtime-only'};}
+            if(input.timelineAttachments){manifest.selection.timelineAttachments=input.timelineAttachments.map(a=>a.backupId);manifest.timelineAttachments={state:'included',coverage:'selected-implicit-attachments',entries:[]};}
             async function add(path,bytes,metadata){
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
@@ -86,6 +91,7 @@ function createFullArchive(host) {
                 for(const warning of checked.warnings)warnings.push(Object.assign({entryId:entryId},warning));
                 options?.onProgress?.({phase:'verifying-saves',completed:n+1,total:input.saves.length,byteCount:entries[entries.length-1].bytes});
             }
+            if(input.timelineAttachments){const reader=createPortableTimelineVerifier(host);try{for(const a of input.timelineAttachments){cancelled(signal);const normal=input.saves.find(s=>s.kind==='implicit'&&s.backupId===a.backupId),normalEntry=entries.find(e=>e.kind==='implicit-save'&&e.backupId===a.backupId);if(!normalEntry)issue('ATTACHMENT_NORMAL_MISSING','Selected attachment body was not exported');const verified=await reader.verify(a.wire,normal.text,a.budgets,{signal});if(!verified.ok)return verified;const proof=verified.value;if(proof.normal.backupId!==a.backupId||proof.normal.payloadSha256!==normalEntry.sha256)issue('ATTACHMENT_FORMAT_INVALID','Verified attachment normal identity differs');const path='attachments/'+a.backupId+'.ab2chain.json';await add(path,byteTools.bytes(a.wire),{kind:'timeline-attachment',backupId:a.backupId,formatVersion:'ab2-normal-timeline-attachment-v1'});manifest.timelineAttachments.entries.push({backupId:a.backupId,path,normalEntryId:normalEntry.entryId,normalSha256:normalEntry.sha256,recordSha256:proof.recordSha256,normalCapturedAt:proof.normalCapturedAt,normalStoredAt:proof.normalStoredAt,chainCutoffAt:proof.chainCutoffAt,counts:proof.counts});}}finally{reader.dispose();}}
             if(input.mods!==null){
                 const mods=await createModCollector(host).collect(Object.assign({},input.mods,{missingPolicy:input.missingPolicy}),options);
                 if(!mods.ok)return mods;
