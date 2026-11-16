@@ -294,3 +294,5 @@ P4新增[最小玩家恢复入口](docs/P4-最小玩家恢复入口.md)：含回
 - [历史运行设置捕获与容器接入（明确部分范围）](docs/archive-settings-20261116.md)
 
 - [日志导出双预算可修改默认](docs/log-export-defaults-20261116.md)
+
+- [仅备份包真实最小运行日志及模块隔离](docs/backup-diagnostics-20261116.md)

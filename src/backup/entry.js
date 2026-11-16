@@ -13,6 +13,12 @@ function createBackupModule(adapter, services, host, options) {
         status: function () {
             return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-manual-implicit', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture', 'manual-current-implicit'] });
         },
+        enableRuntimeDiagnostics:budget=>services.enableRuntimeDiagnostics(budget),
+        recordRuntimeSnapshot:()=>services.recordRuntimeSnapshot(),
+        inspectRuntimeDiagnostics:()=>services.inspectRuntimeDiagnostics(),
+        flushRuntimeDiagnostics:options=>services.flushRuntimeDiagnostics(options),
+        prepareRuntimeLogJSONL:(budget,options)=>services.prepareRuntimeLogJSONL(budget,options),
+        readRuntimeLogPage:query=>services.readRuntimeLogPage(query),
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },

@@ -62,7 +62,7 @@ function createFullArchive(host) {
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
                 environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
                 entries:entries,warnings:warnings,missingItems:missingItems};
-            if(manifest.packageVersion===2){manifest.selection.runtimeLog=!!input.runtimeLog;manifest.runtimeLog={state:input.runtimeLog?'included':'not-provided',path:input.runtimeLog?'logs/rewind.jsonl':null,descriptorPath:input.runtimeLog?'logs/rewind.json':null};if(input.historicalSettings){manifest.selection.historicalSettings=true;manifest.historicalSettings={state:'included',path:'settings/historical.json',coverage:'historical-runtime-only'};}}
+            if(manifest.packageVersion===2){manifest.selection.runtimeLog=!!input.runtimeLog;manifest.runtimeLog={state:input.runtimeLog?'included':'not-provided',path:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.jsonl':null,descriptorPath:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.json':null};if(input.historicalSettings){manifest.selection.historicalSettings=true;manifest.historicalSettings={state:'included',path:'settings/historical.json',coverage:'historical-runtime-only'};}}
             async function add(path,bytes,metadata){
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
@@ -104,8 +104,8 @@ function createFullArchive(host) {
             }
             if(input.runtimeLog){
                 const checked=await createArchiveLogContent(host).verify(input.runtimeLog,{signal});const {text,...descriptor}=checked.content;
-                await add('logs/rewind.jsonl',byteTools.bytes(text),{kind:'runtime-log',formatVersion:'ab2-runtime-log-jsonl-v1'});
-                await add('logs/rewind.json',byteTools.bytes(data.stringify(descriptor)),{kind:'runtime-log-info',formatVersion:'ab2-runtime-log-info-v1'});
+                await add('logs/'+checked.content.scope.split('|')[0]+'.jsonl',byteTools.bytes(text),{kind:'runtime-log',formatVersion:'ab2-runtime-log-jsonl-v1'});
+                await add('logs/'+checked.content.scope.split('|')[0]+'.json',byteTools.bytes(data.stringify(descriptor)),{kind:'runtime-log-info',formatVersion:'ab2-runtime-log-info-v1'});
                 if(checked.pendingExcluded)warnings.push({code:'LOG_PENDING_EXCLUDED',reason:'Pending diagnostic events are outside the durable snapshot'});
             }
             if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');

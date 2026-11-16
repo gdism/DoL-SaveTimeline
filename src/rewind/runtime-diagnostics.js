@@ -1,11 +1,13 @@
 // Explicit bounded diagnostic admission; no automatic flush, eviction, download or recording-policy change.
-function createRuntimeDiagnostics(host,getFacts,providedStore){
+function createRuntimeDiagnostics(host,getFacts,providedStore,moduleName="rewind"){
+    if(!["backup","rewind"].includes(moduleName))throw Object.assign(Error("Known diagnostic module required"),{code:"REQUEST_INVALID"});
+    const scope=namespace=>moduleName+"|"+namespace;
     const data=createDataTools(host.JSON),bytes=createByteTools(host),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536);const preparations=new Set();let preparing=false,config=null,pending=[],pendingBytes=0,disposed=false,busy=false,problem=null,rejected=0,flushed=0,store=providedStore;
     const error=(code,reason)=>failure(code,'runtime-diagnostics',{reason:reason}),repository=()=>store||(store=createRuntimeLogStore(host));
     function environment(){return {namespace:host.Config?.saves?.id||null,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null,userAgent:host.navigator?.userAgent||null,language:host.navigator?.language||null,platform:host.navigator?.platform||null,origin:host.location?.origin||null,protocol:host.location?.protocol||null};}
     function record(kind,details){
         if(disposed||!config)return error(disposed?'MODULE_DISPOSED':'LOG_NOT_ENABLED','Diagnostic admission unavailable');
-        try{const e=environment();if(!e.namespace)throw Error('Game namespace unavailable');const row={schemaVersion:1,id:host.crypto.randomUUID(),scope:'rewind|'+e.namespace,createdAt:new Date().toISOString(),kind:kind,environment:e,details:copy(details||{})},size=bytes.bytes(data.stringify(row)).length;
+        try{const e=environment();if(!e.namespace)throw Error('Game namespace unavailable');const row={schemaVersion:1,id:host.crypto.randomUUID(),scope:scope(e.namespace),createdAt:new Date().toISOString(),kind:kind,environment:e,details:copy(details||{})},size=bytes.bytes(data.stringify(row)).length;
             if(pending.length>=config.maxEvents||pendingBytes+size>config.maxBytes){rejected++;problem=error('LOG_BUFFER_FULL','Explicit diagnostic buffer full; no event eviction and no game recording change');return problem;}pending.push({row:row,size:size});pendingBytes+=size;return ok({eventId:row.id,queued:true,durable:false});
         }catch(e){problem=error(e.code||'LOG_EVENT_INVALID',e.message);return problem;}
     }
@@ -18,15 +20,15 @@ function createRuntimeDiagnostics(host,getFacts,providedStore){
         catch(e){return problem=error(e.name==='QuotaExceededError'?'QUOTA_EXCEEDED':e.code||'LOG_WRITE_FAILED',e.message);}
         finally{busy=false;}
     }
-    async function page(query){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{const e=environment();return ok(await repository().page('rewind|'+e.namespace,copy(query)));}catch(e){return error(e.code||'LOG_READ_FAILED',e.message);}}
+    async function page(query){if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');try{const e=environment();return ok(await repository().page(scope(e.namespace),copy(query)));}catch(e){return error(e.code||'LOG_READ_FAILED',e.message);}}
     async function prepare(input,options){
         if(disposed)return error('MODULE_DISPOSED','Diagnostics disposed');if(preparing)return error('OPERATION_BUSY','Another log preparation is running');let controller,forward;
         try{
             const budget=copyRuntimeLogExportBudget(input),env=copy(environment()),pendingAtStart=pending.length;if(!env.namespace)return error('ENGINE_NOT_READY','Known log namespace required');
             controller=new host.AbortController();forward=()=>controller.abort();preparations.add(controller);options?.signal?.addEventListener('abort',forward,{once:true});if(options?.signal?.aborted)forward();preparing=true;
             function guard(){if(disposed)throw Object.assign(Error('Diagnostics disposed'),{code:'MODULE_DISPOSED'});if(controller.signal.aborted)throw Object.assign(Error('Log preparation cancelled'),{code:'CANCELLED'});if(data.stringify(environment())!==data.stringify(env))throw Object.assign(Error('Log environment changed during preparation'),{code:'ENVIRONMENT_MISMATCH'});const facts=getFacts();if(!host.Engine?.isIdle?.()||facts.realtimeBusy||facts.inFlight)throw Object.assign(Error('Game/realtime work has priority; retry manually'),{code:'DIAGNOSTICS_DEFERRED'});}
-            guard();const result=await repository().collect('rewind|'+env.namespace,budget,controller.signal,guard);guard();const encoded=bytes.bytes(result.text);if(encoded.length!==result.byteCount||encoded.length>budget.maxBytes||result.entries>budget.maxEntries)throw Object.assign(Error('Collected log differs from bounds'),{code:'LOG_EXPORT_LIMIT'});const sha=await bytes.sha256(encoded);guard();
-            return ok({format:'ab2-runtime-log-jsonl-v1',mimeType:'application/x-ndjson;charset=utf-8',scope:'rewind|'+env.namespace,text:result.text,entries:result.entries,byteCount:encoded.length,sha256:sha,durableSnapshot:true,indexCoverageVerified:result.indexCoverageVerified,pendingIncluded:false,pendingEventsAtStart:pendingAtStart,pendingEventsAtFinish:pending.length,downloadRequested:false,fullClone:false});
+            guard();const result=await repository().collect(scope(env.namespace),budget,controller.signal,guard);guard();const encoded=bytes.bytes(result.text);if(encoded.length!==result.byteCount||encoded.length>budget.maxBytes||result.entries>budget.maxEntries)throw Object.assign(Error('Collected log differs from bounds'),{code:'LOG_EXPORT_LIMIT'});const sha=await bytes.sha256(encoded);guard();
+            return ok({format:'ab2-runtime-log-jsonl-v1',mimeType:'application/x-ndjson;charset=utf-8',scope:scope(env.namespace),text:result.text,entries:result.entries,byteCount:encoded.length,sha256:sha,durableSnapshot:true,indexCoverageVerified:result.indexCoverageVerified,pendingIncluded:false,pendingEventsAtStart:pendingAtStart,pendingEventsAtFinish:pending.length,downloadRequested:false,fullClone:false});
         }catch(e){return error(e.code||'LOG_PREPARE_FAILED',e.message);}
         finally{if(controller){preparations.delete(controller);options?.signal?.removeEventListener('abort',forward);preparing=false;}}
     }

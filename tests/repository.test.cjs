@@ -6,7 +6,7 @@ const {engine,run,root}=require('./engine.cjs');
 function setup(mode='absent'){
     const e=engine();
     Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestAbortController:AbortController,TestBlob:Blob});
-    for(const file of ['src/shared/bytes.js','src/adapters/game/native-validation.js','src/backup/repository.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
+    for(const file of ['src/shared/bytes.js','src/adapters/game/native-validation.js','src/backup/repository.js','src/backup/operation-audit.js','src/backup/services.js'])e.run(fs.readFileSync(path.join(root,file),'utf8'));
     e.run(`host.crypto=testCrypto;host.TextEncoder=TestTextEncoder;host.AbortController=TestAbortController;host.Blob=TestBlob;
         var records=new Map(),requests=new Map(),fault={};
         var copy=v=>v==null?v:dataTools.parse(dataTools.stringify(v));

@@ -1,5 +1,8 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,disposed=false;
+    let repository,firstExportState,providerPublication,diagnostics,disposed=false;
+    function diagnosticFacts(){const p=host.rewindReadPriority,valid=p==null||p.ok&&p.value?.version===1&&typeof p.value.realtimeBusy==='boolean';return {module:'backup',mode,activeOperations:controllers.size,inFlight:controllers.size>0,preparedExports:exports.size,realtimeBusy:!valid||!!p?.value.realtimeBusy,priorityUnavailable:!valid};}
+    function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
+    const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
     const exports=new Map(),controllers=new Set(),maxExports=4;
     function repo(){
         if(!repository)repository=createBackupRepository(host,createBackupStore(host),mode==='combined'?'required-unavailable':'absent');
@@ -63,7 +66,13 @@ function createBackupServices(host, mode) {
         }catch(e){return failure('DOWNLOAD_REQUEST_FAILED','request-download',{reason:e.message});}
         finally{anchor?.remove();}
     }
-    return Object.freeze({
+    const core={
+        enableRuntimeDiagnostics:budget=>disposed?unavailable('runtime-diagnostics'):logs().enable(budget),
+        recordRuntimeSnapshot:()=>disposed?unavailable('runtime-diagnostics'):logs().snapshot(),
+        inspectRuntimeDiagnostics:()=>disposed?unavailable('runtime-diagnostics'):logs().inspect(),
+        flushRuntimeDiagnostics:options=>disposed?Promise.resolve(unavailable('runtime-diagnostics')):logs().flush(options),
+        prepareRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(unavailable('runtime-diagnostics')):logs().prepare(budget,options),
+        readRuntimeLogPage:query=>disposed?Promise.resolve(unavailable('runtime-diagnostics')):logs().page(query),
         publishHistoricalProvider:function(){
             if(disposed)return unavailable('publish-historical-provider');if(providerPublication)return ok({published:true,version:1});
             const r=createHistoricalBackupBridge(host).publish({version:1,isLive:()=>!disposed,list:(q,o)=>controlled('list-historical-metadata',o,signal=>repo().list(q,{strictIndex:true,signal:signal})),read:(id,o)=>controlled('read-implicit',o,signal=>repo().read(id,{signal:signal}))});
@@ -111,6 +120,11 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
-    });
+        dispose:function(){disposed=true;diagnostics?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+    };
+    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','inspectFull','prepareFull','prepare'];
+    for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
+    // Download and release stay synchronous: preserve the user-activation boundary.
+    for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}
+    return Object.freeze(core);
 }
