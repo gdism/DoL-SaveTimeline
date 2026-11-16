@@ -15,6 +15,8 @@ COMMON = [
     "src/shared/session-snapshot.js",
     "src/shared/operation-coordinator.js",
     "src/shared/bytes.js",
+    "src/shared/history-parameters.js",
+    "src/shared/historical-settings.js",
     "src/shared/zip-store.js",
     "src/shared/recovery-store.js",
     "src/shared/recovery-repository.js",

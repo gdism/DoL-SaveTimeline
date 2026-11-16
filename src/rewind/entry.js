@@ -179,6 +179,7 @@ function createRewindModule(adapter,host,options) {
         readPendingTimelineCapture: function(handle,nodeId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','timeline-recording')):recording().readPending(handle,nodeId,options);},
         applyHistoricalConfiguration:(expected,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-historical-configuration')):configurationApplier().apply(expected,options),
         saveHistoricalConfiguration:(expected,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-configuration')):configurations().save(expected,options),
+        captureHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-configuration')):configurations().capture(options),
         readHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','historical-configuration')):configurations().read(options),
         configureAutomaticHistoricalExtraction:value=>disposed?failure('MODULE_DISPOSED','automatic-historical'):automaticHistorical().configure(value),
         enableAutomaticHistoricalExtraction:()=>disposed?failure('MODULE_DISPOSED','automatic-historical'):automaticHistorical().enable(),

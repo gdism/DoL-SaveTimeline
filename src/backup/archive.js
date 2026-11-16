@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','historicalSettings'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
@@ -45,6 +45,7 @@ function createFullArchive(host) {
             if(!item||Object.keys(item).some(k=>!['kind','ref','code'].includes(k))||
                 ['kind','ref','code'].some(k=>typeof item[k]!=='string'||!item[k]||item[k].length>4096))issue('REQUEST_INVALID','Invalid missing-item descriptor');
         }
+        if(input.historicalSettings!==undefined&&input.historicalSettings!==null)input.historicalSettings=data.parsePlain(data.stringify(data.nativeData(input.historicalSettings)),65536);
         if(input.runtimeLog!==undefined&&input.runtimeLog!==null)input.runtimeLog=createArchiveLogContent(host).freeze(input.runtimeLog);
         if(input.continuity!==undefined&&input.continuity!==null)input.continuity=continuity.freeze(input.continuity);
         return input;
@@ -53,15 +54,15 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.saves.length&&input.mods===null&&!input.runtimeLog)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.historicalSettings)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:input.runtimeLog?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
                 environment:{gameVersion:host.StartConfig?.version||'unknown',engineVersion:host.engineVersion||'unknown',loaderVersion:host.modUtils?.version||'unknown'},
                 entries:entries,warnings:warnings,missingItems:missingItems};
-            if(input.runtimeLog){manifest.selection.runtimeLog=true;manifest.runtimeLog={state:'included',path:'logs/rewind.jsonl',descriptorPath:'logs/rewind.json'};}
+            if(manifest.packageVersion===2){manifest.selection.runtimeLog=!!input.runtimeLog;manifest.runtimeLog={state:input.runtimeLog?'included':'not-provided',path:input.runtimeLog?'logs/rewind.jsonl':null,descriptorPath:input.runtimeLog?'logs/rewind.json':null};if(input.historicalSettings){manifest.selection.historicalSettings=true;manifest.historicalSettings={state:'included',path:'settings/historical.json',coverage:'historical-runtime-only'};}}
             async function add(path,bytes,metadata){
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
@@ -94,6 +95,12 @@ function createFullArchive(host) {
                 const modManifestText=data.stringify(mods.value.manifest);data.parsePlain(modManifestText,8*1024*1024);
                 await add('mods/manifest.json',byteTools.bytes(modManifestText),{kind:'mod-manifest',formatVersion:'autobackup-mod-manifest-v1'});
                 warnings.push(...mods.warnings);
+            }
+            if(input.historicalSettings){
+                const record=await createHistoricalSettingsRecord(host).check(input.historicalSettings,host.Config?.saves?.id);cancelled(signal);
+                await add('settings/historical.json',byteTools.bytes(data.stringify(record)),{kind:'historical-settings',formatVersion:'ab2-historical-settings-record-v1-v2'});
+                warnings.push({code:'SETTINGS_PARTIAL_SCOPE',reason:'Only implemented historical runtime settings are included'});
+                if(record.environment.gameVersion!==host.StartConfig?.version||record.environment.engineVersion!==host.engineVersion)warnings.push({code:'SETTINGS_ENVIRONMENT_DIFFERS',reason:'Stored settings snapshot environment differs; no migration or application performed'});
             }
             if(input.runtimeLog){
                 const checked=await createArchiveLogContent(host).verify(input.runtimeLog,{signal});const {text,...descriptor}=checked.content;

@@ -1,16 +1,5 @@
 // Complete explicit parameters; no experimental budget is promoted to a product default.
-function copyHistoricalBackgroundConfig(host,input){
-    const s=createTimelineSchemas(host),v=s.clone(input),fields=(o,keys)=>o&&Object.keys(o).length===keys.length&&Object.keys(o).every(k=>keys.includes(k)),integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
-    const bad=()=>{throw Object.assign(Error('Explicit historical scope, inventory/extraction/reuse budgets and pollMs required'),{code:'REQUEST_INVALID'});};
-    if(!fields(v,['request','budget']))bad();const r=v.request,b=v.budget;
-    if(!fields(r,['backends','includeImplicit'])||!Array.isArray(r.backends)||new Set(r.backends).size!==r.backends.length||r.backends.some(x=>!['idb','legacy'].includes(x))||typeof r.includeImplicit!=='boolean'||!r.backends.length&&!r.includeImplicit)bad();
-    if(!fields(b,['inventory','extraction','reuse','pollMs'])||!integer(b.pollMs,1,60000))bad();
-    const i=b.inventory,e=b.extraction,u=b.reuse;
-    if(!fields(i,['maxCandidates','pageSize','delayMs'])||!integer(i.maxCandidates,1,20000)||!integer(i.pageSize,1,100)||!integer(i.delayMs,1,60000))bad();
-    if(!fields(e,['batchSize','batchBudget','delayMs'])||!integer(e.batchSize,1,100)||!integer(e.delayMs,1,60000))bad();
-    const q=e.batchBudget;if(!fields(q,['maxSources','entryBudget','pollMs'])||!integer(q.maxSources,e.batchSize,100)||!integer(q.pollMs,1,60000))bad();q.entryBudget=copyHistoryExtractionBudget(q.entryBudget);q.entryBudget.useConfiguredPacing=true;
-    if(!fields(u,['pageSize','maxPages','reconstructionBudget'])||!integer(u.pageSize,1,50)||!integer(u.maxPages,1,20000))bad();u.reconstructionBudget=copyReconstructionBudget(u.reconstructionBudget);return v;
-}
+function copyHistoricalBackgroundConfig(host,input){return createHistoricalParameters(host).background(input);}
 function createHistoricalBackground(host,isDisposed,getSession,getInventory,getExtractions,realtimePending,notify){
     const schema=createTimelineSchemas(host),jobs=new WeakMap();let owned=null,disposed=false;
     const error=(code,reason)=>failure(code,'historical-background',{reason:reason}),get=h=>!disposed&&!isDisposed()&&jobs.get(h),env=()=>({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null});

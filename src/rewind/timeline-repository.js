@@ -13,9 +13,7 @@ function copyHistoricalSourceSelection(host,input){
         return {kind:'implicit',selection:{backupId:b.backupId,recordSha256:b.recordSha256,payloadSha256:b.payloadSha256,revision:b.revision}};
     }bad();
 }
-function copyReconstructionBudget(value){
-    const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxReads','maxPayloadBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit finite reconstruction budget required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxReads<1||b.maxReads>1000000||b.maxPayloadBytes<1||b.maxPayloadBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Reconstruction budget outside finite experiment range'),{code:'REQUEST_INVALID'});return b;
-}
+function copyReconstructionBudget(value){return createHistoricalParameters({JSON}).reconstruction(value);}
 // Confirmed defaults; fresh owned objects keep caller configuration independent.
 function defaultTimelinePolicy(){return {everySteps:8,reconstructionBudget:{maxReads:2000,maxPayloadBytes:64*1024*1024,maxMs:60000}};}
 // Explicit null disables read limits without changing the anchor interval.

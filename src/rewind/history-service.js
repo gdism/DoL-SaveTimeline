@@ -6,13 +6,7 @@ function createHistoricalPacing(){
     return Object.freeze({configure:configure,inspect:inspect});
 }
 // Snapshot explicit finite experiment budgets without invoking caller accessors.
-function copyHistoryExtractionBudget(budget){
-    const d=Object.getOwnPropertyDescriptors(budget||{}),keys=['maxFrames','maxChars','delayMs','blockedPollMs'];
-    if(Reflect.ownKeys(d).some(k=>!keys.includes(k)&&k!=='useConfiguredPacing')||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value))||d.useConfiguredPacing&&(d.useConfiguredPacing.get||d.useConfiguredPacing.set||typeof d.useConfiguredPacing.value!=='boolean'))throw Object.assign(Error('Explicit finite historical budgets required'),{code:'REQUEST_INVALID'});
-    const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));
-    if(b.maxFrames<1||b.maxFrames>10000||b.maxChars<64||b.maxChars>64*1024*1024||b.delayMs<0||b.delayMs>60000||b.blockedPollMs<1||b.blockedPollMs>60000)throw Object.assign(Error('Historical budget outside finite experiment range'),{code:'REQUEST_INVALID'});
-    if(d.useConfiguredPacing)b.useConfiguredPacing=d.useConfiguredPacing.value;return b;
-}
+function copyHistoryExtractionBudget(budget){return createHistoricalParameters({JSON}).extraction(budget);}
 // Explicit finite historical entry extraction. No active-state references or game writes.
 function createHistoryExtractionService(host,getSession,realtimePending,providedRepository,getPolicy,getPacing){
     const schema=createTimelineSchemas(host),moments=createMomentCodec(host),snapshots=createSessionSnapshotCodec(host),bytes=createByteTools(host),jobs=new WeakMap(),owned=new Set();let disposed=false,repository=providedRepository;
