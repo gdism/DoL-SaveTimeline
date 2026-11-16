@@ -1,7 +1,4 @@
 // Bounded developer snapshot, not a verified portable archive or a live writer capability.
-function copyTimelineSnapshotBudget(value){
- const d=Object.getOwnPropertyDescriptors(value||{}),keys=['maxRecords','maxTableEncodedBytes','maxMs'];if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))throw Object.assign(Error('Explicit snapshot record/byte/time limits required'),{code:'REQUEST_INVALID'});const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxRecords<1||b.maxRecords>1000000||b.maxTableEncodedBytes<1||b.maxTableEncodedBytes>1073741824||b.maxMs<1||b.maxMs>600000)throw Object.assign(Error('Snapshot budget outside finite range'),{code:'REQUEST_INVALID'});return b;
-}
 function createTimelineSnapshotService(host,getSession,isRealtimeBusy,providedStore,captureRecordingFrontier){
  let disposed=false,store=providedStore;const controllers=new Set(),raw=createDataTools(host.JSON),error=(c,r)=>{throw Object.assign(Error(r),{code:c});},environment=()=>raw.stringify({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null});
  async function capture(input,options,cutoffRequest){let controller,forward;try{

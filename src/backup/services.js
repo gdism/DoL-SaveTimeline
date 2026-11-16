@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,diagnostics,disposed=false;
+    let repository,firstExportState,providerPublication,diagnostics,portableVerifier,disposed=false;
     function diagnosticFacts(){const p=host.rewindReadPriority,valid=p==null||p.ok&&p.value?.version===1&&typeof p.value.realtimeBusy==='boolean';return {module:'backup',mode,activeOperations:controllers.size,inFlight:controllers.size>0,preparedExports:exports.size,realtimeBusy:!valid||!!p?.value.realtimeBusy,priorityUnavailable:!valid};}
     function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
     const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
@@ -102,6 +102,7 @@ function createBackupServices(host, mode) {
         removeBatch:(request,options)=>controlled('delete-implicit-batch',options,signal=>repo().removeBatch(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
+        verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>(portableVerifier||(portableVerifier=createPortableTimelineVerifier(host))).verify(wire,normal,budgets,{signal})),
         inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
@@ -120,9 +121,9 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;diagnostics?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;diagnostics?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
-    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','inspectFull','prepareFull','prepare'];
+    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
     // Download and release stay synchronous: preserve the user-activation boundary.
     for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}

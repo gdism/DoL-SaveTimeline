@@ -1,9 +1,4 @@
 // Shared finite limits, frozen before asynchronous cutoff storage begins.
-function copyTimelineRecordingFrontierBudget(input){
-    const reject=reason=>{throw Object.assign(Error(reason),{code:'REQUEST_INVALID'});},d=Object.getOwnPropertyDescriptors(input||{}),keys=['maxQueues','maxPendingNodes','maxMs'];
-    if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))reject('Explicit frontier queue/node/time limits required');
-    const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxQueues<1||b.maxQueues>100000||b.maxPendingNodes<1||b.maxPendingNodes>1000000||b.maxMs<1||b.maxMs>600000)reject('Frontier budget outside finite range');return b;
-}
 // Explicitly started native-step producer. Product startup/fork policy is separate.
 function createTimelineRecorder(host,timeline,getSession,notify){
     const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
