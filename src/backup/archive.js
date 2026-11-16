@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
@@ -50,6 +50,7 @@ function createFullArchive(host) {
             if(!Array.isArray(input.timelineAttachments)||!input.timelineAttachments.length||input.timelineAttachments.length>4093)issue('REQUEST_INVALID','Explicit bounded attachment list required');const ids=new Set(),reader=createPortableTimelineVerifier(host);let chars=0;
             try{input.timelineAttachments=input.timelineAttachments.map(a=>{if(!a||Object.keys(a).some(k=>!['backupId','wire','budgets','storedRecord'].includes(k))||!['backupId','wire','budgets'].every(k=>Object.hasOwn(a,k)))issue('REQUEST_INVALID','Exact attachment selection required');uuid(a.backupId);if(ids.has(a.backupId)||typeof a.wire!=='string'||!a.wire.length||(chars+=a.wire.length)>96*1024*1024)issue('REQUEST_INVALID','Duplicate or oversized attachment selection');ids.add(a.backupId);const normal=input.saves.find(s=>s.kind==='implicit'&&s.backupId===a.backupId);if(!normal||normal.nativeOnly!==false)issue('REQUEST_INVALID','Attachment requires matching selected implicit body');return {backupId:a.backupId,wire:a.wire,budgets:reader.copyBudgets(a.budgets),...(Object.hasOwn(a,'storedRecord')?{storedRecord:createStoredAttachmentRecord(host).freeze(a.storedRecord)}:{})};});}finally{reader.dispose();}
         }
+        if(Object.hasOwn(input,'runtimeConfigurations')){const v=input.runtimeConfigurations;if(!Array.isArray(v)||v.length<1||v.length>2||new Set(v.map(r=>r?.module)).size!==v.length||v.some(r=>!['backup','rewind'].includes(r?.module)))issue('REQUEST_INVALID','Distinct selected module settings required');input.runtimeConfigurations=data.parsePlain(data.stringify(v),131072);}
         if(input.historicalSettings!==undefined&&input.historicalSettings!==null)input.historicalSettings=data.parsePlain(data.stringify(data.nativeData(input.historicalSettings)),65536);
         if(input.runtimeLog!==undefined&&input.runtimeLog!==null)input.runtimeLog=createArchiveLogContent(host).freeze(input.runtimeLog);
         if(Object.hasOwn(input,'runtimeLogs')){if(Object.hasOwn(input,'runtimeLog'))issue('REQUEST_INVALID','Choose legacy single or module-set logs, not both');const set=createArchiveLogSet(host).freeze(input.runtimeLogs,input.runtimeLogBudget);input.runtimeLogs=set.packets;input.runtimeLogBudget=set.budget;}
@@ -61,9 +62,9 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -72,6 +73,7 @@ function createFullArchive(host) {
             if(manifest.packageVersion===2){manifest.selection.runtimeLog=!!input.runtimeLog;manifest.runtimeLog={state:input.runtimeLog?'included':'not-provided',path:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.jsonl':null,descriptorPath:input.runtimeLog?'logs/'+input.runtimeLog.scope.split('|')[0]+'.json':null};}
             if(manifest.packageVersion===3||manifest.packageVersion>=4&&(input.runtimeLogs||input.runtimeLog)){const set=createArchiveLogSet(host).freeze(input.runtimeLogs||[input.runtimeLog],input.runtimeLogBudget);manifest.selection.runtimeLogs=set.packets.map(p=>p.scope.split('|')[0]);manifest.runtimeLogs={state:'included',entries:set.packets.map(p=>{const module=p.scope.split('|')[0];return {module,scope:p.scope,state:'included',path:'logs/'+module+'.jsonl',descriptorPath:'logs/'+module+'.json'};}),budget:set.budget,totalEntries:set.entries,totalBytes:set.byteCount};}
             if(manifest.packageVersion>=2&&input.historicalSettings){manifest.selection.historicalSettings=true;manifest.historicalSettings={state:'included',path:'settings/historical.json',coverage:'historical-runtime-only'};}
+            if(input.runtimeConfigurations){manifest.selection.runtimeConfigurations=input.runtimeConfigurations.map(r=>r.module);manifest.runtimeConfigurations={state:'included',coverage:'implemented-runtime-parameters',entries:[]};}
             if(input.timelineAttachments){manifest.selection.timelineAttachments=input.timelineAttachments.map(a=>a.backupId);manifest.timelineAttachments={state:'included',coverage:'selected-implicit-attachments',entries:[]};}
             if(input.implicitRecords){manifest.selection.implicitRecords=input.implicitRecords.map(r=>r.backupId);manifest.implicitRecords={state:'included',entries:[]};}
             async function add(path,bytes,metadata){
@@ -115,6 +117,7 @@ function createFullArchive(host) {
                 warnings.push({code:'SETTINGS_PARTIAL_SCOPE',reason:'Only implemented historical runtime settings are included'});
                 if(record.environment.gameVersion!==host.StartConfig?.version||record.environment.engineVersion!==host.engineVersion)warnings.push({code:'SETTINGS_ENVIRONMENT_DIFFERS',reason:'Stored settings snapshot environment differs; no migration or application performed'});
             }
+            if(input.runtimeConfigurations){for(const selected of input.runtimeConfigurations){cancelled(signal);const record=await createRuntimeConfigurationRecord(host).check(selected);cancelled(signal);if(record.environment.namespace!==host.Config?.saves?.id)issue('GAME_MISMATCH','Runtime settings belong to another game');const path='settings/runtime/'+record.module+'.json';await add(path,byteTools.bytes(data.stringify(record)),{kind:'runtime-configuration',module:record.module,formatVersion:'ab2-runtime-configuration-v1'});manifest.runtimeConfigurations.entries.push({module:record.module,path,recordSha256:record.recordSha256});}warnings.push({code:'SETTINGS_IMPLEMENTED_SCOPE',reason:'Only selected currently implemented module runtime parameters; no settings applied'});}
             const logPackets=input.runtimeLogs|| (input.runtimeLog?[input.runtimeLog]:[]);
             const logChecks=input.runtimeLogs?(await createArchiveLogSet(host).verify(logPackets,input.runtimeLogBudget,{signal})).checked:await Promise.all(logPackets.map(p=>createArchiveLogContent(host).verify(p,{signal})));
             for(const checked of logChecks){const {text,...descriptor}=checked.content,module=checked.content.scope.split('|')[0];
