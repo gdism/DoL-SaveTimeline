@@ -1,5 +1,17 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,diagnostics,portableVerifier,disposed=false;
+    let repository,firstExportState,providerPublication,diagnostics,portableVerifier,storedReader,disposed=false;
+    function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
+    function stored(){
+        if(storedReader)return storedReader;
+        const verifier=portable(),driver=createTimelineAttachmentStore(host);
+        // Only the existing store's read method is passed through. No persistence API is published.
+        const readOnly=Object.freeze({read:driver.read});
+        return storedReader=createTimelineAttachmentPersistence(host,()=>disposed,()=>{
+            const p=host.rewindReadPriority;if(p==null)return false;
+            if(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean')throw Object.assign(Error('Unknown readonly priority protocol'),{code:'PRIORITY_UNAVAILABLE'});
+            return p.value.realtimeBusy;
+        },{copyBudgets:verifier.copyBudgets,verify:verifier.verify,readNormal:(id,o)=>repo().read(id,o)},readOnly);
+    }
     function diagnosticFacts(){const p=host.rewindReadPriority,valid=p==null||p.ok&&p.value?.version===1&&typeof p.value.realtimeBusy==='boolean';return {module:'backup',mode,activeOperations:controllers.size,inFlight:controllers.size>0,preparedExports:exports.size,realtimeBusy:!valid||!!p?.value.realtimeBusy,priorityUnavailable:!valid};}
     function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
     const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
@@ -102,7 +114,8 @@ function createBackupServices(host, mode) {
         removeBatch:(request,options)=>controlled('delete-implicit-batch',options,signal=>repo().removeBatch(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
-        verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>(portableVerifier||(portableVerifier=createPortableTimelineVerifier(host))).verify(wire,normal,budgets,{signal})),
+        verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>portable().verify(wire,normal,budgets,{signal})),
+        readStoredAttachment:(selection,budgets,options)=>controlled('read-stored-timeline-attachment',options,signal=>stored().read(selection,budgets,{signal})),
         inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,attachmentBudgets:options?.attachmentBudgets,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
@@ -121,9 +134,9 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;diagnostics?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
-    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','inspectFull','prepareFull','prepare'];
+    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
     // Download and release stay synchronous: preserve the user-activation boundary.
     for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}

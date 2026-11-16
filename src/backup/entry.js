@@ -74,6 +74,7 @@ function createBackupModule(adapter, services, host, options) {
         releaseNativeExport: function (handle) { return services.release(handle); },
         prepareFullArchiveNativeRestore: function(input,selection,budget,options){return createFullArchiveNativeRestore(host||{},()=>disposed,(v,b,o)=>services.inspectFull(v,b,o),(t,o)=>api.prepareNativeSaveRestore(t,o)).prepare(input,selection,budget,options);},
         verifyPortableTimelineAttachment:(wire,normal,budgets,options)=>services.verifyTimelineAttachment(wire,normal,budgets,options),
+        readStoredTimelineAttachment:(selection,budgets,options)=>services.readStoredAttachment(selection,budgets,options),
         inspectFullArchive: function(input,budget,options){return services.inspectFull(input,budget,options);},
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
