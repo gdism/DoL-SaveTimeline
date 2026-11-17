@@ -49,6 +49,7 @@ function createBackupModule(adapter, services, host, options) {
         },
         readFirstExportRecord: function (options) { return services.readFirstExport(options); },
         recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
+        captureConnectedRuntimeConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','runtime-configuration-bridge')):createRuntimeConfigurationBridge(host||{}).client.captureRuntimeConfiguration(options),
         captureConnectedHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.captureHistoricalConfiguration(options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         prepareConnectedRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.prepareRuntimeLogJSONL(budget,options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),

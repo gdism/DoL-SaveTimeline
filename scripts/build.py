@@ -25,7 +25,7 @@ COMMON = [
     "src/shared/recovery-service.js",
     "src/shared/bounded-lz.js",
     "src/shared/host.js",
-    "src/shared/historical-backup-bridge.js", "src/shared/rewind-export-bridge.js",
+    "src/shared/historical-backup-bridge.js", "src/shared/rewind-export-bridge.js", "src/shared/runtime-configuration-bridge.js",
     "src/adapters/game/native-save.js",
     "src/adapters/game/capabilities.js", "src/adapters/game/slots.js",
 ]
