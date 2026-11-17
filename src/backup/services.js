@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
+    let liveVerifier,repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
     function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
     function stored(){
         if(storedReader)return storedReader;
@@ -120,6 +120,7 @@ function createBackupServices(host, mode) {
         removeBatch:(request,options)=>controlled('delete-implicit-batch',options,signal=>repo().removeBatch(request,{signal:signal})),
         inspectMods:()=>disposed?Promise.resolve(unavailable('inspect-mods')):createModCollector(host).inspect(),
         collectMods:(request,options)=>controlled('collect-mods',options,signal=>createModCollector(host).collect(request,{signal:signal,onProgress:options?.onProgress})),
+        verifyLiveTimeline:(wire,budget,options)=>controlled('verify-live-timeline',options,signal=>(liveVerifier||(liveVerifier=createLiveTimelineArchive(host,()=>disposed,()=>{const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))throw Object.assign(Error('Known readonly priority protocol required'),{code:'PRIORITY_UNAVAILABLE'});return !!p?.value.realtimeBusy;}))).verify(wire,budget,{signal})),
         verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>portable().verify(wire,normal,budgets,{signal})),
         readStoredAttachment:(selection,budgets,options)=>controlled('read-stored-timeline-attachment',options,signal=>stored().read(selection,budgets,{signal})),
         inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,attachmentBudgets:options?.attachmentBudgets,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
@@ -140,9 +141,9 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
-    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','readStoredAttachment','inspectFull','prepareFull','prepare'];
+    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
     // Download and release stay synchronous: preserve the user-activation boundary.
     for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}
