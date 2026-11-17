@@ -123,7 +123,7 @@ function createBackupServices(host, mode) {
         verifyLiveTimeline:(wire,budget,options)=>controlled('verify-live-timeline',options,signal=>(liveVerifier||(liveVerifier=createLiveTimelineArchive(host,()=>disposed,()=>{const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))throw Object.assign(Error('Known readonly priority protocol required'),{code:'PRIORITY_UNAVAILABLE'});return !!p?.value.realtimeBusy;}))).verify(wire,budget,{signal})),
         verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>portable().verify(wire,normal,budgets,{signal})),
         readStoredAttachment:(selection,budgets,options)=>controlled('read-stored-timeline-attachment',options,signal=>stored().read(selection,budgets,{signal})),
-        inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,attachmentBudgets:options?.attachmentBudgets,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
+        inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,attachmentBudgets:options?.attachmentBudgets,liveTimelineBudgets:options?.liveTimelineBudgets,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
             // Preserve the frozen request guarantee before reading any persistent state.
