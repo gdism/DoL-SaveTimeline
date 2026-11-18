@@ -1,6 +1,6 @@
 // Admission only: the existing runtime logger owns bounds and explicit persistence.
 function createBackupOperationAudit(host,emit){
-    const fields=['committed','stateApplied','normalSaveApplied','writerCapabilitiesImported','attachmentComplete','persistentDataWritten','normalCompletionStateUpdated','alreadyStored','recordsAdded','recordsVerified','existingRecordsVerified','byteCount','wireChars','sha256','archiveSha256','normalBackupId','recordSha256','storedAttachmentVerified','preparedChainVerified','preparedLibraryVerified','backupId','revision','completion','released','diskConfirmed','status'];
+    const fields=['committed','stateApplied','normalSaveApplied','writerCapabilitiesImported','attachmentComplete','persistentDataWritten','normalCompletionStateUpdated','alreadyStored','recordsAdded','recordsVerified','existingRecordsVerified','byteCount','wireChars','sha256','archiveSha256','normalBackupId','recordSha256','storedAttachmentVerified','preparedChainVerified','preparedLibraryVerified','backupId','revision','completion','released','diskConfirmed','status','loggingApplied','settingsApplied','rewindSettingsApplied','normalRecordPublished','stagedOnly','timelineImported','scope','storageSha256'];
     let sequence=0,sessionId=null;
     const now=()=>host.performance?.now?.()??Date.now();
     function primitive(object,key){

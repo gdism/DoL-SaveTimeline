@@ -1,6 +1,6 @@
 // Admission only: the existing runtime logger owns bounds and explicit persistence.
 function createTimelineOperationAudit(host,emit){
-    const fields=['committed','stateApplied','normalSaveApplied','writerCapabilitiesImported','attachmentComplete','persistentDataWritten','normalCompletionStateUpdated','alreadyStored','recordsAdded','recordsVerified','existingRecordsVerified','byteCount','wireChars','sha256','archiveSha256','normalBackupId','recordSha256','storedAttachmentVerified','preparedChainVerified','preparedLibraryVerified'];
+    const fields=['committed','stateApplied','normalSaveApplied','writerCapabilitiesImported','attachmentComplete','persistentDataWritten','normalCompletionStateUpdated','alreadyStored','recordsAdded','recordsVerified','existingRecordsVerified','byteCount','wireChars','sha256','archiveSha256','normalBackupId','recordSha256','storedAttachmentVerified','preparedChainVerified','preparedLibraryVerified','loggingApplied','settingsApplied','rewindSettingsApplied','normalRecordPublished','stagedOnly','timelineImported','scope','storageSha256','revision'];
     let sequence=0,sessionId=null;
     const now=()=>host.performance?.now?.()??Date.now();
     function primitive(object,key){
