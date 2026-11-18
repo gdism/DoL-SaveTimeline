@@ -1002,6 +1002,36 @@ async function check(profile, html) {
                 report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
                 const cold=require('../tests/browser-runtime-settings-storage.cjs');report.runtimeSettingsStorageCold=await observedProbe(client,'('+cold.toString()+')("cold",'+JSON.stringify(report.runtimeSettingsStorage)+')',report,'runtimeSettingsStorageCold',60);if(report.runtimeSettingsStorageCold.status!=='passed')throw Error('Cold automatic logs failed');save();}
 
+        if(process.argv.includes('--default-verified-cache')&&profile!=='backup-only'){const exercise=require('../tests/browser-default-verified-cache.cjs');report.stage='default-verified-cache';report.defaultVerifiedCache=await observedProbe(client,'('+exercise.toString()+')("initial")',report,'defaultVerifiedCache',180);if(report.defaultVerifiedCache.status!=='passed')throw Error('Default verified cache proof failed');save();
+                const restartKey='defaultVerifiedCacheRestart';report.stage='default-cache-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
+                try{await client.send('Browser.close');}catch(_){}client.close();client=null;
+                let closed=await exitObserved(browser,3000);if(!closed){browser.kill();closed=await exitObserved(browser,3000);}
+                report[restartKey].oldProcessClosed=closed;let endpointGone=false;
+                for(let i=0;i<30;i++){try{await targets(endpoint,600);}catch(_){endpointGone=true;break;}await pause(100);}
+                report[restartKey].oldEndpointGone=endpointGone;save();
+                if(!closed||!endpointGone){record.cleanupUncertain=true;throw Error('Owned old process/endpoint closure unverified; restart refused');}
+                // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
+                if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
+                browser=spawn(browserFile,[
+                    '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
+                    resolver,
+                    '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
+                ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});
+                for(let i=0;i<100&&!fs.existsSync(active)&&!spawnError;i++)await pause(100);
+                if(spawnError||!fs.existsSync(active))throw spawnError||Error('Owned browser restart failed');
+                const restartPort=fs.readFileSync(active,'utf8').split('\n')[0];if(!/^\d+$/.test(restartPort))throw Error('New owned endpoint invalid');
+                endpoint='http://127.0.0.1:'+restartPort;let restartedPages=[];
+                for(let i=0;i<50;i++){restartedPages=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);if(restartedPages.length===1)break;await pause(100);}
+                if(restartedPages.length!==1)throw Error('Owned restarted target not unique');
+                report[restartKey].newProcessPid=browser.pid;report[restartKey].newTargetId=restartedPages[0].id;
+                client=await connect(endpoint,60000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},restartedPages[0].id);await client.send('Page.enable');
+                await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
+                const reloaded=await client.evaluate(checkExpression);
+                if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
+                if(split){report.splitModules.newProcessObservedOrder=reloaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.newProcessObservedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Cold split loader order changed');if(!Array.isArray(reloaded.extra)||reloaded.extra.length!==1||digest(reloaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Cold split backup source differs');report.splitModules.newProcessIdentityVerified=true;}
+                report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
+                const cold=require('../tests/browser-default-verified-cache.cjs');report.defaultVerifiedCacheCold=await observedProbe(client,'('+cold.toString()+')("resume",'+JSON.stringify(report.defaultVerifiedCache)+')',report,'defaultVerifiedCacheCold',60);if(report.defaultVerifiedCacheCold.status!=='passed')throw Error('Cold default verified cache failed');save();}
+
         if(process.argv.includes('--apply-runtime-logging')){const exercise=require('../tests/browser-runtime-logging-application.cjs');report.stage='runtime-logging-application';report.runtimeLoggingApplication=await observedProbe(client,'('+exercise.toString()+')()',report,'runtimeLoggingApplication',180);if(report.runtimeLoggingApplication.status!=='passed')throw Error('Runtime logging application failed');save();}
         if(process.argv.includes('--shared-log-buffer')){const exercise=require('../tests/browser-shared-log-buffer.cjs');report.stage='shared-log-buffer';report.sharedLogBuffer=await client.evaluate('('+exercise.toString()+')()');if(report.sharedLogBuffer.status!=='passed')throw Error('Shared log buffer proof failed');save();}
         if(exerciseContentCollection){const exercise=require('../tests/browser-content-collection.cjs');report.stage='content-collection';const c=await client.evaluate('('+exercise.toString()+')()');if(c.status!=='passed')throw Error('Common content collection failed');if(c.base64){const disk=Buffer.from(c.base64,'base64');delete c.base64;if(disk.length!==c.byteCount||digest(disk)!==c.sha256)throw Error('Collected disk identity differs');const Parser=require('../tests/jszip-fixture.cjs'),z=await Parser.loadAsync(disk,{checkCRC32:true}),m=JSON.parse(await z.file('manifest.json').async('string'));if(m.packageVersion!==3||JSON.stringify(m.selection.runtimeLogs)!==JSON.stringify(c.logModules)||!!m.selection.historicalSettings!==c.historicalSettings||m.runtimeLogs.totalEntries!==c.logTotals.entries||m.runtimeLogs.totalBytes!==c.logTotals.byteCount)throw Error('Independent common content selection differs');for(const e of m.entries){const bytes=await z.file(e.path).async('nodebuffer');if(bytes.length!==e.bytes||digest(bytes)!==e.sha256)throw Error('Common content entry SHA differs');}fs.writeFileSync(path.join(folder,'collected-content.zip'),disk,{flag:'wx'});c.independentCRCAndAllEntryHashes=true;}report.contentCollection=c;save();}

@@ -29,6 +29,9 @@ function decideTimelineAnchor(policy,state,ordinal,root,explicit){
     const active=policy?.value,force=root||explicit||!!active&&(!state||state.generation!==policy.generation||ordinal-state.ordinal>=active.everySteps);
     return {force:force,state:force?{ordinal:ordinal,generation:policy?.generation??0}:state};
 }
+// User-confirmed live-module cache defaults; temporary offline readers remain opt-in.
+function defaultVerifiedTimelineCacheLimits(){return {maxEntries:1000,maxEncodedBytes:134217728};}
+function resolveVerifiedTimelineCacheLimits(input){if(input===null)return null;const d=Object.getOwnPropertyDescriptors(input===undefined?{}:input),v=defaultVerifiedTimelineCacheLimits();if(Reflect.ownKeys(d).some(k=>!['maxEntries','maxEncodedBytes'].includes(k)||d[k].get||d[k].set))throw Object.assign(Error('Known plain cache limit overrides required'),{code:'REQUEST_INVALID'});for(const k of Object.keys(v))if(Object.hasOwn(d,k))v[k]=d[k].value;if(!Number.isSafeInteger(v.maxEntries)||v.maxEntries<1||v.maxEntries>10000||!Number.isSafeInteger(v.maxEncodedBytes)||v.maxEncodedBytes<1||v.maxEncodedBytes>1073741824)throw Object.assign(Error('Finite verified-cache limits required'),{code:'REQUEST_INVALID'});return v;}
 // Contains only independently reconstructed, published strings and their immutable closure proof.
 function createVerifiedTimelineCache(host){
     const raw=createDataTools(host.JSON),bytes=createByteTools(host),entries=new Map();let limits=null,size=0,hits=0,misses=0,released=0,oversized=0,generation=0;
