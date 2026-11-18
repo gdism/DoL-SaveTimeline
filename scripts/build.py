@@ -18,7 +18,7 @@ COMMON = [
     "src/shared/history-parameters.js",
     "src/shared/historical-settings.js",
     "src/shared/timeline-read-budgets.js", "src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-repository.js", "src/rewind/frozen-timeline.js", "src/rewind/timeline-compression.js", "src/rewind/normal-chain-binding.js", "src/rewind/timeline-attachment.js", "src/shared/portable-timeline.js", "src/shared/live-timeline.js", "src/rewind/attachment-store.js", "src/rewind/attachment-persistence.js",
-    "src/shared/runtime-configuration.js", "src/rewind/runtime-log-store.js", "src/rewind/runtime-diagnostics.js",
+    "src/shared/runtime-configuration.js", "src/shared/runtime-configuration-storage.js", "src/rewind/runtime-log-store.js", "src/rewind/runtime-diagnostics.js",
     "src/shared/zip-store.js",
     "src/shared/recovery-store.js",
     "src/shared/recovery-repository.js",

@@ -1,5 +1,6 @@
 function createBackupServices(host, mode) {
-    let liveVerifier,repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
+    let runtimeSettings,liveVerifier,repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
+    function storedRuntime(){return runtimeSettings||(runtimeSettings=createRuntimeConfigurationStorage(host,'backup',()=>disposed));}
     function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
     function stored(){
         if(storedReader)return storedReader;
@@ -80,6 +81,8 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     const core={
+        readRuntimeConfiguration:options=>storedRuntime().read(options),
+        saveRuntimeConfiguration:(record,expected,options)=>storedRuntime().save(record,expected,options),
         captureRuntimeConfiguration:options=>disposed?Promise.resolve(unavailable('runtime-configuration')):(runtimeConfiguration||(runtimeConfiguration=createRuntimeConfigurationCapture(host,'backup',()=>{const a=autoLogs().inspect().value;return {logging:{...logs().configuration(),automatic:a.enabled,intervalMs:a.intervalMs},rewind:null};},()=>disposed))).capture(options),
         enableAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().enable(),
         configureAutomaticRuntimeLogging:input=>disposed?unavailable('runtime-diagnostics'):autoLogs().configure(input),
@@ -141,9 +144,9 @@ function createBackupServices(host, mode) {
             return result;
         }),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
-    const audited=['save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
+    const audited=['readRuntimeConfiguration','saveRuntimeConfiguration','save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
     // Download and release stay synchronous: preserve the user-activation boundary.
     for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}
