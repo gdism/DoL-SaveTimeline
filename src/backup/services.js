@@ -1,5 +1,5 @@
 function createBackupServices(host, mode) {
-    let loggingApplication,runtimeSettings,liveVerifier,repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
+    let attachmentImporter,loggingApplication,runtimeSettings,liveVerifier,repository,firstExportState,providerPublication,runtimeConfiguration,automaticLogs,diagnostics,portableVerifier,storedReader,disposed=false;
     function storedRuntime(){return runtimeSettings||(runtimeSettings=createRuntimeConfigurationStorage(host,'backup',()=>disposed));}
     function portable(){return portableVerifier||(portableVerifier=createPortableTimelineVerifier(host));}
     function stored(){
@@ -127,6 +127,7 @@ function createBackupServices(host, mode) {
         verifyLiveTimeline:(wire,budget,options)=>controlled('verify-live-timeline',options,signal=>(liveVerifier||(liveVerifier=createLiveTimelineArchive(host,()=>disposed,()=>{const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))throw Object.assign(Error('Known readonly priority protocol required'),{code:'PRIORITY_UNAVAILABLE'});return !!p?.value.realtimeBusy;}))).verify(wire,budget,{signal})),
         verifyTimelineAttachment:(wire,normal,budgets,options)=>controlled('verify-portable-timeline',options,signal=>portable().verify(wire,normal,budgets,{signal})),
         readStoredAttachment:(selection,budgets,options)=>controlled('read-stored-timeline-attachment',options,signal=>stored().read(selection,budgets,{signal})),
+        importStoredAttachment:(input,selection,budget,options)=>controlled('import-stored-timeline-attachment',options,signal=>(attachmentImporter||(attachmentImporter=createFullArchiveStoredAttachmentImport(host,()=>disposed,(v,b,o)=>createFullArchiveInspector(host).inspect(v,b,o)))).importSelected(input,selection,budget,{signal,attachmentBudgets:options?.attachmentBudgets,liveTimelineBudgets:options?.liveTimelineBudgets})),
         inspectFull:(input,budget,options)=>controlled('inspect-full-archive',options,signal=>createFullArchiveInspector(host).inspect(input,budget,{signal,attachmentBudgets:options?.attachmentBudgets,liveTimelineBudgets:options?.liveTimelineBudgets,check:()=>{if(disposed)throw Object.assign(Error('Inspector disposed'),{code:'MODULE_DISPOSED'});}})),
         prepareFull:(request,options)=>controlled('prepare-full-export',options,async signal=>{
             if(signal.aborted)return failure('CANCELLED','prepare-full-export');
@@ -147,7 +148,7 @@ function createBackupServices(host, mode) {
         prepare:prepare,download:download,release:release,
         dispose:function(){disposed=true;runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
-    const audited=['applyRuntimeLoggingConfiguration','readRuntimeConfiguration','saveRuntimeConfiguration','save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
+    const audited=['importStoredAttachment','applyRuntimeLoggingConfiguration','readRuntimeConfiguration','saveRuntimeConfiguration','save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}
     // Download and release stay synchronous: preserve the user-activation boundary.
     for(const name of ['download','release']){const action=core[name];core[name]=(...args)=>audit.sync(name,()=>action(...args));}
