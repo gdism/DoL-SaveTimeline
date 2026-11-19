@@ -49,6 +49,46 @@ function createBackupStore(host) {
         });
     }
     function read(backupId,signal){return transaction(['backups','payloads'],'readonly',signal,t=>readIn(t,backupId,t.done));}
+    // Exact imports never call stage/publish, which intentionally create new metadata.
+    function importEqual(a,b){
+        if(a===b)return true;
+        if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+        const x=Object.getOwnPropertyDescriptors(a),y=Object.getOwnPropertyDescriptors(b),keys=Reflect.ownKeys(x);
+        return keys.length===Reflect.ownKeys(y).length&&keys.every(k=>typeof k==='string'&&y[k]&&!x[k].get&&!x[k].set&&!y[k].get&&!y[k].set&&importEqual(x[k].value,y[k].value));
+    }
+    function importLayout(t){
+        const tables=['backups','payloads','requests'];
+        if(t.tx.db.objectStoreNames.length!==3||tables.some(k=>!t.tx.db.objectStoreNames.contains(k)))throw problem('SCHEMA_UNSUPPORTED','Exact backup import requires the known three-table schema');
+        for(const [name,key]of [['backups','backupId'],['payloads','payloadId'],['requests','requestId']]){
+            const store=t.tx.objectStore(name);
+            if(store.keyPath!==key||store.autoIncrement||store.indexNames.length!==(name==='backups'?1:0))throw problem('SCHEMA_UNSUPPORTED','Unknown backup import storage layout');
+            if(name==='backups'){
+                if(!store.indexNames.contains('createdAtId'))throw problem('SCHEMA_UNSUPPORTED','Backup chronological index missing');
+                const index=store.index('createdAtId');
+                if(!importEqual(index.keyPath,['createdAt','backupId'])||index.unique||index.multiEntry)throw problem('SCHEMA_UNSUPPORTED','Unknown backup chronological index');
+            }
+        }
+    }
+    function exactIn(t,snapshot,done){
+        importLayout(t);
+        t.then(t.tx.objectStore('backups').get(snapshot.record.backupId),record=>
+            t.then(t.tx.objectStore('payloads').get(snapshot.payload.payloadId),payload=>
+                t.then(t.tx.objectStore('requests').get(snapshot.request.requestId),request=>done({record,payload,request}))));
+    }
+    function readExact(snapshot,signal){return transaction(['backups','payloads','requests'],'readonly',signal,t=>exactIn(t,snapshot,t.done));}
+    function importExact(snapshot,signal,check){
+        return transaction(['backups','payloads','requests'],'readwrite',signal,t=>exactIn(t,snapshot,current=>{
+            check?.();const present=['record','payload','request'].filter(k=>current[k]!==undefined);
+            if(present.length){
+                if(present.length!==3||!importEqual(current,snapshot))throw problem('IMPORT_CONFLICT','Existing normal record, payload or request differs or is incomplete; nothing overwritten');
+                t.done({alreadyStored:true});return;
+            }
+            t.tx.objectStore('payloads').add(snapshot.payload);
+            t.tx.objectStore('backups').add(snapshot.record);
+            t.tx.objectStore('requests').add(snapshot.request);
+            t.done({alreadyStored:false});
+        }));
+    }
     function stage(snapshot,signal){
         return transaction(['backups','payloads','requests'],'readwrite',signal,t=>{
             t.then(t.tx.objectStore('requests').get(snapshot.record.requestId),request=>{
@@ -153,5 +193,5 @@ function createBackupStore(host) {
             });
         });
     }
-    return Object.freeze({stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
+    return Object.freeze({importExact,readExact,stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
 }
