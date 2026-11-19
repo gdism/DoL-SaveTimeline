@@ -148,6 +148,7 @@ function createBackupServices(host, mode) {
             if(result.ok){result.value.manifest=built.value.manifest;result.value.manifestSha256=built.value.manifestSha256;result.warnings=built.warnings;}
             return result;
         }),
+        auditCloneOperation:(operation,action)=>audit.run(operation,action),
         prepare:prepare,download:download,release:release,
         dispose:function(){disposed=true;runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };

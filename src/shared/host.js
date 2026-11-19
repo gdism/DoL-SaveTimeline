@@ -6,6 +6,7 @@ function resolveGameHost() {
         get State() { return typeof State === 'undefined' ? window.SugarCube && window.SugarCube.State : State; },
         get Engine() { return typeof Engine === 'undefined' ? window.SugarCube && window.SugarCube.Engine : Engine; },
         get Config() { return typeof Config === 'undefined' ? window.SugarCube && window.SugarCube.Config : Config; },
+        get storage() { return typeof storage === 'undefined' ? window.SugarCube && window.SugarCube.storage : storage; },
         get Save() { return typeof Save === 'undefined' ? window.SugarCube && window.SugarCube.Save : Save; },
         get Story() { return typeof Story === 'undefined' ? window.SugarCube && window.SugarCube.Story : Story; },
         get idb() { return typeof idb === 'undefined' ? undefined : idb; },
