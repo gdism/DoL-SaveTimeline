@@ -29,3 +29,28 @@ function createRuntimeLoggingApplication(host,module,getCurrent,applySettings,is
  async function apply(input,options){if(busy)return failure('OPERATION_BUSY','apply-runtime-logging');busy=true;try{if(isDisposed())issue('MODULE_DISPOSED','Logging settings owner disposed');const environment=env(),before=raw.parsePlain(raw.stringify(raw.nativeData(getCurrent())),65536);if(isDisposed())issue('MODULE_DISPOSED','Logging settings owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Logging settings cancelled');const selected=await codec.check(input);if(isDisposed())issue('MODULE_DISPOSED','Logging settings owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Logging settings cancelled');if(!same(environment,env())||selected.module!==module||!same(selected.environment,environment))issue('ENVIRONMENT_MISMATCH','Compatible own-module logging settings required');if(!same(before,getCurrent()))issue('CONFIGURATION_CHANGED','Logging settings changed while checking selection');const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known runtime priority required');if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');const r=applySettings(selected.settings.logging);if(!r.ok)return r;return ok({...r.value,recordSha256:selected.recordSha256,scope:'logging-only',settingsApplied:false,rewindSettingsApplied:false,stateApplied:false,persistentDataWritten:false,fullClone:false});}catch(e){return failure(e.code||'SETTINGS_APPLY_FAILED','apply-runtime-logging',{reason:e.message,loggingApplied:false,settingsApplied:false,stateApplied:false});}finally{busy=false;}}
  return Object.freeze({apply});
 }
+
+// Explicit cache component only: persistent history and pending captures are never evicted.
+function createRuntimeVerifiedCacheApplication(host,getCurrent,applyLimits,isDisposed){
+ const codec=createRuntimeConfigurationRecord(host),data=createDataTools(host.JSON);let busy=false;
+ const env=()=>({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version,engineVersion:host.engineVersion}),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536),same=(a,b)=>a===null||b===null?a===b:a.maxEntries===b.maxEntries&&a.maxEncodedBytes===b.maxEncodedBytes,sameEnv=(a,b)=>['namespace','gameVersion','engineVersion'].every(k=>a[k]===b[k]),issue=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+ const facts={scope:'verified-cache-only',settingsApplied:false,rewindSettingsApplied:false,loggingApplied:false,stateApplied:false,persistentDataWritten:false,fullClone:false};
+ async function apply(input,options){
+  if(busy)return failure('OPERATION_BUSY','apply-runtime-verified-cache',{...facts,verifiedCacheApplied:false});busy=true;let attempted=false;
+  try{
+   if(isDisposed())issue('MODULE_DISPOSED','Cache settings owner disposed');const environment=env(),before=copy(getCurrent());if(options?.signal?.aborted)issue('CANCELLED','Cache settings cancelled');
+   const selected=await codec.check(input);
+   if(isDisposed())issue('MODULE_DISPOSED','Cache settings owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Cache settings cancelled');
+   if(!sameEnv(environment,env())||selected.module!=='rewind'||!sameEnv(selected.environment,environment))issue('ENVIRONMENT_MISMATCH','Compatible rewind settings required');
+   if(!same(before,getCurrent()))issue('CONFIGURATION_CHANGED','Cache settings changed while checking selection');
+   const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known runtime priority required');
+   if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');
+   attempted=true;const r=applyLimits(selected.settings.rewind.verifiedCache);
+   if(!r.ok){if(!same(before,getCurrent()))issue('SETTINGS_APPLY_UNCONFIRMED','Cache limits changed despite application failure');attempted=false;return {...r,details:{...r.details,...facts,verifiedCacheApplied:false}};}
+   if(!same(selected.settings.rewind.verifiedCache,getCurrent()))issue('SETTINGS_APPLY_UNCONFIRMED','Effective cache limits differ from selection');
+   return ok({...r.value,...facts,verifiedCacheApplied:true,recordSha256:selected.recordSha256});
+  }catch(e){return failure(attempted?'SETTINGS_APPLY_UNCONFIRMED':e.code||'SETTINGS_APPLY_FAILED','apply-runtime-verified-cache',{...facts,reason:e.message,verifiedCacheApplied:attempted?null:false,verifiedCacheApplicationAttempted:attempted,cacheEvictionMayHaveOccurred:attempted});}
+  finally{busy=false;}
+ }
+ return Object.freeze({apply});
+}
