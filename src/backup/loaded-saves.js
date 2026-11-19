@@ -76,5 +76,20 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
         const rows=copy(page.rows,1048576);if(rows.length>o.b.maxEntries||bytes.bytes(data.stringify(rows)).length>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','List metadata exceeds budget');for(const r of rows)if(!id(r.loadedSaveId)||r.archiveSha256!==r.loadedSaveId.slice(0,64)||!sha(r.recordSha256))issue('LOADED_SAVE_INVALID','Malformed stored list metadata');
         return ok({entries:rows,hasMore:page.hasMore,after:rows.at(-1)?.loadedSaveId||q.after,metadataOnly:true,sourceArchiveVerified:false,stateApplied:false,fullClone:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_READ_FAILED','list-loaded-saves',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
-    return Object.freeze({importAll,read,list});
+    async function prepareRestore(selection,input,options){
+        let operationId=null;
+        try{
+            const selected=exact(selection,['loadedSaveId','recordSha256']),o=work(input,options);o.check();
+            const loaded=value(await read(selected,o.budgets,options));o.check();
+            const prepared=await api.prepareNativeSaveRestore(loaded.text,{signal:options?.signal});
+            if(!prepared?.ok)return prepared;
+            operationId=prepared.value.operationId;if(!uuid(operationId))issue('LOADED_SAVE_INVALID','Protected preparation identity missing');o.check();
+            if(prepared.value.targetNativeSha256!==loaded.nativeSha256)issue('LOADED_SAVE_INVALID','Protected target differs from selected native body');
+            return ok({...prepared.value,loadedSaveId:selected.loadedSaveId,loadedRecordSha256:selected.recordSha256,archiveSha256:loaded.archiveSha256,archiveNativeSha256:loaded.nativeSha256,sourceArchiveVerified:true,nativeSlotsWritten:false,settingsApplied:false,attachmentsApplied:false,fullClone:false},prepared.warnings);
+        }catch(e){
+            let released=null;if(operationId)try{released=api.releaseSafetyPreparation(operationId);}catch(_){}
+            return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_PREPARE_FAILED','prepare-loaded-save-restore',{reason:e.message,operationId,preparationReleased:released?.ok===true,releaseCode:released?.ok?null:released?.code||null,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});
+        }
+    }
+    return Object.freeze({importAll,read,list,prepareRestore});
 }
