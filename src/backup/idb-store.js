@@ -89,6 +89,31 @@ function createBackupStore(host) {
             t.done({alreadyStored:false});
         }));
     }
+    function batchKeys(snapshots){
+        if(!Array.isArray(snapshots)||!snapshots.length||snapshots.length>4093)throw problem('REQUEST_INVALID','Finite nonempty normal import batch required');
+        for(const [part,key]of [['record','backupId'],['payload','payloadId'],['request','requestId']]){
+            const ids=new Set();for(const row of snapshots){const id=row?.[part]?.[key];if(typeof id!=='string'||!id||ids.has(id))throw problem('IMPORT_CONFLICT','Duplicate or missing normal batch identity; shared rows require explicit coordination');ids.add(id);}
+        }
+    }
+    function readBatchIn(t,snapshots,check,done){
+        const rows=[];function next(){check?.();if(rows.length===snapshots.length){done(rows);return;}exactIn(t,snapshots[rows.length],row=>{rows.push(row);next();});}next();
+    }
+    function readExactBatch(snapshots,signal){batchKeys(snapshots);return transaction(['backups','payloads','requests'],'readonly',signal,t=>readBatchIn(t,snapshots,null,t.done));}
+    function importExactBatch(snapshots,signal,check){
+        batchKeys(snapshots);return transaction(['backups','payloads','requests'],'readwrite',signal,t=>readBatchIn(t,snapshots,check,rows=>{
+            const added=[],existing=[];
+            for(let i=0;i<rows.length;i++){
+                const current=rows[i],present=['record','payload','request'].filter(k=>current[k]!==undefined);
+                if(present.length){if(present.length!==3||!importEqual(current,snapshots[i]))throw problem('IMPORT_CONFLICT','Normal batch target differs or is incomplete; entire batch retained');existing.push(snapshots[i].record.backupId);}
+                else added.push(snapshots[i].record.backupId);
+            }
+            check?.();const fresh=new Set(added);
+            for(const row of snapshots)if(fresh.has(row.record.backupId)){
+                t.tx.objectStore('payloads').add(row.payload);t.tx.objectStore('backups').add(row.record);t.tx.objectStore('requests').add(row.request);
+            }
+            t.done({alreadyStored:added.length===0,addedBackupIds:added,existingBackupIds:existing});
+        }));
+    }
     function stage(snapshot,signal){
         return transaction(['backups','payloads','requests'],'readwrite',signal,t=>{
             t.then(t.tx.objectStore('requests').get(snapshot.record.requestId),request=>{
@@ -193,5 +218,5 @@ function createBackupStore(host) {
             });
         });
     }
-    return Object.freeze({importExact,readExact,stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
+    return Object.freeze({importExact,readExact,importExactBatch,readExactBatch,stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
 }

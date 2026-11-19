@@ -1,0 +1,15 @@
+const fs=require('node:fs');const {setup:base}=require('./archive-attachment-fixture.cjs');
+function setup(){const e=base();e.evaluate(fs.readFileSync('src/backup/archive-normal-import.js','utf8'));e.evaluate(`
+var normalRow=null,normalWrites=0,normalFault={},sideRow=null,chosen;
+const cloneImport=v=>v==null?v:dataTools.parse(dataTools.stringify(v));
+var importedNormal=createFullArchiveNormalImport(host,()=>dead,(...a)=>inspector.inspect(...a),{
+ importExact:async(snapshot,signal,check)=>{normalFault.before?.();check();if(normalFault.quota)throw Object.assign(Error('quota'),{name:'QuotaExceededError'});if(normalRow){if(dataTools.stringify(normalRow)!==dataTools.stringify(snapshot))throw Object.assign(Error('conflict'),{code:'IMPORT_CONFLICT'});return {alreadyStored:true};}normalRow=cloneImport(snapshot);normalWrites++;normalFault.after?.();return {alreadyStored:false};},
+ readExact:async()=>normalFault.readback?{...normalRow,request:{...normalRow.request,fingerprint:'f'.repeat(64)}}:cloneImport(normalRow)
+},{read:async()=>cloneImport(sideRow)});
+async function normalSource(withSide=false){await prepare();const summary=createNativeSaveValidator(host).verify(normal).value.summary,hash=s=>createByteTools(host).sha256(new host.TextEncoder().encode(s));
+ const r={backupId:selected.backupId,schemaVersion:1,requestId:host.crypto.randomUUID(),requestFingerprint:'b'.repeat(64),createdAt:'2026-11-16T00:00:00.000Z',reason:'manual',profileRef:null,payloadId:host.crypto.randomUUID(),nativeFormatVersion:'dol-native-save-v1',payloadSha256:await hash(normal),payloadBytes:new host.TextEncoder().encode(normal).length,historyCount:summary.historyCount,activeIndex:summary.activeIndex,sourceBackend:'current',pinned:true,captureRevision:'a'.repeat(64),attachmentState:'required-unavailable',status:'pending-attachment',revision:2,verifiedAt:'2026-11-16T00:00:01.000Z',capturedAt:'2026-11-15T23:59:00.000Z'};
+ if(withSide){const a=request.timelineAttachments[0],meta={schemaVersion:1,backupId:r.backupId,normalPayloadSha256:r.payloadSha256,wireSha256:await hash(a.wire),wireChars:a.wire.length,storedAt:'2026-11-16T00:00:02.000Z'};a.storedRecord={...meta,recordSha256:await hash(dataTools.stringify(meta))};sideRow={...a.storedRecord,wire:a.wire};r.status='ready';r.attachmentState='stored-verified';r.attachmentRef={format:'ab2-normal-timeline-completion-v1',backupId:r.backupId,normalPayloadSha256:r.payloadSha256,wireSha256:meta.wireSha256,wireChars:meta.wireChars,attachmentRecordSha256:a.storedRecord.recordSha256};}else{delete request.timelineAttachments;request.saves[0].nativeOnly=true;}
+ r.recordSha256=await hash(dataTools.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>!['status','verifiedAt','revision','recordSha256'].includes(k)))));request.implicitRecords=[{backupId:r.backupId,record:r}];built=await builder.build(request);if(!built.ok)throw Error(dataTools.stringify(built));chosen={archiveSha256:built.value.sha256,backupId:r.backupId,recordSha256:r.recordSha256,revision:r.revision};return r;
+}
+`);return e;}
+module.exports={setup};
