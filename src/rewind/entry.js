@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let cacheApplication,loggingApplication,runtimeSettings,liveTimelinePublication,liveTimelineService,runtimeConfigurationPublication,exportPublication,automaticLogs,runtimeConfiguration;
+    let policyApplication,cacheApplication,loggingApplication,runtimeSettings,liveTimelinePublication,liveTimelineService,runtimeConfigurationPublication,exportPublication,automaticLogs,runtimeConfiguration;
     let disposed = false,timelinePolicy=defaultTimelinePolicy(),timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
@@ -93,6 +93,7 @@ function createRewindModule(adapter,host,options) {
         clearTimelineCache:()=>disposed?failure('MODULE_DISPOSED','timeline-cache'):ok(timeline().clearCache()),
         configureTimelinePolicy:configureTimelinePolicy,
         inspectTimelinePolicy:inspectTimelinePolicy,
+        applyRuntimeTimelinePolicyConfiguration:(record,options)=>timelineOperationAudit.run('applyRuntimeTimelinePolicyConfiguration',()=>(policyApplication||(policyApplication=createRuntimeTimelinePolicyApplication(host||{},()=>({policy:copyTimelinePolicy(timelinePolicy),generation:timelinePolicyGeneration}),configureTimelinePolicy,()=>disposed))).apply(record,options)),
         applyRuntimeVerifiedCacheConfiguration:(record,options)=>timelineOperationAudit.run('applyRuntimeVerifiedCacheConfiguration',()=>(cacheApplication||(cacheApplication=createRuntimeVerifiedCacheApplication(host||{},()=>timelineService?timelineService.inspectCache().limits:defaultVerifiedTimelineCacheLimits(),configureTimelineCache,()=>disposed))).apply(record,options)),
         applyRuntimeLoggingConfiguration:(record,options)=>timelineOperationAudit.run('applyRuntimeLoggingConfiguration',()=>(loggingApplication||(loggingApplication=createRuntimeLoggingApplication(host||{},'rewind',()=>({...runtimeDiagnostics().configuration(),automatic:autoLogs().inspect().value.enabled,intervalMs:autoLogs().inspect().value.intervalMs}),input=>autoLogs().applySettings(input),()=>disposed))).apply(record,options)),
         readRuntimeConfiguration:options=>timelineOperationAudit.run('readRuntimeConfiguration',()=>storedRuntime().read(options)),

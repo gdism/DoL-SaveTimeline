@@ -54,3 +54,28 @@ function createRuntimeVerifiedCacheApplication(host,getCurrent,applyLimits,isDis
  }
  return Object.freeze({apply});
 }
+
+// Policy activation advances the existing generation; old durable nodes remain unchanged.
+function createRuntimeTimelinePolicyApplication(host,getCurrent,applyPolicy,isDisposed){
+ const codec=createRuntimeConfigurationRecord(host),data=createDataTools(host.JSON);let busy=false;
+ const env=()=>({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version,engineVersion:host.engineVersion}),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536),same=(a,b)=>data.stringify(a)===data.stringify(b),sameEnv=(a,b)=>['namespace','gameVersion','engineVersion'].every(k=>a[k]===b[k]),issue=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+ const facts={scope:'timeline-policy-only',settingsApplied:false,rewindSettingsApplied:false,loggingApplied:false,verifiedCacheApplied:false,stateApplied:false,persistentDataWritten:false,fullClone:false};
+ async function apply(input,options){
+  if(busy)return failure('OPERATION_BUSY','apply-runtime-timeline-policy',{...facts,timelinePolicyApplied:false});busy=true;let attempted=false;
+  try{
+   if(isDisposed())issue('MODULE_DISPOSED','Policy settings owner disposed');const environment=env(),before=copy(getCurrent());if(options?.signal?.aborted)issue('CANCELLED','Policy settings cancelled');
+   const selected=await codec.check(input);
+   if(isDisposed())issue('MODULE_DISPOSED','Policy settings owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Policy settings cancelled');
+   if(!sameEnv(environment,env())||selected.module!=='rewind'||!sameEnv(selected.environment,environment))issue('ENVIRONMENT_MISMATCH','Compatible rewind settings required');
+   if(!same(before,getCurrent()))issue('CONFIGURATION_CHANGED','Policy or generation changed while checking selection');
+   const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known runtime priority required');
+   if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');
+   attempted=true;const r=applyPolicy(selected.settings.rewind.timelinePolicy),after=copy(getCurrent());
+   if(!r.ok){if(!same(before,after))issue('SETTINGS_APPLY_UNCONFIRMED','Policy changed despite application failure');attempted=false;return {...r,details:{...r.details,...facts,timelinePolicyApplied:false}};}
+   if(!same(selected.settings.rewind.timelinePolicy,after.policy)||after.generation!==before.generation+1)issue('SETTINGS_APPLY_UNCONFIRMED','Effective policy or generation differs from selection');
+   return ok({...r.value,...facts,timelinePolicyApplied:true,recordSha256:selected.recordSha256});
+  }catch(e){return failure(attempted?'SETTINGS_APPLY_UNCONFIRMED':e.code||'SETTINGS_APPLY_FAILED','apply-runtime-timeline-policy',{...facts,reason:e.message,timelinePolicyApplied:attempted?null:false,timelinePolicyApplicationAttempted:attempted,policyMayHaveChanged:attempted});}
+  finally{busy=false;}
+ }
+ return Object.freeze({apply});
+}
