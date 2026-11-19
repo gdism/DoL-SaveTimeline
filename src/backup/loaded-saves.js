@@ -10,17 +10,18 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
     function work(input,options){
         const budgets=exact(copy(input,65536),['zipBudget','attachmentBudgets','liveTimelineBudgets','runtimeLogBudget','storageBudget','loadedSaveBudget']),b=exact(budgets.loadedSaveBudget,['maxEntries','maxBytes','maxMs']);
         for(const [k,max]of [['maxEntries',4096],['maxBytes',1073741824],['maxMs',300000]])if(!Number.isSafeInteger(b[k])||b[k]<1||b[k]>max)issue('REQUEST_INVALID','Explicit finite loaded-save budget required');
+        const nestedScope=options?.loadedArchiveContext!==undefined||options?.loadedArchiveBudget!==undefined?createLoadedArchiveValidationScope(host,options?.loadedArchiveBudget,options?.loadedArchiveContext):null;
         const document=host.document,environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]),started=Date.now();
         function check(){
-            if(isDisposed())issue('MODULE_DISPOSED','Loaded-save owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Loaded-save operation cancelled');
+            if(isDisposed())issue('MODULE_DISPOSED','Loaded-save owner disposed');nestedScope?.check();options?.check?.();if(options?.signal?.aborted)issue('CANCELLED','Loaded-save operation cancelled');
             if(host.document!==document||data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion])!==environment)issue('ENVIRONMENT_MISMATCH','Loaded-save target environment changed');
             if(Date.now()-started>b.maxMs)issue('LOADED_SAVE_BUDGET_EXCEEDED','Loaded-save operation time budget exceeded');
             if(!host.Engine?.isIdle?.())issue('OPERATION_BUSY','Game has priority');const p=host.rewindReadPriority;
             if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known realtime priority required');if(p?.value.realtimeBusy)issue('OPERATION_BUSY','Realtime recording has priority');
         }
-        return {budgets,b,check};
+        return {budgets,b,check,nestedScope};
     }
-    function inspect(input,o,options){return api.inspectFullArchive(input,o.budgets.zipBudget,{signal:options?.signal,check:o.check,attachmentBudgets:o.budgets.attachmentBudgets,liveTimelineBudgets:o.budgets.liveTimelineBudgets});}
+    function inspect(input,o,options){return api.inspectFullArchive(input,o.budgets.zipBudget,{signal:options?.signal,check:o.check,attachmentBudgets:o.budgets.attachmentBudgets,liveTimelineBudgets:o.budgets.liveTimelineBudgets,loadedLibraryBudgets:o.budgets,loadedArchiveContext:o.nestedScope||undefined});}
     async function entries(archive,o){
         const rows=[];let total=archive.byteCount;
         if(archive.saves.length>o.b.maxEntries)issue('LOADED_SAVE_BUDGET_EXCEEDED','Declared save count exceeds budget');

@@ -14,7 +14,7 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
         if(Object.hasOwn(input,'confirmedCollection'))input.confirmedCollection=createConfirmedCollectionReceipt(host).copy(input.confirmedCollection);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
@@ -51,6 +51,7 @@ function createFullArchive(host) {
             if(!Array.isArray(input.timelineAttachments)||!input.timelineAttachments.length||input.timelineAttachments.length>4093)issue('REQUEST_INVALID','Explicit bounded attachment list required');const ids=new Set(),reader=createPortableTimelineVerifier(host);let chars=0;
             try{input.timelineAttachments=input.timelineAttachments.map(a=>{if(!a||Object.keys(a).some(k=>!['backupId','wire','budgets','storedRecord'].includes(k))||!['backupId','wire','budgets'].every(k=>Object.hasOwn(a,k)))issue('REQUEST_INVALID','Exact attachment selection required');uuid(a.backupId);if(ids.has(a.backupId)||typeof a.wire!=='string'||!a.wire.length||(chars+=a.wire.length)>96*1024*1024)issue('REQUEST_INVALID','Duplicate or oversized attachment selection');ids.add(a.backupId);const normal=input.saves.find(s=>s.kind==='implicit'&&s.backupId===a.backupId);if(!normal||normal.nativeOnly!==false)issue('REQUEST_INVALID','Attachment requires matching selected implicit body');return {backupId:a.backupId,wire:a.wire,budgets:reader.copyBudgets(a.budgets),...(Object.hasOwn(a,'storedRecord')?{storedRecord:createStoredAttachmentRecord(host).freeze(a.storedRecord)}:{})};});}finally{reader.dispose();}
         }
+        if(Object.hasOwn(input,'loadedLibrary')){const v=input.loadedLibrary;if(!v||Object.keys(v).length!==3||!['wire','budgets','validationBudget'].every(k=>Object.hasOwn(v,k))||typeof v.wire!=='string'||!v.wire.length||v.wire.length>128*1024*1024)issue('REQUEST_INVALID','Exact bounded loaded-library selection required');input.loadedLibrary={wire:v.wire,budgets:data.parsePlain(data.stringify(v.budgets),65536),validationBudget:data.parsePlain(data.stringify(v.validationBudget),16384)};}
         if(Object.hasOwn(input,'liveTimeline')){const v=input.liveTimeline;if(!v||Object.keys(v).length!==2||!Object.hasOwn(v,'wire')||!Object.hasOwn(v,'budgets')||typeof v.wire!=='string'||!v.wire.length||v.wire.length>96*1024*1024)issue('REQUEST_INVALID','Exact bounded live-library selection required');input.liveTimeline={wire:v.wire,budgets:copyLiveTimelineBudgets(v.budgets)};}
         if(Object.hasOwn(input,'runtimeConfigurations')){const v=input.runtimeConfigurations;if(!Array.isArray(v)||v.length<1||v.length>2||new Set(v.map(r=>r?.module)).size!==v.length||v.some(r=>!['backup','rewind'].includes(r?.module)))issue('REQUEST_INVALID','Distinct selected module settings required');input.runtimeConfigurations=data.parsePlain(data.stringify(v),131072);}
         if(input.historicalSettings!==undefined&&input.historicalSettings!==null)input.historicalSettings=data.parsePlain(data.stringify(data.nativeData(input.historicalSettings)),65536);
@@ -64,9 +65,9 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.liveTimeline)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -79,6 +80,7 @@ function createFullArchive(host) {
             if(input.runtimeConfigurations){manifest.selection.runtimeConfigurations=input.runtimeConfigurations.map(r=>r.module);manifest.runtimeConfigurations={state:'included',coverage:'implemented-runtime-parameters',entries:[]};}
             if(input.timelineAttachments){manifest.selection.timelineAttachments=input.timelineAttachments.map(a=>a.backupId);manifest.timelineAttachments={state:'included',coverage:'selected-implicit-attachments',entries:[]};}
             if(input.implicitRecords){manifest.selection.implicitRecords=input.implicitRecords.map(r=>r.backupId);manifest.implicitRecords={state:'included',entries:[]};}
+            if(input.loadedLibrary){manifest.selection.loadedLibrary=true;manifest.loadedLibrary={state:'included',path:'loaded/library.ab2loaded.json',scope:'all-retained-loaded-archives-and-entries'};}
             async function add(path,bytes,metadata){
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
@@ -128,6 +130,10 @@ function createFullArchive(host) {
                 await add('logs/'+module+'.jsonl',byteTools.bytes(text),{kind:'runtime-log',formatVersion:'ab2-runtime-log-jsonl-v1'});
                 await add('logs/'+module+'.json',byteTools.bytes(data.stringify(descriptor)),{kind:'runtime-log-info',formatVersion:'ab2-runtime-log-info-v1'});
                 if(checked.pendingExcluded)warnings.push(Object.assign({code:'LOG_PENDING_EXCLUDED',reason:'Pending diagnostic events are outside the durable snapshot'},input.runtimeLogs?{module}:{}));
+            }
+            if(input.loadedLibrary){
+                const scope=createLoadedArchiveValidationScope(host,input.loadedLibrary.validationBudget),verified=await createLoadedLibraryArchiveVerifier(host).verifySnapshot(input.loadedLibrary.wire,input.loadedLibrary.budgets,{signal,loadedArchiveContext:scope});if(!verified.ok)return verified;cancelled(signal);const p=verified.value;
+                Object.assign(manifest.loadedLibrary,{recordSha256:p.recordSha256,wireSha256:p.wireSha256,archiveCount:p.archiveCount,entryCount:p.entryCount});await add(manifest.loadedLibrary.path,byteTools.bytes(input.loadedLibrary.wire),{kind:'loaded-library',formatVersion:'ab2-loaded-library-v1'});
             }
             if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});

@@ -28,7 +28,7 @@ function createConfirmedCollectionReceipt(host) {
     }
     function checkContents(m,c,originalRecords) {
         const s=m.selection,normal=m.entries.filter(e=>e.kind==='implicit-save'),records=m.implicitRecords?.entries||[],sides=m.timelineAttachments?.entries||[];
-        if(m.packageVersion!==9||m.completion!=='complete'||m.missingItems.length||m.coverage?.scope!=='selected-content'||m.coverage.fullClone!==false||
+        if(![9,10].includes(m.packageVersion)||m.completion!=='complete'||m.missingItems.length||m.coverage?.scope!=='selected-content'||m.coverage.fullClone!==false||
                 c.native.counts.current!==m.entries.filter(e=>e.kind==='current-save').length||
                 c.native.counts.slots!==m.entries.filter(e=>e.kind==='slot-save').length||c.native.counts.implicit!==normal.length||
                 records.length!==normal.length||normal.some(e=>!records.some(r=>r.backupId===e.backupId))||
@@ -37,6 +37,7 @@ function createConfirmedCollectionReceipt(host) {
                 m.liveTimeline.scope!=='all-persisted-timelines-all-branches'||m.runtimeConfigurations?.state!=='included'||
                 m.runtimeLogs?.state!=='included'||m.historicalSettings?.state!=='included')
             issue('Confirmed collection scope differs from actual container content');
+        if(m.packageVersion===10&&(m.selection.loadedLibrary!==true||m.loadedLibrary?.state!=='included'||m.loadedLibrary.scope!=='all-retained-loaded-archives-and-entries'))issue('Confirmed collection omits loaded-library content');
         if(!Array.isArray(originalRecords)||originalRecords.length!==normal.length)issue('Exact original normal metadata required for collection receipt');
         for(const {record:r} of originalRecords){
             const n=normal.find(e=>e.backupId===r.backupId),side=sides.find(a=>a.backupId===r.backupId);
