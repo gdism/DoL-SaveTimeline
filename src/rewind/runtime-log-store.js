@@ -43,5 +43,36 @@ function createRuntimeLogStore(host){
             }catch(e){abort(e);}
         });}finally{db.close();}
     }
-    return Object.freeze({append:append,read:read,page:page,collect:collect});
+    function exactEqual(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const x=Object.getOwnPropertyDescriptors(a),y=Object.getOwnPropertyDescriptors(b),keys=Reflect.ownKeys(x);return keys.length===Reflect.ownKeys(y).length&&keys.every(k=>typeof k==='string'&&y[k]&&!x[k].get&&!x[k].set&&!y[k].get&&!y[k].set&&exactEqual(x[k].value,y[k].value));}
+    function importLayout(tx){
+        const db=tx.db,events=tx.objectStore('events'),meta=tx.objectStore('environments'),index=events.indexNames.contains('scope-time')?events.index('scope-time'):null;
+        if(db.objectStoreNames.length!==2||events.keyPath!=='id'||events.autoIncrement||events.indexNames.length!==1||!index||!index.unique||index.multiEntry||!exactEqual(index.keyPath,['scope','createdAt','id'])||meta.keyPath!=='scope'||meta.autoIncrement||meta.indexNames.length)throw Object.assign(Error('Unknown runtime log import layout'),{code:'LOG_FORMAT_UNSUPPORTED'});
+    }
+    async function eventTransaction(mode,signal,live,action){
+        const guard=()=>{if(signal?.aborted)throw Object.assign(Error('Log import cancelled'),{code:'CANCELLED'});live?.();};guard();const db=await open();
+        try{guard();return await new Promise((resolve,reject)=>{
+            const tx=db.transaction(['events','environments'],mode);let result,problem;
+            const abort=e=>{problem=e;try{tx.abort();}catch(_){}},cancel=()=>abort(Object.assign(Error('Log import cancelled'),{code:'CANCELLED'}));
+            tx.oncomplete=()=>{signal?.removeEventListener('abort',cancel);resolve(result);};tx.onabort=()=>{signal?.removeEventListener('abort',cancel);reject(problem||tx.error||Error('Log import transaction aborted'));};signal?.addEventListener('abort',cancel,{once:true});
+            try{importLayout(tx);guard();action(tx,guard,v=>result=v,abort);}catch(e){abort(e);}
+        });}finally{db.close();}
+    }
+    function readEvents(ids,signal,live){
+        if(!Array.isArray(ids)||!ids.length||ids.length>20000||new Set(ids).size!==ids.length)throw Object.assign(Error('Finite distinct log identities required'),{code:'REQUEST_INVALID'});
+        return eventTransaction('readonly',signal,live,(tx,guard,done,abort)=>{const rows=[];function next(){try{guard();if(rows.length===ids.length){done(rows);return;}const q=tx.objectStore('events').get(ids[rows.length]);q.onsuccess=()=>{try{rows.push(q.result?check(copy(q.result)):null);next();}catch(e){abort(e);}};}catch(e){abort(e);}}next();});
+    }
+    async function importEvents(input,signal,live){
+        if(!Array.isArray(input)||!input.length||input.length>20000)throw Object.assign(Error('Finite nonempty log batch required'),{code:'REQUEST_INVALID'});
+        const rows=[],ids=new Set(),bytes=createByteTools(host);let encodedBytes=0;
+        for(let i=0;i<input.length;i++){
+            if(signal?.aborted)throw Object.assign(Error('Log import cancelled'),{code:'CANCELLED'});live?.();const row=check(copy(input[i]));
+            if(ids.has(row.id)||row.scope.split('|').slice(1).join('|')!==host.Config?.saves?.id||row.environment.namespace!==host.Config?.saves?.id)throw Object.assign(Error('Duplicate or foreign log batch identity'),{code:'LOG_CONTENT_INVALID'});
+            ids.add(row.id);encodedBytes+=bytes.bytes(data.stringify(row)+'\n').length;if(encodedBytes>16777216)throw Object.assign(Error('Log import byte limit exceeded'),{code:'LOG_EXPORT_LIMIT'});rows.push(row);
+            if(i%32===31)await new Promise(resolve=>host.setTimeout(resolve,0));
+        }
+        return eventTransaction('readwrite',signal,live,(tx,guard,done,abort)=>{const fresh=[],existing=[];let observed=0;
+            function next(){try{guard();if(observed===rows.length){for(const row of fresh)tx.objectStore('events').add(row);done({addedEventIds:fresh.map(r=>r.id),existingEvents:existing.length});return;}const row=rows[observed++],q=tx.objectStore('events').get(row.id);q.onsuccess=()=>{try{if(q.result){if(!exactEqual(q.result,row))throw Object.assign(Error('Original diagnostic ID has different content; batch unchanged'),{code:'IMPORT_CONFLICT'});existing.push(row.id);}else fresh.push(row);next();}catch(e){abort(e);}};}catch(e){abort(e);}}next();
+        });
+    }
+    return Object.freeze({append:append,read:read,page:page,collect:collect,importEvents,readEvents});
 }
