@@ -1,0 +1,62 @@
+// Transport producer-declared collection scope, with independently checked content bindings.
+// This is neither source authentication nor permission to apply a clone.
+function createConfirmedCollectionReceipt(host) {
+    const data=createDataTools(host.JSON),bytes=createByteTools(host);
+    const issue=reason=>{throw Object.assign(Error(reason),{code:'COLLECTION_RECEIPT_INVALID'});};
+    const exact=(v,keys)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+    const same=(a,b)=>data.stringify(a)===data.stringify(b);
+    const modules=v=>Array.isArray(v)&&v.length===2&&new Set(v).size===2&&['backup','rewind'].every(k=>v.includes(k));
+    const digest=v=>bytes.sha256(bytes.bytes(data.stringify(v)));
+    function copy(input) {
+        const c=data.parsePlain(data.stringify(data.nativeData(input)),16384);
+        if(!exact(c,['format','native','settingsScope','logScope','consistency','pendingLogsIncluded'])||
+                c.format!=='ab2-confirmed-content-collection-v1'||c.settingsScope!=='implemented-runtime-parameters'||
+                c.logScope!=='durable-snapshot'||c.consistency!=='per-source-bookend-and-component-snapshots'||c.pendingLogsIncluded!==false||
+                !exact(c.native,['scope','consistency','counts','attachmentCoverage'])||c.native.scope!=='all-native-saves'||
+                c.native.consistency!=='bookend-checked'||c.native.attachmentCoverage!=='stored-implicit-attachments'||
+                !exact(c.native.counts,['current','slots','implicit'])||c.native.counts.current!==1||
+                !['slots','implicit'].every(k=>Number.isSafeInteger(c.native.counts[k])&&c.native.counts[k]>=0&&c.native.counts[k]<=4093))
+            issue('Known bounded confirmed-content collection scope required');
+        return c;
+    }
+    function fromCollection(c) {
+        if(!c||!modules(c.configurationModules)||!modules(c.logModules)||c.historicalSettings!=='historical-runtime-only'||
+                c.latestLiveTimelineIncluded!==true||c.modsCollectedDuringPreparation!==true||c.pendingLogsIncluded!==false)
+            issue('Forced collection did not include all implemented shared categories');
+        return copy({format:'ab2-confirmed-content-collection-v1',native:c.native,settingsScope:'implemented-runtime-parameters',
+            logScope:'durable-snapshot',consistency:'per-source-bookend-and-component-snapshots',pendingLogsIncluded:false});
+    }
+    function checkContents(m,c,originalRecords) {
+        const s=m.selection,normal=m.entries.filter(e=>e.kind==='implicit-save'),records=m.implicitRecords?.entries||[],sides=m.timelineAttachments?.entries||[];
+        if(m.packageVersion!==9||m.completion!=='complete'||m.missingItems.length||m.coverage?.scope!=='selected-content'||m.coverage.fullClone!==false||
+                c.native.counts.current!==m.entries.filter(e=>e.kind==='current-save').length||
+                c.native.counts.slots!==m.entries.filter(e=>e.kind==='slot-save').length||c.native.counts.implicit!==normal.length||
+                records.length!==normal.length||normal.some(e=>!records.some(r=>r.backupId===e.backupId))||
+                s.mods?.packages!==true||s.mods.names!=='all'||!modules(s.runtimeConfigurations)||!modules(s.runtimeLogs)||
+                s.historicalSettings!==true||s.liveTimeline!==true||m.liveTimeline?.state!=='included'||
+                m.liveTimeline.scope!=='all-persisted-timelines-all-branches'||m.runtimeConfigurations?.state!=='included'||
+                m.runtimeLogs?.state!=='included'||m.historicalSettings?.state!=='included')
+            issue('Confirmed collection scope differs from actual container content');
+        if(!Array.isArray(originalRecords)||originalRecords.length!==normal.length)issue('Exact original normal metadata required for collection receipt');
+        for(const {record:r} of originalRecords){
+            const n=normal.find(e=>e.backupId===r.backupId),side=sides.find(a=>a.backupId===r.backupId);
+            if(!n||r.status!=='ready'||(r.attachmentState==='stored-verified'?(!side?.storedRecord||n.nativeOnly!==false):r.attachmentState!=='absent'||side||n.nativeOnly!==true))
+                issue('Incomplete or unsupported implicit attachment cannot claim confirmed collection');
+        }
+    }
+    function index(m) {return {requestId:m.requestId,environment:m.environment,selection:m.selection,entries:m.entries,continuity:m.continuity};}
+    async function build(m,input,originalRecords) {
+        const collection=copy(input);checkContents(m,collection,originalRecords);
+        const body={collection,contentIndexSha256:await digest(index(m))};
+        return {...body,recordSha256:await digest(body)};
+    }
+    async function verify(m,input,originalRecords) {
+        if(!exact(input,['collection','contentIndexSha256','recordSha256']))issue('Exact collection receipt required');
+        const expected=await build(m,input.collection,originalRecords);
+        if(!same(input,expected))issue('Collection receipt checksum or content binding differs');
+        return {collection:expected.collection,recordSha256:expected.recordSha256,contentBindingsVerified:true,
+            producerDeclaredInventory:true,sourceAuthenticated:false,pendingLogsIncluded:false,settingsScope:expected.collection.settingsScope,
+            stateApplied:false,fullGameClone:false};
+    }
+    return Object.freeze({copy,fromCollection,build,verify});
+}

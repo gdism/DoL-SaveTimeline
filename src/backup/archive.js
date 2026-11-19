@@ -14,8 +14,9 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
+        if(Object.hasOwn(input,'confirmedCollection'))input.confirmedCollection=createConfirmedCollectionReceipt(host).copy(input.confirmedCollection);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
         let total=0;const selected=new Set();
@@ -65,7 +66,7 @@ function createFullArchive(host) {
             cancelled(signal);const input=freeze(request);
             if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.liveTimeline)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();
-            const manifest={packageVersion:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -132,6 +133,7 @@ function createFullArchive(host) {
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});
             if(input.continuity)await add('state/continuity.json',byteTools.bytes(data.stringify(input.continuity)),{kind:'continuity',formatVersion:'autobackup-continuity-v1'});
             manifest.completion=missingItems.length?'partial':'complete';
+            if(input.confirmedCollection){manifest.confirmedCollection=await createConfirmedCollectionReceipt(host).build(manifest,input.confirmedCollection,input.implicitRecords||[]);cancelled(signal);}
             const manifestText=data.stringify(manifest);data.parsePlain(manifestText,8*1024*1024);
             files.unshift({path:'manifest.json',bytes:byteTools.bytes(manifestText)});
             cancelled(signal);
