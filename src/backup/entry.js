@@ -1,6 +1,7 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves;
+    let ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
+    const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -67,6 +68,8 @@ function createBackupModule(adapter, services, host, options) {
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
+        importCloneDataLibraries:(id,budgets,policy,options)=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).run(id,budgets,policy,options),
+        inspectCloneDataImport:id=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).inspect(id),
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
         readCloneImportProtection:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).read(operationId,budgets,options),
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
