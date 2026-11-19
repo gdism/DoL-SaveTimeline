@@ -13,6 +13,7 @@ function resolveGameHost() {
         get LZString() { return typeof LZString === 'undefined' ? undefined : LZString; },
         get StartConfig() { return typeof StartConfig === 'undefined' ? undefined : StartConfig; },
         get JSON() { return JSON; },
+        get structuredClone() { return window.structuredClone && window.structuredClone.bind(window); },
         get crypto() { return window.crypto; },
         get performance() { return window.performance; },
         get TextEncoder() { return window.TextEncoder; },
