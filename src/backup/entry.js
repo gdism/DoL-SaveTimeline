@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui,nativeCollection,contentCollection,cloneExport,cloneProtection;
+    let ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves;
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -59,6 +59,9 @@ function createBackupModule(adapter, services, host, options) {
         prepareConnectedRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.prepareRuntimeLogJSONL(budget,options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         importIdbSlotsFromCloneProtection:()=>Promise.resolve(failure(disposed?'MODULE_DISPOSED':'FEATURE_DEFERRED','import-clone-idb-slots',{reason:'Native slot writes are deferred; imported saves use their separate library',persistentDataWritten:false,stateApplied:false,fullClone:false})),
         importLegacySlotsFromCloneProtection:()=>Promise.resolve(failure(disposed?'MODULE_DISPOSED':'FEATURE_DEFERRED','import-clone-legacy-slots',{reason:'Native slot writes are deferred; imported saves use their separate library',persistentDataWritten:false,stateApplied:false,fullClone:false})),
+        importLoadedSavesFromCloneProtection:(operationId,budgets,options)=>services.auditCloneOperation('importLoadedSaves',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).importAll(operationId,budgets,options)),
+        readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
+        listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
         readCloneImportProtection:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).read(operationId,budgets,options),
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
