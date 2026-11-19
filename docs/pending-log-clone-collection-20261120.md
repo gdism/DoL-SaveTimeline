@@ -1,0 +1,15 @@
+# 全量导出及目标保护的待写日志
+
+完整入口现在明确请求两模块的已保存日志与冻结的待写详情。普通JSONL默认仍是兼容v1的纯持久快照；显式includePending:true生成v2，在首个await前独立冻结原事件、cutoff时间和当时缺详情计数，然后与原有单只读事务的持久快照按原ID合并。只对完全相同的同ID正文去重；冲突、取消、环境变化或累计条数/字节超限均拒绝，不截断、不刷写或释放源队列。冻结后新事件不属于本次cutoff。两模块分别冻结，不冒称全游戏跨库同时原子。
+
+v2明确durableSnapshot:false、pendingIncluded:true与pendingCutoff；有序原JSONL行仍为原ID/时间/环境/details。已确认20000条/16MiB为双模块合计准入，日志缓冲1000条/8MiB/5秒及修改接口均保留。拒收详情无法重造，cutoff如实携带累计/尚未报告计数并给LOG_DETAILS_MISSING提示；不把这些计数自动套进目标当前缓冲。
+
+新版共用清单receipt v2使用durable-and-frozen-pending范围，必须核对两份真实v2 packet及原内容索引SHA。旧receipt/v1日志按原范围校验，不补造pending覆盖。恢复前目标保护用同一路径，header声明与两份实际日志核对；旧只读provider不支持时明确LOG_PENDING_UNAVAILABLE，不输出漏详情的较小全量包。
+
+日志精确导入参与者现在按实际packet返回pendingLogsIncluded和cutoff，原待写事件落入目标持久events库；本机environment ledger保持原逻辑，missingDetailCountersApplied:false明确只是运输原计数。统一跨库成功发布仍待，不称整体克隆完成。
+
+## 实际验证
+
+新增冻结/在途刷写精确去重与后续事件隔离、冲突/双预算/取消保留、v2同包绑定/缺详情提示/伪造标记拒绝。887项全回归116文件通过；随后仅修正导入回执及新增对应测试，最终12项导入/receipt关联通过，没有声称这次最后12项等于重跑完整888项。
+
+最终build002独立backup-only consumer001导入97条原日志（其中包含冻结pending），原ID/全部正文精确相等，实际当前保护恢复/4次续玩/原生槽未改，通过新PID再读97条原日志与7条独立库。该次天气getter为诊断主动重放，单字段完整变化已验证，不冒称自然异步轨迹。最终consumer当前源码/包/实际加载身份一致。全部browser/server关闭。

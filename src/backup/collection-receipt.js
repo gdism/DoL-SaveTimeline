@@ -10,24 +10,24 @@ function createConfirmedCollectionReceipt(host) {
     function copy(input) {
         const c=data.parsePlain(data.stringify(data.nativeData(input)),16384);
         if(!exact(c,['format','native','settingsScope','logScope','consistency','pendingLogsIncluded'])||
-                c.format!=='ab2-confirmed-content-collection-v1'||c.settingsScope!=='implemented-runtime-parameters'||
-                c.logScope!=='durable-snapshot'||c.consistency!=='per-source-bookend-and-component-snapshots'||c.pendingLogsIncluded!==false||
+                !['ab2-confirmed-content-collection-v1','ab2-confirmed-content-collection-v2'].includes(c.format)||c.settingsScope!=='implemented-runtime-parameters'||
+                c.logScope!==(c.format==='ab2-confirmed-content-collection-v2'?'durable-and-frozen-pending':'durable-snapshot')||c.consistency!=='per-source-bookend-and-component-snapshots'||typeof c.pendingLogsIncluded!=='boolean'||
                 !exact(c.native,['scope','consistency','counts','attachmentCoverage'])||c.native.scope!=='all-native-saves'||
                 c.native.consistency!=='bookend-checked'||c.native.attachmentCoverage!=='stored-implicit-attachments'||
                 !exact(c.native.counts,['current','slots','implicit'])||c.native.counts.current!==1||
                 !['slots','implicit'].every(k=>Number.isSafeInteger(c.native.counts[k])&&c.native.counts[k]>=0&&c.native.counts[k]<=4093))
             issue('Known bounded confirmed-content collection scope required');
-        return c;
+        if(c.pendingLogsIncluded!==(c.format==='ab2-confirmed-content-collection-v2'))issue('Log coverage version differs');return c;
     }
     function fromCollection(c) {
         if(!c||!modules(c.configurationModules)||!modules(c.logModules)||c.historicalSettings!=='historical-runtime-only'||
-                c.latestLiveTimelineIncluded!==true||c.modsCollectedDuringPreparation!==true||c.pendingLogsIncluded!==false)
+                c.latestLiveTimelineIncluded!==true||c.modsCollectedDuringPreparation!==true||typeof c.pendingLogsIncluded!=='boolean')
             issue('Forced collection did not include all implemented shared categories');
-        return copy({format:'ab2-confirmed-content-collection-v1',native:c.native,settingsScope:'implemented-runtime-parameters',
-            logScope:'durable-snapshot',consistency:'per-source-bookend-and-component-snapshots',pendingLogsIncluded:false});
+        return copy({format:c.pendingLogsIncluded?'ab2-confirmed-content-collection-v2':'ab2-confirmed-content-collection-v1',native:c.native,settingsScope:'implemented-runtime-parameters',
+            logScope:c.pendingLogsIncluded?'durable-and-frozen-pending':'durable-snapshot',consistency:'per-source-bookend-and-component-snapshots',pendingLogsIncluded:c.pendingLogsIncluded});
     }
-    function checkContents(m,c,originalRecords) {
-        const s=m.selection,normal=m.entries.filter(e=>e.kind==='implicit-save'),records=m.implicitRecords?.entries||[],sides=m.timelineAttachments?.entries||[];
+    function checkContents(m,c,originalRecords,logPackets) {
+        if(c.pendingLogsIncluded&&(!Array.isArray(logPackets)||logPackets.length!==2||!modules(logPackets.map(p=>p.scope.split('|')[0]))||logPackets.some(p=>p.pendingIncluded!==true||p.format!=='ab2-runtime-log-jsonl-v2')))issue('Frozen pending coverage differs from actual log packets');const s=m.selection,normal=m.entries.filter(e=>e.kind==='implicit-save'),records=m.implicitRecords?.entries||[],sides=m.timelineAttachments?.entries||[];
         if(![9,10].includes(m.packageVersion)||m.completion!=='complete'||m.missingItems.length||m.coverage?.scope!=='selected-content'||m.coverage.fullClone!==false||
                 c.native.counts.current!==m.entries.filter(e=>e.kind==='current-save').length||
                 c.native.counts.slots!==m.entries.filter(e=>e.kind==='slot-save').length||c.native.counts.implicit!==normal.length||
@@ -46,17 +46,17 @@ function createConfirmedCollectionReceipt(host) {
         }
     }
     function index(m) {return {requestId:m.requestId,environment:m.environment,selection:m.selection,entries:m.entries,continuity:m.continuity};}
-    async function build(m,input,originalRecords) {
-        const collection=copy(input);checkContents(m,collection,originalRecords);
+    async function build(m,input,originalRecords,logPackets) {
+        const collection=copy(input);checkContents(m,collection,originalRecords,logPackets);
         const body={collection,contentIndexSha256:await digest(index(m))};
         return {...body,recordSha256:await digest(body)};
     }
-    async function verify(m,input,originalRecords) {
+    async function verify(m,input,originalRecords,logPackets) {
         if(!exact(input,['collection','contentIndexSha256','recordSha256']))issue('Exact collection receipt required');
-        const expected=await build(m,input.collection,originalRecords);
+        const expected=await build(m,input.collection,originalRecords,logPackets);
         if(!same(input,expected))issue('Collection receipt checksum or content binding differs');
         return {collection:expected.collection,recordSha256:expected.recordSha256,contentBindingsVerified:true,
-            producerDeclaredInventory:true,sourceAuthenticated:false,pendingLogsIncluded:false,settingsScope:expected.collection.settingsScope,
+            producerDeclaredInventory:true,sourceAuthenticated:false,pendingLogsIncluded:expected.collection.pendingLogsIncluded,settingsScope:expected.collection.settingsScope,
             stateApplied:false,fullGameClone:false};
     }
     return Object.freeze({copy,fromCollection,build,verify});

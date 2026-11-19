@@ -129,7 +129,7 @@ function createFullArchive(host) {
             for(const checked of logChecks){const {text,...descriptor}=checked.content,module=checked.content.scope.split('|')[0];
                 await add('logs/'+module+'.jsonl',byteTools.bytes(text),{kind:'runtime-log',formatVersion:'ab2-runtime-log-jsonl-v1'});
                 await add('logs/'+module+'.json',byteTools.bytes(data.stringify(descriptor)),{kind:'runtime-log-info',formatVersion:'ab2-runtime-log-info-v1'});
-                if(checked.pendingExcluded)warnings.push(Object.assign({code:'LOG_PENDING_EXCLUDED',reason:'Pending diagnostic events are outside the durable snapshot'},input.runtimeLogs?{module}:{}));
+                if(checked.knownMissingDetails)warnings.push({code:'LOG_DETAILS_MISSING',module,reason:'Previously rejected log details cannot be reconstructed',count:checked.knownMissingDetails});if(checked.pendingExcluded)warnings.push(Object.assign({code:'LOG_PENDING_EXCLUDED',reason:'Pending diagnostic events are outside the durable snapshot'},input.runtimeLogs?{module}:{}));
             }
             if(input.loadedLibrary){
                 const scope=createLoadedArchiveValidationScope(host,input.loadedLibrary.validationBudget),verified=await createLoadedLibraryArchiveVerifier(host).verifySnapshot(input.loadedLibrary.wire,input.loadedLibrary.budgets,{signal,loadedArchiveContext:scope});if(!verified.ok)return verified;cancelled(signal);const p=verified.value;
@@ -139,7 +139,7 @@ function createFullArchive(host) {
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});
             if(input.continuity)await add('state/continuity.json',byteTools.bytes(data.stringify(input.continuity)),{kind:'continuity',formatVersion:'autobackup-continuity-v1'});
             manifest.completion=missingItems.length?'partial':'complete';
-            if(input.confirmedCollection){manifest.confirmedCollection=await createConfirmedCollectionReceipt(host).build(manifest,input.confirmedCollection,input.implicitRecords||[]);cancelled(signal);}
+            if(input.confirmedCollection){manifest.confirmedCollection=await createConfirmedCollectionReceipt(host).build(manifest,input.confirmedCollection,input.implicitRecords||[],logPackets);cancelled(signal);}
             const manifestText=data.stringify(manifest);data.parsePlain(manifestText,8*1024*1024);
             files.unshift({path:'manifest.json',bytes:byteTools.bytes(manifestText)});
             cancelled(signal);
