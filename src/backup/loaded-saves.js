@@ -10,7 +10,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
     function work(input,options){
         const budgets=exact(copy(input,65536),['zipBudget','attachmentBudgets','liveTimelineBudgets','runtimeLogBudget','storageBudget','loadedSaveBudget']),b=exact(budgets.loadedSaveBudget,['maxEntries','maxBytes','maxMs']);
         for(const [k,max]of [['maxEntries',4096],['maxBytes',1073741824],['maxMs',300000]])if(!Number.isSafeInteger(b[k])||b[k]<1||b[k]>max)issue('REQUEST_INVALID','Explicit finite loaded-save budget required');
-        const nestedScope=options?.loadedArchiveContext!==undefined||options?.loadedArchiveBudget!==undefined?createLoadedArchiveValidationScope(host,options?.loadedArchiveBudget,options?.loadedArchiveContext):null;
+        const nestedBudget=options?.loadedArchiveBudget===undefined?null:copy(options.loadedArchiveBudget,16384),nestedScope=options?.loadedArchiveContext!==undefined||nestedBudget!==null?createLoadedArchiveValidationScope(host,nestedBudget,options?.loadedArchiveContext):null;
         const document=host.document,environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]),started=Date.now();
         function check(){
             if(isDisposed())issue('MODULE_DISPOSED','Loaded-save owner disposed');nestedScope?.check();options?.check?.();if(options?.signal?.aborted)issue('CANCELLED','Loaded-save operation cancelled');
@@ -19,7 +19,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
             if(!host.Engine?.isIdle?.())issue('OPERATION_BUSY','Game has priority');const p=host.rewindReadPriority;
             if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known realtime priority required');if(p?.value.realtimeBusy)issue('OPERATION_BUSY','Realtime recording has priority');
         }
-        return {budgets,b,check,nestedScope};
+        return {budgets,b,check,nestedScope,nestedBudget};
     }
     function inspect(input,o,options){return api.inspectFullArchive(input,o.budgets.zipBudget,{signal:options?.signal,check:o.check,attachmentBudgets:o.budgets.attachmentBudgets,liveTimelineBudgets:o.budgets.liveTimelineBudgets,loadedLibraryBudgets:o.budgets,loadedArchiveContext:o.nestedScope||undefined});}
     async function entries(archive,o){
@@ -50,7 +50,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
         if(busy)return failure('OPERATION_BUSY','import-loaded-saves',{stateApplied:false,fullClone:false});busy=true;let committed=false,archiveSha256=null,addedIds=[];
         try{
             if(!uuid(operationId))issue('REQUEST_INVALID','Ready protection operation UUID required');const o=work(input,options);o.check();
-            const protectionBudgets={...o.budgets};delete protectionBudgets.loadedSaveBudget;
+            const protectionBudgets={...o.budgets};delete protectionBudgets.loadedSaveBudget;if(o.nestedBudget){protectionBudgets.loadedLibraryBudgets=copy(o.budgets,65536);protectionBudgets.loadedArchiveBudget=copy(o.nestedBudget,16384);}
             const protection=value(await api.readCloneImportProtection(operationId,protectionBudgets,options));o.check();
             if(protection.phase!=='protection-ready'||!protection.protectionVerified)issue('CLONE_PROTECTION_INVALID','Verified ready protection required');
             const frozen=protection.sourceBytes.slice(),archive=value(await inspect(frozen,o,options));o.check();archiveSha256=archive.sha256;
@@ -127,6 +127,12 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
             r.o.check();return ok({wireSha256:r.wireSha256,recordSha256:r.recordSha256,loadedSavesVerified:r.set.entries.length,loadedSavesAdded:added,archivesVerified:r.set.archives.length,loadedLibraryAtomic:true,committed,persistentDataWritten:committed,alreadyStored:!committed,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
         }catch(e){return failure(committed?'RECOVERY_PENDING':e.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof e.code==='string'?e.code:'LOADED_LIBRARY_IMPORT_FAILED','import-loaded-library-snapshot',{reason:e.message,committed,persistentDataWritten:committed,loadedSavesAdded:added,stateApplied:false,fullClone:false});}finally{busy=false;}
     }
+    async function presence(options){try{
+        const document=host.document,environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);
+        const check=()=>{if(isDisposed())issue('MODULE_DISPOSED','Loaded presence owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Loaded presence cancelled');if(document!==host.document||data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion])!==environment)issue('ENVIRONMENT_MISMATCH','Loaded presence environment changed');};check();
+        if(typeof host.indexedDB?.databases!=='function')issue('ENGINE_UNSUPPORTED','Read-only loaded-library presence capability unavailable');const databases=await host.indexedDB.databases();check();
+        if(!Array.isArray(databases))issue('ENGINE_UNSUPPORTED','Unknown database presence result');return ok({exists:databases.some(v=>v.name==='AutoBackup2.LoadedSaves'),metadataOnly:true,databaseOpened:false,persistentDataWritten:false,stateApplied:false});
+    }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_LIBRARY_PRESENCE_FAILED','inspect-loaded-library-presence',{reason:e.message,persistentDataWritten:false,stateApplied:false});}}
     async function prepareRestore(selection,input,options){
         let operationId=null;
         try{
@@ -142,5 +148,5 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
             return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_PREPARE_FAILED','prepare-loaded-save-restore',{reason:e.message,operationId,preparationReleased:released?.ok===true,releaseCode:released?.ok?null:released?.code||null,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});
         }
     }
-    return Object.freeze({importAll,read,list,prepareRestore,snapshot,verifySnapshot,importSnapshot});
+    return Object.freeze({importAll,read,list,prepareRestore,snapshot,verifySnapshot,importSnapshot,presence});
 }

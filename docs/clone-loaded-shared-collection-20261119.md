@@ -1,0 +1,17 @@
+# 强制共用导出与恢复前保护连接独立库
+
+共用入口prepareCloneContentExport在原4组请求上支持成对显式loadedLibraryBudgets和loadedArchiveBudget。实际调用完整独立库快照，并以v10条目与其他已确认类别同包；返回loadedLibraryCoverage。无新产品默认，参数仍通过接口修改。
+
+旧参数兼容路径先只读检查本来源的AutoBackup2.LoadedSaves存在性，不打开数据库；已存在（包括无法确定是否为空）而缺预算时明确LOADED_LIBRARY_BUDGET_REQUIRED，不缩减为漏库包。确实不存在时保留旧v9路径，返回本次verified-not-present观察；旧v9格式本身不能据此被接收端补造成独立库覆盖。
+
+prepareCloneImportProtection接受原5组或追加loadedLibraryBudgets/loadedArchiveBudget两组预算。用同一个收集函数把完整独立库放进目标保护ZIP，header覆盖state/scope/数量/双SHA，经持久化回读及ready发布检查；旧header无新库覆盖不补造。普通ZIP当前进度准备、正常记录/侧附件/日志参与者透传v10预算；独立原生存档导入读取ready保护时也携带冻结的新预算。原生写回仍暂缓。
+
+## 已实际通过
+
+## 未解决的当前恢复风险
+
+独立backup-only consumer001严格准入及独立库接收后，所选当前进度实际apply返回stateApplied/receiptVerified true，但调用方完整会话SHA与冻结目标不一致，未验收。consumer002在仅旁观原摘要的准备探针下通过实际SHA/回执、4次续玩和新PID库回读；diagnostic001先旁观准备目标并释放，再无探针进行第二次准备/应用，在返回瞬间及100ms后SHA均等于目标，差异路径为空。这些成功未解释第一次失败；没有产品修复，仍按间歇风险阻止首版验收。100ms只是诊断窗，不是产品等待默认。
+
+consumer003因收口脚本在额度97%时连续启动且Python替换失败，实际仍使用旧探针helper；不能冒称新的无探针控制实验。所有原始失败、诊断与成功证据保留，不重写历史。
+
+下次先复现001的无探针路径；必要时仅失败后另做不应用的准备获取同一目标wire，比较已固定的首次actual与目标，避免提前探针改变时序。当前仍需统一跨库导入/持久回执/失败恢复、全部设置启停和首载连续状态成功后发布、独立保存/删除及最小玩家入口与整体独立环境验收。完整UI后置，31+2/完整E09/58范围保留。
