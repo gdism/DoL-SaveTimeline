@@ -25,25 +25,28 @@ function createLoadedSaveStore(host){
             }catch(e){abort(e);}
         });}finally{db.close();}
     }
-    function importBundle(archive,entries,signal,check){return transaction('readwrite',signal,check,t=>{
-        const archives=t.tx.objectStore('archives'),store=t.tx.objectStore('entries');
-        t.then(archives.get(archive.archiveSha256),prior=>{
-            if(prior&&!equalArchive(prior,archive))throw error('IMPORT_CONFLICT','Stored source archive differs');
-            let n=0;const added=[];
-            function next(){
-                if(n===entries.length){
-                    check?.();if(!prior)archives.add(archive);
-                    for(const row of added){check?.();store.add(row);}
-                    t.done({archiveAdded:!prior,addedIds:added.map(v=>v.loadedSaveId)});return;
-                }
-                const row=entries[n++];t.then(store.get(row.loadedSaveId),old=>{
-                    if(old&&!equal(old,row))throw error('IMPORT_CONFLICT','Loaded-save entry differs; replacement is not implicit');
-                    if(old&&!prior)throw error('IMPORT_CONFLICT','Loaded-save entry has no source archive');
-                    if(!old)added.push(row);next();
-                });
-            }next();
-        });
+    function importSet(sourceArchives,entries,signal,check){return transaction('readwrite',signal,check,t=>{
+        const archives=t.tx.objectStore('archives'),store=t.tx.objectStore('entries'),known=new Set(),newArchives=[],newEntries=[];let n=0;
+        function scanArchives(){
+            if(n===sourceArchives.length){n=0;scanEntries();return;}
+            const a=sourceArchives[n++];t.then(archives.get(a.archiveSha256),prior=>{
+                if(prior&&!equalArchive(prior,a))throw error('IMPORT_CONFLICT','Stored source archive differs');
+                if(prior)known.add(a.archiveSha256);else newArchives.push(a);scanArchives();
+            });
+        }
+        function scanEntries(){
+            if(n===entries.length){
+                check?.();for(const a of newArchives){check?.();archives.add(a);}for(const row of newEntries){check?.();store.add(row);}
+                t.done({archivesAdded:newArchives.length,archiveAdded:newArchives.length>0,addedIds:newEntries.map(v=>v.loadedSaveId)});return;
+            }
+            const row=entries[n++];t.then(store.get(row.loadedSaveId),old=>{
+                if(old&&!equal(old,row))throw error('IMPORT_CONFLICT','Loaded-save entry differs; replacement is not implicit');
+                if(old&&!known.has(row.archiveSha256))throw error('IMPORT_CONFLICT','Loaded-save entry has no original archive');
+                if(!old)newEntries.push(row);scanEntries();
+            });
+        }scanArchives();
     });}
+    function importBundle(archive,entries,signal,check){return importSet([archive],entries,signal,check);}
     function read(id,signal,check){return transaction('readonly',signal,check,t=>t.then(t.tx.objectStore('entries').get(id),entry=>{
         if(!entry){t.done(null);return;}t.then(t.tx.objectStore('archives').get(entry.archiveSha256),archive=>t.done({entry,archive}));
     }));}
@@ -57,5 +60,18 @@ function createLoadedSaveStore(host){
             if(rows.length===query.limit){t.done({rows,hasMore:true});return;}rows.push(c.value);c.continue();
         });
     });}
-    return Object.freeze({importBundle,read,readBundle,list});
+    function snapshot(budget,signal,check){return transaction('readonly',signal,check,t=>{
+        const archives=[],entries=[];let total=0;
+        const q=t.tx.objectStore('archives').openCursor();t.then(q,c=>{
+            if(!c){scanEntries();return;}const a=c.value;
+            if(archives.length>=budget.maxEntries||!(a.bytes instanceof Uint8Array))throw error('LOADED_SAVE_BUDGET_EXCEEDED','Loaded archive snapshot count or body invalid');
+            total+=a.bytes.length;if(total>budget.maxBytes)throw error('LOADED_SAVE_BUDGET_EXCEEDED','Loaded archive snapshot bytes exceeded');archives.push(a);c.continue();
+        });
+        function scanEntries(){t.then(t.tx.objectStore('entries').openCursor(),c=>{
+            if(!c){t.done({archives,entries,totalBytes:total});return;}
+            total+=new host.TextEncoder().encode(data.stringify(c.value)).length;
+            if(entries.length>=budget.maxEntries||total>budget.maxBytes)throw error('LOADED_SAVE_BUDGET_EXCEEDED','Loaded entry snapshot budget exceeded');entries.push(c.value);c.continue();
+        });}
+    });}
+    return Object.freeze({importBundle,importSet,read,readBundle,list,snapshot});
 }

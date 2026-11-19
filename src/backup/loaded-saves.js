@@ -76,6 +76,56 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
         const rows=copy(page.rows,1048576);if(rows.length>o.b.maxEntries||bytes.bytes(data.stringify(rows)).length>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','List metadata exceeds budget');for(const r of rows)if(!id(r.loadedSaveId)||r.archiveSha256!==r.loadedSaveId.slice(0,64)||!sha(r.recordSha256))issue('LOADED_SAVE_INVALID','Malformed stored list metadata');
         return ok({entries:rows,hasMore:page.hasMore,after:rows.at(-1)?.loadedSaveId||q.after,metadataOnly:true,sourceArchiveVerified:false,stateApplied:false,fullClone:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_READ_FAILED','list-loaded-saves',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
+    const sorted=rows=>rows.slice().sort((a,b)=>a.loadedSaveId<b.loadedSaveId?-1:a.loadedSaveId>b.loadedSaveId?1:0);
+    function wireLimit(o){const n=o.budgets.zipBudget?.maxEntryBytes;if(!Number.isSafeInteger(n)||n<1||n>134217728)issue('REQUEST_INVALID','Explicit ZIP entry byte budget required for loaded-library transport');return n;}
+    async function validateSet(set,o,options){
+        if(!Array.isArray(set?.archives)||!Array.isArray(set?.entries)||set.archives.length>o.b.maxEntries||set.entries.length>o.b.maxEntries)issue('LOADED_LIBRARY_INVALID','Finite whole loaded library required');
+        const known=new Set(),expected=[];let total=0;
+        for(const a of set.archives){
+            o.check();if(!a||Object.keys(a).length!==4||a.format!=='ab2-loaded-archive-v1'||!sha(a.archiveSha256)||known.has(a.archiveSha256)||!(a.bytes instanceof Uint8Array)||a.byteCount!==a.bytes.length)issue('LOADED_LIBRARY_INVALID','Unknown or duplicate loaded source archive');
+            known.add(a.archiveSha256);total+=a.bytes.length;if(total>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','Whole loaded library source bytes exceeded');
+            const archive=value(await inspect(a.bytes,o,options));o.check();if(archive.sha256!==a.archiveSha256||archive.byteCount!==a.bytes.length||!archive.confirmedCollection?.contentBindingsVerified||!archive.compatibility.gameVersion||!archive.compatibility.engineVersion)issue('LOADED_LIBRARY_INVALID','Whole loaded library source proof or compatibility differs');
+            const part=await entries(archive,o);expected.push(...part.rows);if(expected.length>o.b.maxEntries)issue('LOADED_SAVE_BUDGET_EXCEEDED','Whole loaded library entry count exceeded');
+        }
+        const canonical=sorted(expected);for(const r of canonical)total+=bytes.bytes(data.stringify(r)).length;
+        if(total>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','Whole loaded library metadata bytes exceeded');
+        if(data.stringify(canonical)!==data.stringify(set.entries))issue('LOADED_LIBRARY_INVALID','Whole loaded library has missing, extra or changed entry mappings');
+        return {archives:set.archives,entries:canonical,totalBytes:total};
+    }
+    async function encodeArchive(a,o){const chunks=[];for(let n=0;n<a.bytes.length;n+=32768){o.check();chunks.push(String.fromCharCode(...a.bytes.subarray(n,n+32768)));if(host.setTimeout&&n%262144===0)await new Promise(r=>host.setTimeout(r,0));}o.check();return {archiveSha256:a.archiveSha256,byteCount:a.byteCount,base64:host.btoa(chunks.join(''))};}
+    async function snapshot(input,options){try{
+        const o=work(input,options);o.check();const limit=wireLimit(o),set=await storage().snapshot(o.b,options?.signal,o.check),snapshotFrozenAt=new Date().toISOString();o.check();const checked=await validateSet(set,o,options),archives=[];
+        for(const a of checked.archives){archives.push(await encodeArchive(a,o));o.check();}
+        const body={format:'ab2-loaded-library-v1',environment:{namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion},snapshotFrozenAt,scope:'all-retained-loaded-archives-and-entries',archives,entries:checked.entries,totalBytes:checked.totalBytes};
+        const recordSha256=await bytes.sha256(bytes.bytes(data.stringify(body)));o.check();const wire=data.stringify({...body,recordSha256}),encoded=bytes.bytes(wire);if(encoded.length>limit)issue('LOADED_SAVE_BUDGET_EXCEEDED','Loaded library transport entry byte limit exceeded');
+        const wireSha256=await bytes.sha256(encoded);o.check();return ok({wire,wireSha256,recordSha256,archiveCount:archives.length,entryCount:checked.entries.length,byteCount:encoded.length,totalSourceAndMetadataBytes:checked.totalBytes,snapshotAtomic:true,sourceArchivesVerified:true,persistentDataWritten:false,stateApplied:false,fullClone:false});
+    }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_LIBRARY_SNAPSHOT_FAILED','prepare-loaded-library-snapshot',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
+    async function decodeSnapshot(wire,input,options){
+        const o=work(input,options);o.check();const limit=wireLimit(o);if(typeof wire!=='string'||!wire.length||wire.length>limit||bytes.bytes(wire).length>limit)issue('LOADED_SAVE_BUDGET_EXCEEDED','Loaded library transport exceeds explicit entry byte budget');
+        const v=data.parsePlain(wire,limit);exact(v,['format','environment','snapshotFrozenAt','scope','archives','entries','totalBytes','recordSha256']);
+        if(v.format!=='ab2-loaded-library-v1'||v.scope!=='all-retained-loaded-archives-and-entries'||!sha(v.recordSha256)||typeof v.snapshotFrozenAt!=='string'||!Number.isFinite(Date.parse(v.snapshotFrozenAt))||new Date(v.snapshotFrozenAt).toISOString()!==v.snapshotFrozenAt)issue('LOADED_LIBRARY_INVALID','Unknown loaded library transport format');
+        const environment=exact(v.environment,['namespace','gameVersion','engineVersion']);if(data.stringify(environment)!==data.stringify({namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion}))issue('ENVIRONMENT_MISMATCH','Loaded library transport environment differs');
+        const {recordSha256,...body}=v;if(await bytes.sha256(bytes.bytes(data.stringify(body)))!==recordSha256)issue('HASH_MISMATCH','Loaded library transport checksum differs');o.check();
+        if(!Array.isArray(v.archives)||v.archives.length>o.b.maxEntries||!Array.isArray(v.entries)||v.entries.length>o.b.maxEntries)issue('LOADED_SAVE_BUDGET_EXCEEDED','Loaded library transport counts exceeded');
+        let total=0;const archives=[];for(const row of v.archives){
+            exact(row,['archiveSha256','byteCount','base64']);if(!sha(row.archiveSha256)||!Number.isSafeInteger(row.byteCount)||row.byteCount<1||typeof row.base64!=='string'||row.base64.length!==4*Math.ceil(row.byteCount/3)||!/^[A-Za-z0-9+/]*={0,2}$/.test(row.base64))issue('LOADED_LIBRARY_INVALID','Noncanonical source ZIP encoding');
+            total+=row.byteCount;if(total>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','Loaded library decoded bytes exceeded');o.check();const binary=host.atob(row.base64);if(binary.length!==row.byteCount||host.btoa(binary)!==row.base64)issue('LOADED_LIBRARY_INVALID','Noncanonical source ZIP padding');
+            archives.push({format:'ab2-loaded-archive-v1',archiveSha256:row.archiveSha256,byteCount:row.byteCount,bytes:Uint8Array.from(binary,c=>c.charCodeAt(0))});
+        }
+        const set=await validateSet({archives,entries:v.entries},o,options);o.check();if(set.totalBytes!==v.totalBytes)issue('LOADED_LIBRARY_INVALID','Loaded library transport byte accounting differs');
+        return {o,set,recordSha256,wireSha256:await bytes.sha256(bytes.bytes(wire))};
+    }
+    async function verifySnapshot(wire,input,options){try{const r=await decodeSnapshot(wire,input,options);r.o.check();return ok({recordSha256:r.recordSha256,wireSha256:r.wireSha256,archiveCount:r.set.archives.length,entryCount:r.set.entries.length,sourceArchivesVerified:true,persistentDataWritten:false,stateApplied:false,fullClone:false});}catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_LIBRARY_INVALID','verify-loaded-library-snapshot',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
+    async function importSnapshot(wire,selection,input,options){
+        if(busy)return failure('OPERATION_BUSY','import-loaded-library-snapshot',{stateApplied:false,fullClone:false});busy=true;let committed=false,added=0;
+        try{
+            const selected=exact(selection,['wireSha256']);if(!sha(selected.wireSha256))issue('REQUEST_INVALID','Exact loaded library wire digest required');
+            const r=await decodeSnapshot(wire,input,options);r.o.check();if(r.wireSha256!==selected.wireSha256)issue('SOURCE_CHANGED','Selected loaded library transport changed');
+            const result=await storage().importSet(r.set.archives,r.set.entries,options?.signal,r.o.check);committed=result.archivesAdded>0||result.addedIds.length>0;added=result.addedIds.length;r.o.check();
+            for(const a of r.set.archives){const wanted=r.set.entries.filter(e=>e.archiveSha256===a.archiveSha256),actual=await storage().readBundle(a.archiveSha256,wanted.map(e=>e.loadedSaveId),options?.signal,r.o.check);r.o.check();if(!actual?.archive||actual.archive.format!==a.format||actual.archive.archiveSha256!==a.archiveSha256||actual.archive.byteCount!==a.byteCount||!(actual.archive.bytes instanceof Uint8Array)||actual.archive.bytes.length!==a.byteCount||await bytes.sha256(actual.archive.bytes)!==a.archiveSha256||data.stringify(actual.entries)!==data.stringify(wanted))issue('LOADED_SAVE_READBACK_FAILED','Imported whole loaded library readback differs');}
+            r.o.check();return ok({wireSha256:r.wireSha256,recordSha256:r.recordSha256,loadedSavesVerified:r.set.entries.length,loadedSavesAdded:added,archivesVerified:r.set.archives.length,loadedLibraryAtomic:true,committed,persistentDataWritten:committed,alreadyStored:!committed,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
+        }catch(e){return failure(committed?'RECOVERY_PENDING':e.name==='QuotaExceededError'?'QUOTA_EXCEEDED':typeof e.code==='string'?e.code:'LOADED_LIBRARY_IMPORT_FAILED','import-loaded-library-snapshot',{reason:e.message,committed,persistentDataWritten:committed,loadedSavesAdded:added,stateApplied:false,fullClone:false});}finally{busy=false;}
+    }
     async function prepareRestore(selection,input,options){
         let operationId=null;
         try{
@@ -91,5 +141,5 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
             return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_PREPARE_FAILED','prepare-loaded-save-restore',{reason:e.message,operationId,preparationReleased:released?.ok===true,releaseCode:released?.ok?null:released?.code||null,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});
         }
     }
-    return Object.freeze({importAll,read,list,prepareRestore});
+    return Object.freeze({importAll,read,list,prepareRestore,snapshot,verifySnapshot,importSnapshot});
 }
