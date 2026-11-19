@@ -49,6 +49,10 @@ test('receipt failure after verified game application never rolls back newer pro
   return {result,value:host.State.variables.value,calls,job:await service.inspect(p.value.operationId),blocked:await service.prepareRestore(target),safe:await service.read(p.value.operationId)};});
  assert.equal(r.result.code,'RECOVERY_PENDING');assert.equal(r.result.details.stateApplied,true);assert.equal(r.result.details.receiptVerified,false);assert.equal(r.value,9);assert.equal(r.calls,1);assert.equal(r.job.value.job.phase,'application-armed');assert.equal(r.blocked.code,'RECOVERY_PENDING');assert.equal(r.safe.value.usable,true);
 });
+test('successful receipt describes the synchronous complete application and preserves later game changes',async()=>{
+ const e=setup(),r=await e.run(async function(){const p=await service.prepareRestore(target);fault.afterReceipt=()=>{host.State.variables.value=9;};const applied=await service.applyRestore(p.value.operationId);return {applied,targetSha256:p.value.targetSha256,value:host.State.variables.value,calls,job:await service.inspect(p.value.operationId)};});
+ assert.equal(r.applied.ok,true);assert.equal(r.applied.value.receiptVerified,true);assert.equal(r.applied.value.stateApplied,true);assert.equal(r.applied.value.appliedSnapshotSha256,r.targetSha256);assert.equal(r.applied.value.verificationPoint,'synchronous-complete-session');assert.equal(r.value,9);assert.equal(r.calls,1);assert.equal(r.job.value.job.phase,'application-applied');
+});
 test('cancel before final mutation and lock contention publish refused outcomes, while late cancel preserves verified applied facts',async()=>{
  for(const kind of ['cancel','busy','late']){const e=setup();e.context.kind=kind;const r=await e.run(async function(){const p=await service.prepareRestore(target),controller=new AbortController();if(kind==='cancel')fault.afterArm=()=>controller.abort();if(kind==='busy')lockHeld=true;if(kind==='late')fault.afterReceipt=()=>controller.abort();
   const result=await service.applyRestore(p.value.operationId,{signal:controller.signal});return {result,calls,value:host.State.variables.value,job:await service.inspect(p.value.operationId)};});

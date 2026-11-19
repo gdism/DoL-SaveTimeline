@@ -124,6 +124,9 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
                 catch(e){entry.session.markUncertain(entry.ticket,'Applied entry complete result hash unavailable');return failure('RECOVERY_PENDING','hash-entry-result',Object.assign(facts,{receiptVerified:false,resultHashError:e.message}));}
             }
             const receipt=await repo().settle(operationId,entry.target.sha256,outcome,problem,resultSha256);facts.receiptVerified=receipt.ok;
+            // The complete result was verified synchronously, before receipt I/O.
+            // Native rendering and player actions remain free to advance it afterwards.
+            if(outcome==='applied')Object.assign(facts,{appliedSnapshotSha256:nativeEntry?resultSha256:entry.target.sha256,verificationPoint:'synchronous-complete-session'});
             if(nativeEntry)facts.resultSha256=outcome==='applied'?resultSha256:outcome==='compensated'?entry.saved.payloadSha256:null;
             if(!receipt.ok){entry.session.markUncertain(entry.ticket,'Application outcome receipt unverified');return failure('RECOVERY_PENDING','apply-session-restore',Object.assign(facts,{receiptError:receipt.code}));}
             if(outcome==='pending')return failure('RECOVERY_PENDING','apply-session-restore',facts);
