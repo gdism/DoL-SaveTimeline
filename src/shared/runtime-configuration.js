@@ -79,3 +79,27 @@ function createRuntimeTimelinePolicyApplication(host,getCurrent,applyPolicy,isDi
  }
  return Object.freeze({apply});
 }
+
+// Parameter-only activation never cancels, releases or starts an automatic background.
+function createRuntimeHistoricalApplication(host,getCurrent,applyParameters,isDisposed){
+ const codec=createRuntimeConfigurationRecord(host),data=createDataTools(host.JSON);let busy=false;
+ const env=()=>({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version,engineVersion:host.engineVersion}),copy=v=>data.parsePlain(data.stringify(data.nativeData(v)),65536),same=(a,b)=>data.stringify(a)===data.stringify(b),sameEnv=(a,b)=>['namespace','gameVersion','engineVersion'].every(k=>a[k]===b[k]),issue=(code,reason)=>{throw Object.assign(Error(reason),{code});};
+ const facts={scope:'historical-parameters-only',settingsApplied:false,rewindSettingsApplied:false,timelinePolicyApplied:false,verifiedCacheApplied:false,loggingApplied:false,stateApplied:false,persistentDataWritten:false,automaticStartup:false,backgroundStarted:false,fullClone:false};
+ function ready(s){if(s.enabled||s.backgroundPresent)issue('OPERATION_BUSY','Pause and release the owned automatic historical background before parameter application');if(s.ownerDisposed)issue('SOURCE_CHANGED','Settings owner disposed');if(s.activeMutation||s.recoveryPending)issue(s.recoveryPending?'RECOVERY_PENDING':'OPERATION_BUSY','Protected operation is active');}
+ async function apply(input,options){
+  if(busy)return failure('OPERATION_BUSY','apply-runtime-historical',{...facts,historicalParametersApplied:false});busy=true;let attempted=false;
+  try{
+   if(isDisposed())issue('MODULE_DISPOSED','Historical settings owner disposed');const environment=env(),before=copy(getCurrent());ready(before);if(options?.signal?.aborted)issue('CANCELLED','Historical settings cancelled');const selected=await codec.check(input);
+   if(isDisposed())issue('MODULE_DISPOSED','Historical settings owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Historical settings cancelled');if(!sameEnv(environment,env())||selected.module!=='rewind'||!sameEnv(selected.environment,environment))issue('ENVIRONMENT_MISMATCH','Compatible rewind settings required');
+   const current=copy(getCurrent());ready(current);if(!same(before,current))issue('CONFIGURATION_CHANGED','Historical settings or owner changed during selection');
+   const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known runtime priority required');if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');
+   attempted=true;const r=applyParameters(selected.settings.rewind.historical),after=copy(getCurrent());
+   if(!r.ok){if(!same(before,after))issue('SETTINGS_APPLY_UNCONFIRMED','Historical parameters changed despite application failure');attempted=false;return {...r,details:{...r.details,...facts,historicalParametersApplied:false}};}
+   const expectedGeneration=before.pacingGeneration+(before.settings.historicalDelayMs===selected.settings.rewind.historical.historicalDelayMs?0:1);
+   if(!same(after.settings,selected.settings.rewind.historical)||after.pacingGeneration!==expectedGeneration||after.enabled||after.backgroundPresent||after.ownerId!==before.ownerId)issue('SETTINGS_APPLY_UNCONFIRMED','Effective historical parameters or owner differ from selection');
+   return ok({...r.value,...facts,historicalParametersApplied:true,recordSha256:selected.recordSha256});
+  }catch(e){return failure(attempted?'SETTINGS_APPLY_UNCONFIRMED':e.code||'SETTINGS_APPLY_FAILED','apply-runtime-historical',{...facts,reason:e.message,historicalParametersApplied:attempted?null:false,historicalParametersApplicationAttempted:attempted,parametersMayHaveChanged:attempted});}
+  finally{busy=false;}
+ }
+ return Object.freeze({apply});
+}
