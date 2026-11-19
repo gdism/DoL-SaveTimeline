@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui,nativeCollection,contentCollection;
+    let ui,nativeCollection,contentCollection,cloneExport;
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
@@ -57,6 +57,7 @@ function createBackupModule(adapter, services, host, options) {
         captureConnectedHistoricalConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.captureHistoricalConfiguration(options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
         prepareConnectedLiveTimelineArchive:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','live-timeline-bridge')):createLiveTimelineBridge(host||{}).client.prepareLiveTimelineArchive(budget,options),
         prepareConnectedRuntimeLogJSONL:(budget,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','rewind-export-bridge')):rewindExports?rewindExports.prepareRuntimeLogJSONL(budget,options):Promise.resolve(failure('REWIND_EXPORT_UNAVAILABLE','rewind-export-bridge')),
+        prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
         inspectCurrentProgress: function () {
