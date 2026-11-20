@@ -1,0 +1,13 @@
+# 原始持久配置行接入共用全量清单（2026-11-20）
+
+当前runtimeConfigurations保留实际生效参数；新增persistentRuntimeConfigurations分别包含同一游戏的两模块RuntimeSettings普通快照与ActiveRuntimeSettings激活记录，明确null缺席，不把缺席补成默认值。原savedAt/revision/record SHA/storage SHA和完整原record保留，不重造时间或修订。每个store独立只读快照，无跨DB同一瞬间原子承诺；packet捕获时间和per-store-readonly-snapshot范围明确，既不读取其他游戏namespace，也不自动应用设置。
+
+新共用capturePersistentRuntimeConfiguration和隔离的只读persistent provider，客户端仅capture方法，不包含写入/激活权限，也不回退到current provider。读取缺席metadata不创建数据库。packet ab2-persistent-runtime-configuration-v1以纯数据验证两层摘要、原行schema及自身module/环境；已存旧版本行保留真实兼容事实，不执行迁移。
+
+v12 ZIP新增settings/persistent/<module>.json、严格选择/清单数量/双SHA绑定；单独选择持久配置可不含current。强制clone及目标保护要求两模块该内容，receipt v4包含persistentSettingsIncluded并把descriptor接入索引；旧v1—v11与旧receipt仍只承诺原覆盖，不能补造新项。只有current有效参数不能冒称完整持久配置克隆。
+
+923项/123文件完整回归通过；后补provider隔离/无writer权限测试，bridge5项通过。新5项覆盖原行元数据精确保留、null/错来源、重封装后原行/packet/闭包/数量篡改、逐store脱离引用、取消/环境/销毁不出部分packet。
+
+独立game-persistent-settings-target-001：C current7500/active7600/stored7700四行精确进入目标保护ZIP；数据5步骤后上述C配置仍原样，未被数据阶段擅自覆盖。源current完整实际恢复及4步、新PID旧路径冷验与再次实际恢复/4步通过，原生槽不变；冷启动继续采用的是尚未被接收替换的目标C active7600，不冒称源active6100已迁移。双方身份一致、全部browser/server关闭。
+
+此分项是捕获/运输/只读核验及目标保护；原始持久行的受保护接收/空缺恢复与CAS、当前/配置成功后连续首载发布统一协调及最小入口下一实现。第一版/31+2/完整E09/58仍未完成，外围后置。

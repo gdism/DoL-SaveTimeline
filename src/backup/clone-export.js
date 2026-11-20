@@ -4,7 +4,7 @@ function copyCloneContentRequest(host,request){
  if(!v||keys.some(k=>!Object.hasOwn(v,k))||Object.keys(v).some(k=>!keys.includes(k)&&!extra.includes(k))||Object.hasOwn(v,extra[0])!==Object.hasOwn(v,extra[1]))throw Object.assign(Error('Explicit clone export ID and paired component/nested loaded-library budgets required'),{code:'REQUEST_INVALID'});return v;
 }
 function copyCloneContentSelection(host,request){const v=copyCloneContentRequest(host,request);
- return {requestId:v.requestId,native:{includeCurrent:true,includeCurrentSession:true,includeImplicitRecords:true,includeStoredAttachments:true,attachmentBudgets:v.attachmentBudgets},mods:{packages:true,names:'all'},logModules:['backup','rewind'],historicalSettings:true,configurationModules:['backup','rewind'],liveTimelineBudgets:v.liveTimelineBudgets,runtimeLogBudget:v.runtimeLogBudget,missingPolicy:'stop'};
+ return {requestId:v.requestId,native:{includeCurrent:true,includeCurrentSession:true,includeImplicitRecords:true,includeStoredAttachments:true,attachmentBudgets:v.attachmentBudgets},mods:{packages:true,names:'all'},logModules:['backup','rewind'],historicalSettings:true,configurationModules:['backup','rewind'],persistentConfigurationModules:['backup','rewind'],liveTimelineBudgets:v.liveTimelineBudgets,runtimeLogBudget:v.runtimeLogBudget,missingPolicy:'stop'};
 }
 async function collectCloneLoadedLibrary(api,request,options){
  if(Object.hasOwn(request,'loadedLibraryBudgets')){
@@ -26,6 +26,7 @@ function createCloneContentExport(host,api,isDisposed){
    check();const frozen=copyCloneContentRequest(host,request),selection=copyCloneContentSelection(host,frozen);
    stage='collect-confirmed-content';const collected=await api.collectExportContent(selection,{...options,includePendingLogs:true});check();
    if(!collected.ok)return {...collected,details:{...collected.details,cloneExportStage:stage,requiredCategories:required,partialFallbackUsed:false,fullClone:false}};
+   if(collected.value.coverage.persistentSettingsIncluded!==true)throw Object.assign(Error('Full collection requires saved settings and activation records'),{code:'PERSISTENT_SETTINGS_UNAVAILABLE'});
    if(collected.value.coverage.currentSessionIncluded!==true)throw Object.assign(Error('Full collection requires complete current active session'),{code:'CURRENT_SESSION_UNAVAILABLE'});
    if(collected.value.coverage.pendingLogsIncluded!==true)throw Object.assign(Error('Full collection requires frozen pending log details'),{code:'LOG_PENDING_UNAVAILABLE'});stage='collect-loaded-library';const loaded=await collectCloneLoadedLibrary(api,frozen,options);check();if(!loaded.ok)return {...loaded,details:{...loaded.details,cloneExportStage:stage,requiredCategories:required,partialFallbackUsed:false,fullClone:false}};
    stage='build-confirmed-content';prepared=await api.prepareFullExport({...collected.value.request,...(loaded.value.selection?{loadedLibrary:loaded.value.selection}:{}),confirmedCollection:createConfirmedCollectionReceipt(host).fromCollection(collected.value.coverage)},options);check();

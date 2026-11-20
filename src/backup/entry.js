@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
+    let persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -20,6 +20,8 @@ function createBackupModule(adapter, services, host, options) {
         enableRuntimeConfigurationStartup:()=>runtimeStartup().enable(),
         inspectRuntimeConfigurationStartup:()=>runtimeStartup().inspect(),
         retryRuntimeConfigurationStartup:()=>runtimeStartup().retry(),
+        capturePersistentRuntimeConfiguration:options=>(persistentRuntimeCapture||(persistentRuntimeCapture=createPersistentRuntimeConfigurationCapture(host||{},'backup',o=>services.snapshotRuntimeConfiguration(o),o=>activeRuntime().snapshot(o),()=>disposed))).capture(options),
+        captureConnectedPersistentRuntimeConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','persistent-runtime-configuration')):createRuntimeConfigurationBridge(host||{},'persistent').client.capturePersistentRuntimeConfiguration(options),
         readActiveRuntimeConfiguration:options=>activeRuntime().read(options),
         persistActiveRuntimeConfiguration:(record,expected,options)=>services.auditCloneOperation('persistActiveRuntimeConfiguration',()=>activeRuntime().persist(record,expected,options)),
         adoptActiveRuntimeConfiguration:options=>services.auditCloneOperation('adoptActiveRuntimeConfiguration',()=>activeRuntime().adopt(options)),
