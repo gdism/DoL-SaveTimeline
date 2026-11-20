@@ -1,0 +1,26 @@
+// Existing game/queue idle events wake startup adoption; no new polling or recurring task.
+function notifyRuntimeConfigurationIdle(host){try{host.jQuery?.(host.document)?.triggerHandler?.(':ab2runtimeidle');}catch(_){}}
+function createRuntimeConfigurationStartup(host,api,isDisposed,notify){
+ let enabled=false,disposed=false,busy=false,wakeRequested=false,phase='inactive',problem=null,attempts=0,reads=0,selection=null,controller=null,boundDocument=null,target=null,namespace=null,appliedRevision=null;
+ const emit=()=>{try{notify?.({phase,code:problem?.code||null,attempts,reads,activationRevision:appliedRevision,polling:false});}catch(_){}};
+ function detach(){if(target&&namespace)target.off(namespace);if(boundDocument?.removeEventListener)for(const name of ['DOMContentLoaded','readystatechange'])boundDocument.removeEventListener(name,wake);target=null;boundDocument=null;}
+ function bind(){if(target||!host.document||typeof host.jQuery!=='function')return;boundDocument=host.document;namespace='.ab2RuntimeConfiguration'+host.crypto.randomUUID().replaceAll('-','');target=host.jQuery(boundDocument);target.on(':storyready'+namespace+' :passageend'+namespace+' :ab2runtimeidle'+namespace,wake);if(boundDocument.addEventListener)for(const name of ['DOMContentLoaded','readystatechange'])boundDocument.addEventListener(name,wake);}
+ function available(){return !!host.Config?.saves?.id&&!!host.StartConfig?.version&&!!host.engineVersion;}
+ function ready(){if(!host.Engine?.isIdle?.())return false;const p=host.rewindReadPriority;if(p!=null){if(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean')throw Object.assign(Error('Known realtime priority protocol required'),{code:'PRIORITY_UNAVAILABLE'});if(p.value.realtimeBusy)return false;}if(api.inspectAutomaticHistoricalExtraction?.().value?.current?.inFlight)return false;return true;}
+ function finish(next,error){phase=next;problem=error||null;if(['applied','not-selected','failed','disposed'].includes(next))detach();emit();}
+ function wake(){if(!enabled||disposed||isDisposed()||!['waiting-engine','waiting-idle','reading','adopting'].includes(phase))return;if(busy){wakeRequested=true;return;}void attempt();}
+ async function attempt(){if(busy||disposed||!enabled||isDisposed())return;busy=true;let success=false;
+  try{bind();if(!available()){phase='waiting-engine';return;}if(selection===null){phase='reading';reads++;const r=await api.readActiveRuntimeConfiguration({signal:controller.signal});if(disposed||isDisposed())return;if(!r.ok){finish('failed',{code:r.code,reason:r.details?.reason||r.code});return;}if(r.value.record===null){finish('not-selected');return;}if(!r.value.compatible){finish('failed',{code:'ENVIRONMENT_MISMATCH',reason:'Active configuration requires explicit compatibility handling'});return;}selection={revision:r.value.revision,storageSha256:r.value.storageSha256};}
+   if(!ready()){phase='waiting-idle';return;}phase='adopting';attempts++;emit();const r=await api.adoptActiveRuntimeConfiguration({signal:controller.signal});if(disposed||isDisposed())return;
+   if(r.ok){if(r.value.state==='not-selected'){finish('not-selected');return;}if(r.value.settingsApplied!==true||r.value.activeSourceRevalidated!==true){finish('failed',{code:'SETTINGS_APPLY_UNCONFIRMED',reason:'Verified complete activation result required'});return;}appliedRevision=r.value.activationRevision;finish('applied');success=true;}
+   else if(['OPERATION_BUSY','CONFIGURATION_CHANGED'].includes(r.code)&&r.details?.settingsApplied===false&&r.details?.settingsMayHaveChanged!==true){problem={code:r.code,reason:r.details?.reason||r.code};phase='waiting-idle';emit();}
+   else finish('failed',{code:r.code,reason:r.details?.reason||r.code});
+  }catch(e){if(!disposed&&!isDisposed())finish('failed',{code:e.code||'SETTINGS_STARTUP_FAILED',reason:e.message});}
+  finally{busy=false;const again=wakeRequested;wakeRequested=false;if(success)notifyRuntimeConfigurationIdle(host);if(again&&['waiting-engine','waiting-idle'].includes(phase)&&enabled&&!disposed&&!isDisposed())Promise.resolve().then(wake);}
+ }
+ function inspect(){return ok({enabled,phase,problem:problem?{...problem}:null,inFlight:busy,attempts,reads,activationRevision:appliedRevision,automaticStartup:true,polling:false,settingsApplied:phase==='applied',persistentDataWritten:false});}
+ function enable(){if(disposed||isDisposed())return failure('MODULE_DISPOSED','runtime-configuration-startup');if(enabled)return inspect();if(typeof host.AbortController!=='function')return failure('ENGINE_UNSUPPORTED','runtime-configuration-startup');enabled=true;controller=new host.AbortController();phase='waiting-engine';bind();wake();return inspect();}
+ function retry(){if(disposed||isDisposed())return failure('MODULE_DISPOSED','runtime-configuration-startup');if(busy)return failure('OPERATION_BUSY','runtime-configuration-startup');if(typeof host.AbortController!=='function')return failure('ENGINE_UNSUPPORTED','runtime-configuration-startup');controller?.abort();controller=new host.AbortController();selection=null;problem=null;enabled=true;phase='waiting-engine';bind();wake();return inspect();}
+ function dispose(){if(disposed)return;disposed=true;enabled=false;controller?.abort();finish('disposed');}
+ return Object.freeze({enable,inspect,retry,dispose});
+}

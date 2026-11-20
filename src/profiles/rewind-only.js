@@ -11,3 +11,5 @@ window.AutoBackup2Rewind.enableAutomaticHistoricalExtraction();
 window.AutoBackup2Rewind.installRestoreUI();
 
 window.AutoBackup2Rewind.enableAutomaticRuntimeLogging();
+
+window.AutoBackup2Rewind.enableRuntimeConfigurationStartup();

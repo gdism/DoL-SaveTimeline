@@ -17,3 +17,6 @@ window.AutoBackup2Rewind.installRestoreUI();
 
 window.AutoBackup2Backup.enableAutomaticRuntimeLogging();
 window.AutoBackup2Rewind.enableAutomaticRuntimeLogging();
+
+window.AutoBackup2Backup.enableRuntimeConfigurationStartup();
+window.AutoBackup2Rewind.enableRuntimeConfigurationStartup();

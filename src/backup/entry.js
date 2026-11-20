@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
+    let runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -10,12 +10,16 @@ function createBackupModule(adapter, services, host, options) {
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
+    function runtimeStartup(){return runtimeConfigurationStartup||(runtimeConfigurationStartup=createRuntimeConfigurationStartup(host||{},api,()=>disposed,d=>services.recordRuntimeConfigurationStartup(d)));}
     function activeRuntime(){return runtimeActivation||(runtimeActivation=createRuntimeConfigurationActivation(host||{},'backup',()=>services.runtimeSettingsSnapshot(),api,()=>disposed));}
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
             return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-manual-implicit', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture', 'manual-current-implicit'] });
         },
+        enableRuntimeConfigurationStartup:()=>runtimeStartup().enable(),
+        inspectRuntimeConfigurationStartup:()=>runtimeStartup().inspect(),
+        retryRuntimeConfigurationStartup:()=>runtimeStartup().retry(),
         readActiveRuntimeConfiguration:options=>activeRuntime().read(options),
         persistActiveRuntimeConfiguration:(record,expected,options)=>services.auditCloneOperation('persistActiveRuntimeConfiguration',()=>activeRuntime().persist(record,expected,options)),
         adoptActiveRuntimeConfiguration:options=>services.auditCloneOperation('adoptActiveRuntimeConfiguration',()=>activeRuntime().adopt(options)),
@@ -119,7 +123,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;

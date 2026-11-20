@@ -1,0 +1,13 @@
+# 已激活配置自动启动采用（2026-11-20）
+
+三包入口默认启用enableRuntimeConfigurationStartup；inspectRuntimeConfigurationStartup报告phase/原因/attempts/reads/激活revision；不确定失败可明确retryRuntimeConfigurationStartup。仅使用ActiveRuntimeSettings，普通实验快照不自动采用。
+
+环境就绪先只读激活元数据；没有记录即解绑，不创建空DB。游戏或实时记录忙、后台历史inFlight时等待现有原生/recorder/history-pump空闲事件，不增加周期定时器或默认轮询参数。读期间的唤醒合并；一次最多一个采用。读取、完整配置应用及再次源revision/SHA验证成功后才标applied并解绑。不临时暂停实时记录。仍在首次异步采用完成前，默认每步记录照常运行，不丢等待中的输入。
+
+只有确定尚无设置改变的OPERATION_BUSY/CONFIGURATION_CHANGED可等下一真实事件；坏SHA/兼容问题/可能部分应用结果标failed，保留原因，等待手动retry，不悄悄清配置或回滚玩家进度。dispose取消迟到结果并解绑。模块状态/结果写最小运行日志。
+
+33定向通过。完整918项回归中910项通过，8项profiles夹具因硬编码common缺新增startup声明失败；补公共依赖后该8项与startup5项共13项复测通过。产品源码未因夹具修正变化，其余910项沿用同源码结果，保留原完整失败证据，未为计数重跑不变部分。
+
+game-runtime-startup-001三包各新PID实际通过，cold分支不调用手动adopt/retry：已激活6100ms及历史/锚点/缓存全套自动恢复，6300ms普通快照未采用，状态applied/无轮询，各模块1次实际采用。含回溯各4步继续记录、旧节点摘要冷验；build/p6-runtime-startup-001源码/ZIP/加载身份一致，全部browser/server关闭。
+
+后续必须将新增的已存配置快照/激活记录本身接入全量包和目标保护，不能只备份当前有效参数并漏掉新持久状态。随后统一当前/配置/连续首载成功发布及失败恢复、必要玩家入口；第一版未完成，31+2/完整E09/58保持。

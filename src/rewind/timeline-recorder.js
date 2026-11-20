@@ -76,7 +76,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
                 item.state=result.details?.committed?'committed-unverified':'captured';block(ctx,result,false);
             }
         }catch(e){block(ctx,error(e.code||'RECORDING_WRITE_FAILED',e.message),false);}
-        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);wakeSealed();}
+        finally{ctx.busy=false;ctx.controller=null;schedule(ctx);wakeSealed();if(typeof notifyRuntimeConfigurationIdle==='function')notifyRuntimeConfigurationIdle(host);}
     }
     function begin(requireIdle,parentCtx){
         if(disposed)return error('MODULE_DISPOSED','Recorder disposed');

@@ -28,7 +28,7 @@ function createHistoricalBackground(host,isDisposed,getSession,getInventory,getE
                 const released=getInventory().release(c.inventory);if(!released.ok){getExtractions().cancel(c.extraction);fail(c,released);return;}c.inventory=null;emit('historical-background-stage',{phase:'extraction',observed:v.observed});
             }else if(v.problem||!v.processing)fail(c,v.problem?failure(v.problem.code,v.problem.phase,v.problem.details):error('CANCELLED','Owned inventory stopped; explicit retry required'));
         }catch(e){fail(c,error(e.code||'HISTORICAL_BACKGROUND_FAILED',e.message));}
-        finally{c.busy=false;schedule(c);}
+        finally{c.busy=false;schedule(c);if(typeof notifyRuntimeConfigurationIdle==='function')notifyRuntimeConfigurationIdle(host);}
     }
     function start(request,budget){
         if(disposed||isDisposed())return error('MODULE_DISPOSED','Historical background disposed');
