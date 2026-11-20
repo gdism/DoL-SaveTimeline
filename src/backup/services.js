@@ -14,6 +14,7 @@ function createBackupServices(host, mode) {
         },{copyBudgets:verifier.copyBudgets,verify:verifier.verify,readNormal:(id,o)=>repo().read(id,o)},readOnly);
     }
     function diagnosticFacts(){const p=host.rewindReadPriority,valid=p==null||p.ok&&p.value?.version===1&&typeof p.value.realtimeBusy==='boolean';return {module:'backup',mode,activeOperations:controllers.size,inFlight:controllers.size>0,preparedExports:exports.size,realtimeBusy:!valid||!!p?.value.realtimeBusy,priorityUnavailable:!valid};}
+    function runtimeSettingsSnapshot(){const a=autoLogs().inspect().value;return {logging:{...logs().configuration(),automatic:a.enabled,intervalMs:a.intervalMs},rewind:null};}
     function autoLogs(){return automaticLogs||(automaticLogs=createAutomaticRuntimeLogging(host,logs,'backup'));}
     function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
     const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
@@ -81,10 +82,11 @@ function createBackupServices(host, mode) {
         finally{anchor?.remove();}
     }
     const core={
+        runtimeSettingsSnapshot,
         applyRuntimeLoggingConfiguration:(record,options)=>(loggingApplication||(loggingApplication=createRuntimeLoggingApplication(host,'backup',()=>({...logs().configuration(),automatic:autoLogs().inspect().value.enabled,intervalMs:autoLogs().inspect().value.intervalMs}),input=>autoLogs().applySettings(input),()=>disposed))).apply(record,options),
         readRuntimeConfiguration:options=>storedRuntime().read(options),
         saveRuntimeConfiguration:(record,expected,options)=>storedRuntime().save(record,expected,options),
-        captureRuntimeConfiguration:options=>disposed?Promise.resolve(unavailable('runtime-configuration')):(runtimeConfiguration||(runtimeConfiguration=createRuntimeConfigurationCapture(host,'backup',()=>{const a=autoLogs().inspect().value;return {logging:{...logs().configuration(),automatic:a.enabled,intervalMs:a.intervalMs},rewind:null};},()=>disposed))).capture(options),
+        captureRuntimeConfiguration:options=>disposed?Promise.resolve(unavailable('runtime-configuration')):(runtimeConfiguration||(runtimeConfiguration=createRuntimeConfigurationCapture(host,'backup',runtimeSettingsSnapshot,()=>disposed))).capture(options),
         enableAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().enable(),
         configureAutomaticRuntimeLogging:input=>disposed?unavailable('runtime-diagnostics'):autoLogs().configure(input),
         inspectAutomaticRuntimeLogging:()=>disposed?unavailable('runtime-diagnostics'):autoLogs().inspect(),

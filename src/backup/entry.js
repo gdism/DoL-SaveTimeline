@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
+    let runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -15,6 +15,7 @@ function createBackupModule(adapter, services, host, options) {
         status: function () {
             return ok({ module: 'backup', phase: disposed ? 'disposed' : 'm1-manual-implicit', implemented: ['capability-inspection', 'pure-native-save-capture', 'read-only-slot-reader', 'verified-native-library', 'native-download', 'ordered-mod-collection', 'selected-full-archive', 'advanced-content-selection', 'guarded-current-capture', 'manual-current-implicit'] });
         },
+        applyRuntimeConfiguration:(record,options)=>services.auditCloneOperation('applyRuntimeConfiguration',()=>(runtimeApplication||(runtimeApplication=createRuntimeConfigurationApplication(host||{},'backup',()=>services.runtimeSettingsSnapshot(),api,()=>disposed))).apply(record,options)),
         applyRuntimeLoggingConfiguration:(record,options)=>services.applyRuntimeLoggingConfiguration(record,options),
         readRuntimeConfiguration:options=>services.readRuntimeConfiguration(options),
         saveRuntimeConfiguration:(record,expected,options)=>services.saveRuntimeConfiguration(record,expected,options),

@@ -1,0 +1,11 @@
+# 单模块完整运行配置显式应用（2026-11-20）
+
+两模块新增applyRuntimeConfiguration(record,options)，范围仍为已实现运行参数，不代表跨模块原子克隆或启动持久采用。严格校验自身module/环境/原record SHA，参数首次await前冻结；统一复用当前settings getter和已有组件应用器。
+
+仅在参数不同时应用相应组件。历史参数需暂停/释放后台任务，再套参数；这一临时步骤保留当下automaticRecording，不临时关实时记录。最终按所选automaticRecording/automaticHistorical应用标志，既有owned待保存步骤必须全部校验后才允许关闭。旧历史/当前游戏不改；cache仅释放可重建缓存。
+
+每个组件前后校验整体有效参数、环境和document；发现玩家推进导致忙、配置并发变化、取消或子组件失败，保留实际verified前缀，报告失败component/cause、settingsMayHaveChanged及SETTINGS_APPLY_UNCONFIRMED。没有跨组件原子/自动回滚承诺，不自动重试。成功对整个selected.settings精确回读，alreadyEffective避免无意义重启/反复清cache。运行日志只含基本事实。
+
+18项关联与909项/120文件完整回归通过；三包game-runtime-unified-001实际通过并核验源码/build/ZIP/加载一致。backup-only完整logging应用，含回溯两包历史/锚点/缓存/logging/flags统一应用后整套匹配，原设置恢复、幂等重试、原完整会话不被配置改写。同一profile/branch原captured计数连续新增4步并全部校验，旧节点wire不变；选项校验期间推进一步导致忙拒绝，该新步仍完整持久且原设置保留。仅回溯包已知正常隐式provider不可用缺口仍明确保留。所有browser/server已关闭。
+
+初次定向测试vm缺setImmediate导致1项失败，补测试宿主能力后通过；失败原件保留。不是产品放宽。整套clone的受保护协调、激活配置持久采用、成功后连续首载状态、必要玩家入口及31+2/完整E09/58仍待。
