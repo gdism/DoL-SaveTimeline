@@ -13,9 +13,10 @@ function createAllNativeCollector(host, api) {
         let controller,forward;
         try{
             const input=data.parsePlain(data.stringify(data.nativeData(policy)),4096);
-            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeImplicitRecords','includeStoredAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
-                    ['includeImplicitRecords','includeStoredAttachments'].some(k=>Object.hasOwn(input,k)&&typeof input[k]!=='boolean')||
+            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeCurrentSession','includeImplicitRecords','includeStoredAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
+                    ['includeCurrentSession','includeImplicitRecords','includeStoredAttachments'].some(k=>Object.hasOwn(input,k)&&typeof input[k]!=='boolean')||
                     Object.hasOwn(input,'attachmentBudgets')&&!input.includeStoredAttachments)issue('REQUEST_INVALID','Explicit current/metadata/attachment selection required');
+            if(input.includeCurrentSession&&!input.includeCurrent)issue('REQUEST_INVALID','Complete current session requires current native body');let currentSession=null;
             let attachmentBudgets=null;
             if(input.includeStoredAttachments){const reader=createPortableTimelineVerifier(host);try{attachmentBudgets=reader.copyBudgets(input.attachmentBudgets);}finally{reader.dispose();}}
             if(!host.AbortController)issue('ENGINE_UNSUPPORTED','Cancellation unavailable');
@@ -36,9 +37,11 @@ function createAllNativeCollector(host, api) {
             }
             // A real current capture is completed synchronously, before any source enumeration awaits.
             if(input.includeCurrent){
+                const capturedAt=new Date().toISOString(),session=input.includeCurrentSession?value(api.captureSessionSnapshot()):null;
                 const inspected=value(api.inspectCurrentProgress());
                 const result=api.captureNativeSave({historyDepth:'all',token:inspected.token},{signal:signal});
                 retain({kind:'current',text:value(result).text});warnings.push(...(result.warnings||[]));
+                if(session)currentSession={wire:session.wire,capturedAt,nativeSha256:await createByteTools(host).sha256(createByteTools(host).bytes(value(result).text))};
             }
             async function scan(){
                 check(signal);const slots=value(await api.enumerateSlots(['idb','legacy']));check(signal);
@@ -106,7 +109,7 @@ function createAllNativeCollector(host, api) {
             }
             const final=await scan();check(signal);
             if(data.stringify(initial)!==data.stringify(final))issue('SOURCE_CHANGED','Normal-save source inventory changed; collect again explicitly');
-            return ok({scope:'all-native-saves',saves:Object.freeze(saves),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
+            return ok({scope:'all-native-saves',saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
                 counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
                 consistency:'bookend-checked',nativeOnly:timelineAttachments.length===0},warnings);

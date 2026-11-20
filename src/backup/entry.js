@@ -107,7 +107,7 @@ function createBackupModule(adapter, services, host, options) {
         importAllImplicitRecordsFromArchive:(input,selection,budget,options)=>services.importNormalLibrary(input,selection,budget,options),
         importImplicitRecordFromArchive:(input,selection,budget,options)=>services.importNormalRecord(input,selection,budget,options),
         importStoredTimelineAttachmentFromArchive:(input,selection,budget,options)=>services.importStoredAttachment(input,selection,budget,options),
-        prepareFullArchiveNativeRestore: function(input,selection,budget,options){return createFullArchiveNativeRestore(host||{},()=>disposed,(v,b,o)=>services.inspectFull(v,b,o),(t,o)=>api.prepareNativeSaveRestore(t,o)).prepare(input,selection,budget,options);},
+        prepareFullArchiveNativeRestore: function(input,selection,budget,options){return createFullArchiveNativeRestore(host||{},()=>disposed,(v,b,o)=>services.inspectFull(v,b,o),(t,o)=>api.prepareNativeSaveRestore(t,o),(w,o)=>api.prepareSessionRestore(w,o)).prepare(input,selection,budget,options);},
         verifyPortableTimelineAttachment:(wire,normal,budgets,options)=>services.verifyTimelineAttachment(wire,normal,budgets,options),
         readStoredTimelineAttachment:(selection,budgets,options)=>services.readStoredAttachment(selection,budgets,options),
         inspectFullArchive: function(input,budget,options){return services.inspectFull(input,budget,options);},

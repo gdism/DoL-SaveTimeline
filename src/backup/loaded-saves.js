@@ -68,7 +68,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
         const selected=exact(selection,['loadedSaveId','recordSha256']);if(!id(selected.loadedSaveId)||!sha(selected.recordSha256))issue('REQUEST_INVALID','Exact loaded-save identity and observed record digest required');
         const o=work(input,options);o.check();const bundle=await storage().read(selected.loadedSaveId,options?.signal,o.check);o.check();
         if(bundle?.entry?.recordSha256!==selected.recordSha256)issue('TARGET_CHANGED','Selected loaded save changed');const verified=await verify(bundle,o,options);o.check();
-        return ok({entry:copy(verified.entry),text:verified.save.text,archiveSha256:verified.archive.sha256,nativeSha256:verified.entry.nativeSha256,sourceArchiveVerified:true,sourceAttachmentsRetained:true,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
+        return ok({entry:copy(verified.entry),text:verified.save.text,archiveSha256:verified.archive.sha256,nativeSha256:verified.entry.nativeSha256,sourceArchiveVerified:true,sourceAttachmentsRetained:true,currentSession:verified.save.kind==='current'&&verified.archive.currentSession?{...verified.archive.currentSession}:null,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_READ_FAILED','read-loaded-save',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
     async function list(query,input,options){try{
         const q=exact(query,['after','limit']);if(q.after!==null&&!id(q.after)||!Number.isSafeInteger(q.limit)||q.limit<1||q.limit>50)issue('REQUEST_INVALID','Explicit loaded-save cursor and page size 1..50 required');
@@ -138,11 +138,11 @@ function createLoadedSaves(host,api,isDisposed,providedStore){
         try{
             const selected=exact(selection,['loadedSaveId','recordSha256']),o=work(input,options);o.check();
             const loaded=value(await read(selected,o.budgets,options));o.check();
-            const prepared=await api.prepareNativeSaveRestore(loaded.text,{signal:options?.signal});
+            const complete=loaded.currentSession;const prepared=complete?await api.prepareSessionRestore(complete.wire,{signal:options?.signal}):await api.prepareNativeSaveRestore(loaded.text,{signal:options?.signal});
             if(!prepared?.ok)return prepared;
             operationId=prepared.value.operationId;if(!uuid(operationId))issue('LOADED_SAVE_INVALID','Protected preparation identity missing');o.check();
-            if(prepared.value.targetNativeSha256!==loaded.nativeSha256)issue('LOADED_SAVE_INVALID','Protected target differs from selected native body');
-            return ok({...prepared.value,loadedSaveId:selected.loadedSaveId,loadedRecordSha256:selected.recordSha256,archiveSha256:loaded.archiveSha256,archiveNativeSha256:loaded.nativeSha256,sourceArchiveVerified:true,nativeSlotsWritten:false,settingsApplied:false,attachmentsApplied:false,fullClone:false},prepared.warnings);
+            if(complete?prepared.value.targetSha256!==complete.sessionSha256:prepared.value.targetNativeSha256!==loaded.nativeSha256)issue('LOADED_SAVE_INVALID','Protected target differs from selected native body');
+            return ok({...prepared.value,loadedSaveId:selected.loadedSaveId,loadedRecordSha256:selected.recordSha256,archiveSha256:loaded.archiveSha256,archiveNativeSha256:loaded.nativeSha256,sourceArchiveVerified:true,currentSessionIncluded:!!complete,currentSessionSha256:complete?.sessionSha256||null,currentProgressScope:complete?'complete-current-session':'native-history-only',nativeSlotsWritten:false,settingsApplied:false,attachmentsApplied:false,fullClone:false},[...(prepared.warnings||[]),...(!complete&&loaded.entry.kind==='current'?[{code:'CURRENT_ACTIVE_OVERLAY_NOT_INCLUDED',reason:'Legacy current entry has only native history'}]:[])]);
         }catch(e){
             let released=null;if(operationId)try{released=api.releaseSafetyPreparation(operationId);}catch(_){}
             return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_PREPARE_FAILED','prepare-loaded-save-restore',{reason:e.message,operationId,preparationReleased:released?.ok===true,releaseCode:released?.ok?null:released?.code||null,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});
