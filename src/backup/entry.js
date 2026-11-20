@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport;
+    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -80,6 +80,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
+        applyRuntimeConfigurationsFromCloneProtection:(id,selection,budgets,options)=>services.auditCloneOperation('applyCloneEffectiveSettings',()=>(cloneEffectiveImport||(cloneEffectiveImport=createClonePersistentSettingsImport(host||{},api,cloneRewindProvider,()=>disposed,'effective'))).run(id,selection,budgets,options)),
         importPersistentRuntimeConfigurationsFromCloneProtection:(id,selection,budgets,options)=>services.auditCloneOperation('importClonePersistentSettings',()=>(clonePersistentImport||(clonePersistentImport=createClonePersistentSettingsImport(host||{},api,cloneRewindProvider,()=>disposed))).run(id,selection,budgets,options)),
         importCloneDataLibraries:(id,budgets,policy,options)=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).run(id,budgets,policy,options),
         inspectCloneDataImport:id=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).inspect(id),
