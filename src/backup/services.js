@@ -83,6 +83,7 @@ function createBackupServices(host, mode) {
     }
     const core={
         runtimeSettingsSnapshot,
+        runtimeConfigurationStorage:()=>storedRuntime(),
         snapshotRuntimeConfiguration:options=>storedRuntime().snapshot(options),
         recordRuntimeConfigurationStartup:details=>{try{logs().record('runtime-configuration-startup',details);}catch(_){}},
         applyRuntimeLoggingConfiguration:(record,options)=>(loggingApplication||(loggingApplication=createRuntimeLoggingApplication(host,'backup',()=>({...logs().configuration(),automatic:autoLogs().inspect().value.enabled,intervalMs:autoLogs().inspect().value.intervalMs}),input=>autoLogs().applySettings(input),()=>disposed))).apply(record,options),

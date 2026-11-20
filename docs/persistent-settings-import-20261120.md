@@ -1,0 +1,13 @@
+# 持久配置原行受保护接收（分项）
+
+用户分别确认源包缺激活记录、缺普通快照时均跟随来源清除目标对应旧行，先完整保护目标原记录；两个独立absencePolicy接口保留match-source/defer，默认按已确认规则match-source。
+
+两模块replacePersistentRuntimeConfiguration严格校验源/目标packet、原record与storage双SHA、环境/模块，四行按源或保护观察值预检；每库CAS并完整回读。保留原修订号、保存时间和真实null缺席，不调用save伪造新修订。实际数据库使用delete清除对应scope，空且相同不建库/不写。游戏/实时忙、取消/文档变化/owner失效拒绝相应工作。
+
+备份importPersistentRuntimeConfigurationsFromCloneProtection要求ready完整目标保护、v12双模块持久配置及receipt v4覆盖、同包完整current，并验证晚于保护、operationId精确匹配的成功完整恢复持久回执。先双模块全部行预检，再显式接收并整体回读。原C包保持，原生槽位不改。
+
+WebLocks分别协调stage和模块操作；逐库事务不是跨数据库原子操作。第二库或模块失败时报告RECOVERY_PENDING、已写事实及verified prefix，保留原保护；重试允许当前等于源或原保护目标、重新验证全体。元数据组件不应用当前设置，不发布首载/连续状态，也没有完整克隆协调的持久stage journal，fullClone保持false。恢复回执和保护的关联依据源目标SHA、完整operationId及先后顺序，尚不替代未来外层冻结计划的持久parent/child绑定。
+
+实际验证使用独立源game-persistent-settings-source-001及目标game-persistent-import-target-001。三包加载、组合目标原C四行保护、成功恢复源完整current后四行原始元数据接收/幂等、当前7500不变，新PID自动采用源6100且普通6300不自动采用，实际4步/前次新路径及原生C不变通过；三包进程关闭。最后build002补验真实IDB null删除/恢复原源四行以及原C包仍可回读，最终game-persistent-import-target-002三包及新PID全部通过，实际删除/回读/还原源行、原目标C四行保护继续可读；identity-persistent-import-20261120.json核对当前源码/ZIP/实际加载三包一致，全部browser/server关闭。
+
+源包当前有效6200、激活6100、普通快照6300三者仍明确区分。此分项只接持久原行，当前有效参数整套接收、首载连续状态成功发布、外层持久统一失败恢复、必要玩家入口和全部克隆验收仍待。31+2、完整E09和58项不缩减。

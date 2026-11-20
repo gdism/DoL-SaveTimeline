@@ -1,5 +1,5 @@
 function createRewindModule(adapter,host,options) {
-    let persistentRuntimePublication,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,automaticRuntimeApplication,historicalRuntimeApplication,policyApplication,cacheApplication,loggingApplication,runtimeSettings,liveTimelinePublication,liveTimelineService,runtimeConfigurationPublication,exportPublication,automaticLogs,runtimeConfiguration;
+    let persistentRuntimeReplacement,persistentRuntimePublication,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,automaticRuntimeApplication,historicalRuntimeApplication,policyApplication,cacheApplication,loggingApplication,runtimeSettings,liveTimelinePublication,liveTimelineService,runtimeConfigurationPublication,exportPublication,automaticLogs,runtimeConfiguration;
     let disposed = false,timelinePolicy=defaultTimelinePolicy(),timelinePolicyGeneration=0;
     const momentCodec=host?createMomentCodec(host):null;
     const deltaCodec=host?createMomentDeltaCodec(host):null;
@@ -111,6 +111,7 @@ function createRewindModule(adapter,host,options) {
         enableRuntimeConfigurationStartup:()=>runtimeStartup().enable(),
         inspectRuntimeConfigurationStartup:()=>runtimeStartup().inspect(),
         retryRuntimeConfigurationStartup:()=>runtimeStartup().retry(),
+        replacePersistentRuntimeConfiguration:(source,target,options)=>timelineOperationAudit.run('replacePersistentRuntimeConfiguration',()=>(persistentRuntimeReplacement||(persistentRuntimeReplacement=createPersistentRuntimeConfigurationReplacement(host||{},'rewind',storedRuntime,()=>activeRuntime(),()=>disposed))).replace(source,target,options)),
         capturePersistentRuntimeConfiguration:options=>(persistentRuntimeCapture||(persistentRuntimeCapture=createPersistentRuntimeConfigurationCapture(host||{},'rewind',o=>storedRuntime().snapshot(o),o=>activeRuntime().snapshot(o),()=>disposed))).capture(options),
         readActiveRuntimeConfiguration:options=>activeRuntime().read(options),
         persistActiveRuntimeConfiguration:(record,expected,options)=>timelineOperationAudit.run('persistActiveRuntimeConfiguration',()=>activeRuntime().persist(record,expected,options)),

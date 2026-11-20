@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport;
+    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -20,6 +20,7 @@ function createBackupModule(adapter, services, host, options) {
         enableRuntimeConfigurationStartup:()=>runtimeStartup().enable(),
         inspectRuntimeConfigurationStartup:()=>runtimeStartup().inspect(),
         retryRuntimeConfigurationStartup:()=>runtimeStartup().retry(),
+        replacePersistentRuntimeConfiguration:(source,target,options)=>services.auditCloneOperation('replacePersistentRuntimeConfiguration',()=>(persistentRuntimeReplacement||(persistentRuntimeReplacement=createPersistentRuntimeConfigurationReplacement(host||{},'backup',()=>services.runtimeConfigurationStorage(),()=>activeRuntime(),()=>disposed))).replace(source,target,options)),
         capturePersistentRuntimeConfiguration:options=>(persistentRuntimeCapture||(persistentRuntimeCapture=createPersistentRuntimeConfigurationCapture(host||{},'backup',o=>services.snapshotRuntimeConfiguration(o),o=>activeRuntime().snapshot(o),()=>disposed))).capture(options),
         captureConnectedPersistentRuntimeConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','persistent-runtime-configuration')):createRuntimeConfigurationBridge(host||{},'persistent').client.capturePersistentRuntimeConfiguration(options),
         readActiveRuntimeConfiguration:options=>activeRuntime().read(options),
@@ -79,6 +80,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
+        importPersistentRuntimeConfigurationsFromCloneProtection:(id,selection,budgets,options)=>services.auditCloneOperation('importClonePersistentSettings',()=>(clonePersistentImport||(clonePersistentImport=createClonePersistentSettingsImport(host||{},api,cloneRewindProvider,()=>disposed))).run(id,selection,budgets,options)),
         importCloneDataLibraries:(id,budgets,policy,options)=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).run(id,budgets,policy,options),
         inspectCloneDataImport:id=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).inspect(id),
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
