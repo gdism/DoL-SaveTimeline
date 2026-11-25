@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan;
+    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -80,6 +80,9 @@ function createBackupModule(adapter, services, host, options) {
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
+        prepareCloneWorkflow:(request,options)=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).prepare(request,options),
+        runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',()=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).run(id,options)),
+        inspectCloneWorkflow:id=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).inspect(id),
         prepareCloneSessionApplication:(id,budgets,options)=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).prepare(id,budgets,options),
         inspectCloneSessionApplication:id=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).inspect(id),
         applyRuntimeConfigurationsFromCloneProtection:(id,selection,budgets,options)=>services.auditCloneOperation('applyCloneEffectiveSettings',()=>(cloneEffectiveImport||(cloneEffectiveImport=createClonePersistentSettingsImport(host||{},api,cloneRewindProvider,()=>disposed,'effective'))).run(id,selection,budgets,options)),

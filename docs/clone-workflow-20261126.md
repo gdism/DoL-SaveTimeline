@@ -1,0 +1,13 @@
+# 数据/current/配置持久协调分项
+
+prepareCloneWorkflow冻结显式protectionId、原预算、keep/reject-different选择、嵌套预算与executionBudget(maxSteps/maxMs/idlePollMs)；无新产品默认。来源必须有完整current与双模块两种配置，完整目标保护先核验。CloneExecution独立两表小头/CAS+只追加事件，不修改原CloneApplication数据阶段或CloneWorkflow不可变父子计划布局。
+
+runCloneWorkflow依次数据→完整current准备/父子绑定→显式应用→原持久行→当前有效参数，每阶段armed/verified及最终core-verified或pending落盘回读。重试重新核验数据和配置；已成功child回执直接跳过current应用，当前/新步不被旧源重放覆盖。旧内存准备句柄失效要求显式重新准备，application-armed/未知结果不猜测补应用。组件间按显式idlePollMs让行游戏与实时，整体时间预算包含等待，不锁游戏。
+
+inspectCloneWorkflow只读校验当前头/最近事件，不冒称全事件历史审计或当前数据重新核验。跨库非原子，部分失败保留完整源/目标保护及原事件。尚未发布首载continuity，fullClone:false。
+
+943全回归/126文件通过；后补游戏新忙时让行/预取消测试后6项workflow定向通过，旧data/plan共15项首批关联通过。初次fixture误把undefined故障开关当quota已修正，产品保护不放宽。实际build/p6-clone-workflow-001、game-clone-workflow-001三包及新PID通过，identity-clone-workflow-20261126.json核对源码/ZIP/实际加载一致、全部browser/server关闭。
+
+组合目标实注入current-verified事件的IDB quota故障，current已真实恢复；玩家再产生新步后重试只1次current-armed、新步哨兵不变、原事件前缀不变、两类来源配置/共享容量迁移、4步及原生C不变。新PID原记录冷读/再生成新步后重试仍未重放current；当前源激活6100与包内当时有效6200的差异明确报告effective CONFIGURATION_CHANGED/pending，未悄悄覆盖。此已知冷采用兼容是下一项，未以冷读成功冒称全部重启续接完成。
+
+下一：用真实冷启动采用证据识别来源激活配置的合法中间态；显式重新准备丢失句柄；成功后首载连续状态/旧包不补问实际运输发布与必要玩家入口、非空整套验收。31+2/完整E09/58范围保留，第一版未完成。
