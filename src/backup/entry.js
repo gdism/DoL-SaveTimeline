@@ -81,6 +81,7 @@ function createBackupModule(adapter, services, host, options) {
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
         prepareCloneWorkflow:(request,options)=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).prepare(request,options),
+        reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).reprepare(id,options)),
         runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',()=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).run(id,options)),
         inspectCloneWorkflow:id=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).inspect(id),
         prepareCloneSessionApplication:(id,budgets,options)=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).prepare(id,budgets,options),
