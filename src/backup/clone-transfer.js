@@ -1,6 +1,7 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
+    const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000 });
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
         sourceArchiveSha256 = null, result = null, controller = null, cancelRequested = false, disposed = false;
@@ -11,7 +12,9 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
         const active = !!controller;
         return { phase: gone() ? 'disposed' : phase, active, cancelRequested, operationId, protectionId, sourceArchiveSha256,
             selection: selected ? { name: selected.name, byteCount: selected.bytes.length } : null,
-            configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? 134217728,
+            configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? defaults.maxFileBytes,
+            protectionStorageBudget: configuration ? data.nativeData(configuration.budgets.storageBudget) : null,
+            executionBudget: configuration ? data.nativeData(configuration.executionBudget) : null,
             canPrepare: !gone() && !active && !!configuration && !!selected && !operationId,
             canApply: !gone() && !active && !!operationId && ['ready', 'pending'].includes(phase),
             canReprepare: !gone() && !active && !!operationId && phase === 'pending',
@@ -27,7 +30,27 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const c = data.nativeData(input), required = ['budgets', 'loadedArchiveBudget', 'executionBudget'];
             if (!c || required.some(k => !Object.hasOwn(c, k)) || Object.keys(c).some(k => !required.includes(k) && k !== 'maxFileBytes'))
                 issue('REQUEST_INVALID', 'Explicit component, nested and execution budgets required');
-            if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = 134217728;
+            const object = v => v && typeof v === 'object' && !Array.isArray(v);
+            const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget'];
+            if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
+                    componentKeys.some(k => !Object.hasOwn(c.budgets, k)) ||
+                    Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
+                issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
+            if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
+            if (!Object.hasOwn(c.budgets, 'storageBudget')) c.budgets.storageBudget = {};
+            const storage = c.budgets.storageBudget, execution = c.executionBudget;
+            if (!object(storage) || Object.keys(storage).some(k => !['maxBytes', 'maxMs'].includes(k)) ||
+                    Object.keys(execution).some(k => !['maxSteps', 'maxMs', 'idlePollMs'].includes(k)))
+                issue('REQUEST_INVALID', 'Known protection and execution fields required');
+            if (!Object.hasOwn(storage, 'maxBytes')) storage.maxBytes = defaults.protectionMaxBytes;
+            if (!Object.hasOwn(storage, 'maxMs')) storage.maxMs = defaults.protectionMaxMs;
+            if (!Object.hasOwn(execution, 'maxMs')) execution.maxMs = defaults.executionMaxMs;
+            if (!Number.isSafeInteger(storage.maxBytes) || storage.maxBytes < 1 || storage.maxBytes > 536870912 ||
+                    !Number.isSafeInteger(storage.maxMs) || storage.maxMs < 1 || storage.maxMs > 600000 ||
+                    !Number.isSafeInteger(execution.maxMs) || execution.maxMs < 1 || execution.maxMs > 3600000 ||
+                    !Number.isSafeInteger(execution.maxSteps) || execution.maxSteps < 1 || execution.maxSteps > 8192 ||
+                    !Number.isSafeInteger(execution.idlePollMs) || execution.idlePollMs < 1 || execution.idlePollMs > 60000)
+                issue('REQUEST_INVALID', 'Protection/execution values exceed supported limits');
             if (!Number.isSafeInteger(c.maxFileBytes) || c.maxFileBytes < 1 || c.maxFileBytes > 134217728 ||
                     data.stringify(c).length > 65536 || selected && selected.bytes.length > c.maxFileBytes)
                 issue('REQUEST_INVALID', 'File budget exceeds the ZIP technical limit or selected file');
@@ -39,7 +62,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (gone()) issue('MODULE_DISPOSED', 'Clone transfer owner disposed');
             if (controller || operationId) issue('OPERATION_BUSY', 'An existing prepared workflow must not be replaced silently');
             if (input !== null && (Object.prototype.toString.call(input) !== '[object Uint8Array]' || !input.length ||
-                    input.length > (configuration?.maxFileBytes ?? 134217728) || typeof name !== 'string' || !name.trim() || name.length > 512))
+                    input.length > (configuration?.maxFileBytes ?? defaults.maxFileBytes) || typeof name !== 'string' || !name.trim() || name.length > 512))
                 issue('REQUEST_INVALID', 'A named ZIP within the configured file limit is required');
             selected = input === null ? null : { bytes: new Uint8Array(input), name };
             protectionId = null; sourceArchiveSha256 = null; result = null; phase = selected ? 'selected' : 'idle'; cancelRequested = false;
