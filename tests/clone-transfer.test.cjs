@@ -1,0 +1,50 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{timelineFixture}=require('./timeline-fixture.cjs');
+function setup(){const e=timelineFixture();e.evaluate(fs.readFileSync('src/backup/clone-transfer.js','utf8'));e.evaluate(`
+var control={},calls=[],applications=0,sourceHash=null,protection=host.crypto.randomUUID(),workflow=host.crypto.randomUUID(),dead=false;
+var configuration={budgets:{zipBudget:{maxArchiveBytes:128},storageBudget:{maxMs:60000},loadedSaveBudget:{maxEntries:10}},loadedArchiveBudget:{maxDepth:8},executionBudget:{maxSteps:10,maxMs:60000,idlePollMs:1}};
+var api={
+ prepareCloneImportProtection:async(input,selection,b,o)=>{calls.push('protect');control.started?.();sourceHash=selection.archiveSha256;if(control.wait)await control.wait;if(o.signal.aborted)return failure('CANCELLED','fixture');return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:sourceHash,stateApplied:false});},
+ prepareCloneWorkflow:async(r,o)=>{calls.push('prepare');control.request=copy(r);return ok({operationId:workflow,phase:'prepared',journalWritten:true,stateApplied:false});},
+ inspectCloneWorkflow:async id=>{calls.push('inspect');return ok({head:{operationId:id,request:{protectionId:protection},sourceArchiveSha256:sourceHash}});},
+ runCloneWorkflow:async(id,o)=>{calls.push('run');if(control.runWait)await control.runWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{cause:'CLONE_REPREPARATION_REQUIRED'});applications++;if(control.lateCancel)flow.cancel();return ok({operationId:id,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,needsFirstExportInquiry:true,fullClone:false});},
+ reprepareCloneWorkflowCurrent:async id=>{calls.push('reprepare');return ok({operationId:id,newCurrentPreparationVerified:true,stateApplied:false});}
+};
+var flow=createCloneTransferFlow(host,api,()=>dead),policy={extraRecords:'keep',collisionPolicy:'reject-different'};
+function configured(){const c=flow.configure(configuration);if(!c.ok)throw Error(JSON.stringify(c));return flow.select(new Uint8Array([1,2,3]),'owned.zip');}
+`);return e;}
+test('configured file and budget freeze; prepare cannot apply until explicit action',async()=>{
+ const e=setup(),r=await e.run(async function(){flow.configure(configuration);configuration.executionBudget.maxSteps=999;const input=new Uint8Array([1,2,3]);flow.select(input,'owned.zip');input.fill(0);const p=await flow.prepare(policy),before=applications,s=flow.inspect(),done=await flow.apply();return {p,before,s,done,calls,request:control.request,hash:sourceHash,again:await flow.apply()};});
+ assert.equal(r.p.ok,true);assert.equal(r.before,0);assert.equal(r.s.phase,'ready');assert.equal(r.s.maxFileBytes,134217728);assert.equal(r.s.canApply,true);
+ assert.equal(r.request.executionBudget.maxSteps,10);assert.equal(r.hash,require('node:crypto').createHash('sha256').update(Buffer.from([1,2,3])).digest('hex'));
+ assert.equal(r.done.ok,true);assert.equal(r.again.code,'OPERATION_BUSY');assert.deepEqual(Array.from(r.calls),['protect','prepare','run']);
+});
+test('explicit policy and valid file limit are required; no implicit remove or writes on rejected input',async()=>{
+ const e=setup(),r=await e.run(async function(){const absent=flow.configure({maxFileBytes:10}),tooLarge=flow.configure({...configuration,maxFileBytes:134217729});flow.configure({...configuration,maxFileBytes:2});const rejected=flow.select(new Uint8Array([1,2,3]),'big.zip');configured();const noPolicy=await flow.prepare(),remove=await flow.prepare({extraRecords:'remove',collisionPolicy:'reject-different'});return {absent,tooLarge,rejected,noPolicy,remove,calls};});
+ for(const k of ['absent','tooLarge','rejected'])assert.equal(r[k].code,'REQUEST_INVALID');assert.equal(r.noPolicy.ok,false);assert.equal(r.remove.code,'FEATURE_DEFERRED');assert.equal(r.calls.length,0);
+});
+test('ready or pending workflow cannot be replaced silently by another file/configuration',async()=>{
+ const e=setup(),r=await e.run(async function(){configured();await flow.prepare(policy);return {select:flow.select(null),config:flow.configure(configuration),preparedAgain:await flow.prepare(policy),calls};});
+ assert.equal(r.select.code,'OPERATION_BUSY');assert.equal(r.config.code,'OPERATION_BUSY');assert.equal(r.preparedAgain.code,'OPERATION_BUSY');assert.equal(r.calls.length,2);
+});
+test('cancellation while protection is pending cannot start workflow or application',async()=>{
+ const e=setup(),r=await e.run(async function(){configured();let release,started;control.wait=new Promise(r=>release=r);const entered=new Promise(r=>started=r);control.started=started;const pending=flow.prepare(policy);await entered;const cancelled=flow.cancel();release();return {cancelled,result:await pending,state:flow.inspect(),calls,applications};});
+ assert.equal(r.result.code,'CANCELLED');assert.equal(r.applications,0);assert.equal(r.calls.includes('prepare'),false);assert.equal(r.state.phase,'error');
+});
+test('pending application retains identity; reprepare and retry are separate explicit actions',async()=>{
+ const e=setup(),r=await e.run(async function(){configured();await flow.prepare(policy);control.fail=true;const failed=await flow.apply(),state=flow.inspect(),prepared=await flow.reprepare(),before=applications;control.fail=false;const done=await flow.apply();return {failed,state,prepared,before,done,calls};});
+ assert.equal(r.failed.code,'RECOVERY_PENDING');assert.equal(r.state.phase,'pending');assert.ok(r.state.operationId);assert.equal(r.prepared.ok,true);assert.equal(r.before,0);assert.equal(r.done.ok,true);
+ assert.deepEqual(Array.from(r.calls),['protect','prepare','run','reprepare','run']);
+});
+test('cold resume only inspects a durable ID and requires explicit full revalidation',async()=>{
+ const e=setup(),r=await e.run(async function(){const resumed=await flow.resume(workflow),before=applications,c=copy(calls),state=flow.inspect(),done=await flow.apply();return {resumed,before,c,state,done,calls};});
+ assert.equal(r.resumed.value.historicalReceiptOnly,true);assert.equal(r.before,0);assert.deepEqual(Array.from(r.c),['inspect']);assert.equal(r.state.phase,'pending');assert.equal(r.done.ok,true);
+});
+test('late cancellation cannot replace actual success with a false nothing-applied result',async()=>{
+ const e=setup(),r=await e.run(async function(){configured();await flow.prepare(policy);control.lateCancel=true;return {result:await flow.apply(),state:flow.inspect(),applications};});
+ assert.equal(r.result.ok,true);assert.equal(r.state.phase,'complete');assert.equal(r.state.cancelRequested,true);assert.equal(r.applications,1);
+});
+test('unverified completion stays pending; listener and owner disposal do not discard durable identity',async()=>{
+ const e=setup(),r=await e.run(async function(){let notifications=0;const off=flow.subscribe(()=>notifications++);configured();await flow.prepare(policy);api.runCloneWorkflow=async()=>ok({operationId:workflow,coreParticipantsVerified:true,continuityPublished:false,phase:'core-verified'});
+ const invalid=await flow.apply();off();flow.dispose();return {invalid,state:flow.inspect(),notifications,again:await flow.apply()};});
+ assert.equal(r.invalid.code,'RECOVERY_PENDING');assert.equal(r.state.phase,'disposed');assert.ok(r.state.operationId);assert.ok(r.notifications>0);assert.equal(r.again.code,'MODULE_DISPOSED');
+});

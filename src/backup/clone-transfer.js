@@ -1,0 +1,113 @@
+// A player action coordinator. Selecting or preparing a file never authorizes application.
+function createCloneTransferFlow(host, api, ownerDisposed) {
+    const data = createDataTools(host.JSON), bytes = createByteTools(host);
+    const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+    let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
+        sourceArchiveSha256 = null, result = null, controller = null, cancelRequested = false, disposed = false;
+    const gone = () => disposed || ownerDisposed?.();
+    function issue(code, reason) { throw Object.assign(Error(reason), { code }); }
+    function value(r) { if (!r?.ok) throw Object.assign(Error(r?.details?.reason || 'Clone participant failed'), { code: r?.code || 'CLONE_TRANSFER_FAILED', response: r }); return r.value; }
+    function inspect() {
+        const active = !!controller;
+        return { phase: gone() ? 'disposed' : phase, active, cancelRequested, operationId, protectionId, sourceArchiveSha256,
+            selection: selected ? { name: selected.name, byteCount: selected.bytes.length } : null,
+            configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? 134217728,
+            canPrepare: !gone() && !active && !!configuration && !!selected && !operationId,
+            canApply: !gone() && !active && !!operationId && ['ready', 'pending'].includes(phase),
+            canReprepare: !gone() && !active && !!operationId && phase === 'pending',
+            result: result === null ? null : data.nativeData(result) };
+    }
+    function notify() { for (const listener of listeners) try { listener(inspect()); } catch (_) {} }
+    function check() { if (gone()) issue('MODULE_DISPOSED', 'Clone transfer owner disposed'); if (controller?.signal.aborted) issue('CANCELLED', 'Clone transfer cancelled'); }
+    function failed(e, stage) { return e.response || failure(e.code || 'CLONE_TRANSFER_FAILED', stage, { reason: e.message, operationId, protectionId, stateApplied: false, fullClone: false }); }
+    function configure(input) {
+        try {
+            if (gone()) issue('MODULE_DISPOSED', 'Clone transfer owner disposed');
+            if (controller || operationId) issue('OPERATION_BUSY', 'Existing transfer must retain its frozen request');
+            const c = data.nativeData(input), required = ['budgets', 'loadedArchiveBudget', 'executionBudget'];
+            if (!c || required.some(k => !Object.hasOwn(c, k)) || Object.keys(c).some(k => !required.includes(k) && k !== 'maxFileBytes'))
+                issue('REQUEST_INVALID', 'Explicit component, nested and execution budgets required');
+            if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = 134217728;
+            if (!Number.isSafeInteger(c.maxFileBytes) || c.maxFileBytes < 1 || c.maxFileBytes > 134217728 ||
+                    data.stringify(c).length > 65536 || selected && selected.bytes.length > c.maxFileBytes)
+                issue('REQUEST_INVALID', 'File budget exceeds the ZIP technical limit or selected file');
+            configuration = c; notify(); return ok({ configured: true, maxFileBytes: c.maxFileBytes });
+        } catch (e) { return failed(e, 'configure-clone-transfer'); }
+    }
+    function select(input, name) {
+        try {
+            if (gone()) issue('MODULE_DISPOSED', 'Clone transfer owner disposed');
+            if (controller || operationId) issue('OPERATION_BUSY', 'An existing prepared workflow must not be replaced silently');
+            if (input !== null && (Object.prototype.toString.call(input) !== '[object Uint8Array]' || !input.length ||
+                    input.length > (configuration?.maxFileBytes ?? 134217728) || typeof name !== 'string' || !name.trim() || name.length > 512))
+                issue('REQUEST_INVALID', 'A named ZIP within the configured file limit is required');
+            selected = input === null ? null : { bytes: new Uint8Array(input), name };
+            protectionId = null; sourceArchiveSha256 = null; result = null; phase = selected ? 'selected' : 'idle'; cancelRequested = false;
+            notify(); return ok({ selected: !!selected, byteCount: selected?.bytes.length || 0 });
+        } catch (e) { return failed(e, 'select-clone-transfer'); }
+    }
+    async function prepare(policy) {
+        if (!inspect().canPrepare) return failure(gone() ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'prepare-clone-transfer');
+        try {
+            const p = data.nativeData(policy);
+            if (!p || Object.keys(p).length !== 2 || p.extraRecords !== 'keep' || p.collisionPolicy !== 'reject-different')
+                issue('FEATURE_DEFERRED', 'An explicit supported keep/reject-different choice is required; removal remains deferred');
+            controller = new host.AbortController(); cancelRequested = false; phase = 'preparing'; result = null; notify();
+            const c = configuration, file = selected, options = { signal: controller.signal };
+            check(); sourceArchiveSha256 = await bytes.sha256(file.bytes); check();
+            const b = { ...data.nativeData(c.budgets), loadedLibraryBudgets: data.nativeData(c.budgets),
+                loadedArchiveBudget: data.nativeData(c.loadedArchiveBudget) }; delete b.loadedSaveBudget;
+            const protectedResult = await api.prepareCloneImportProtection(file.bytes, { archiveSha256: sourceArchiveSha256 }, b, options);
+            protectionId = protectedResult?.value?.operationId || protectedResult?.details?.operationId || null;
+            const protectedValue = value(protectedResult);
+            if (!uuid(protectionId) || protectedValue.phase !== 'protection-ready' || protectedValue.supportedTargetContentProtected !== true ||
+                    protectedValue.sourceArchiveSha256 !== sourceArchiveSha256 || protectedValue.stateApplied !== false)
+                issue('CLONE_PARTICIPANT_UNVERIFIED', 'Ready protection receipt differs');
+            check();
+            const prepared = await api.prepareCloneWorkflow({ protectionId, budgets: c.budgets, policy: p,
+                loadedArchiveBudget: c.loadedArchiveBudget, executionBudget: c.executionBudget }, options);
+            operationId = prepared?.value?.operationId || prepared?.details?.operationId || null;
+            const v = value(prepared);
+            if (!uuid(operationId) || v.phase !== 'prepared' || v.journalWritten !== true || v.stateApplied !== false)
+                issue('CLONE_PARTICIPANT_UNVERIFIED', 'Workflow preparation receipt differs');
+            // A late cancellation retains the actual durable preparation, without starting application.
+            result = prepared; phase = 'ready'; return prepared;
+        } catch (e) { result = failed(e, 'prepare-clone-transfer'); phase = operationId ? 'pending' : 'error'; return result; }
+        finally { controller = null; notify(); }
+    }
+    async function resume(id) {
+        if (gone() || controller || operationId || !uuid(id)) return failure(gone() ? 'MODULE_DISPOSED' : 'REQUEST_INVALID', 'resume-clone-transfer');
+        controller = new host.AbortController(); cancelRequested = false; phase = 'inspecting'; notify();
+        try {
+            const r = await api.inspectCloneWorkflow(id), h = value(r).head; check();
+            if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
+            operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
+            selected = null; configuration = null; phase = 'pending'; result = r;
+            return ok({ operationId, protectionId, sourceArchiveSha256, historicalReceiptOnly: true, stateApplied: false, fullClone: false });
+        } catch (e) { result = failed(e, 'resume-clone-transfer'); phase = 'error'; return result; }
+        finally { controller = null; notify(); }
+    }
+    async function act(reprepare) {
+        const s = inspect();
+        if (reprepare ? !s.canReprepare : !s.canApply) return failure(gone() ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'apply-clone-transfer');
+        controller = new host.AbortController(); cancelRequested = false; phase = reprepare ? 'repreparing' : 'applying'; notify();
+        try {
+            const r = await (reprepare ? api.reprepareCloneWorkflowCurrent(operationId, { signal: controller.signal }) :
+                api.runCloneWorkflow(operationId, { signal: controller.signal })), v = value(r);
+            if (v.operationId !== operationId || (reprepare ? v.newCurrentPreparationVerified !== true || v.stateApplied !== false :
+                    v.coreParticipantsVerified !== true || v.continuityPublished !== true || v.phase !== 'state-verified'))
+                issue('CLONE_PARTICIPANT_UNVERIFIED', 'Transfer completion receipt differs; retain the workflow for inspection');
+            result = r; phase = reprepare ? 'ready' : 'complete'; return r;
+        } catch (e) { result = e.response || failure('RECOVERY_PENDING', 'apply-clone-transfer', { reason: e.message, operationId, stateApplied: null, fullClone: false }); phase = 'pending'; return result; }
+        finally { controller = null; notify(); }
+    }
+    function cancel() {
+        if (gone()) return failure('MODULE_DISPOSED', 'cancel-clone-transfer');
+        cancelRequested = true; controller?.abort();
+        if (!controller && phase === 'ready') phase = 'pending';
+        notify(); return ok({ cancelRequested: true, inFlight: !!controller, operationId, protectionId, durableCopiesRetained: true });
+    }
+    return Object.freeze({ configure, select, prepare, resume, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
+        subscribe: listener => { if (typeof listener !== 'function' || gone()) return () => {}; listeners.add(listener); return () => listeners.delete(listener); },
+        dispose: () => { if (disposed) return; controller?.abort(); disposed = true; selected = null; notify(); listeners.clear(); } });
+}
