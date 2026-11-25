@@ -1,0 +1,11 @@
+# 克隆成功后的首载询问记录接收
+
+规则以11-26最新直接答复为准：来源有v1真实回答记录则原样继承，即使目标回答不同；来源缺记录时清除目标旧记录，标记需要重新询问。缺记录不证明过去从未询问，不自动导出。旧“不补问”文档仅作历史，尚未实施的v2跳过状态方案撤回。
+
+普通remember仍只写第一次实际回答。新增replace只由内部workflow回调使用，不开放任意public替换入口；原始目标回答必须先包含在ready完整保护ZIP中。状态层严格codec/校验和/规范正文、事务前CAS与真实IDB同步CAS（允许已是源的幂等）、schema/key/index校验、同事务put或delete；第三种并发状态拒绝。提交后的取消不伪称未写，回读失败保留committed事实。
+
+workflow先验证原父保护、源ZIP/完整current、数据、原持久配置、有效配置和child实际应用回执，再continuity-armed→私有CAS/回读→continuity-verified/state-verified。completion回执故障留pending，显式重试重验参与者、凭原child成功回执跳过current应用。fullClone仍false，无自动导出、原生槽位写回或mod安装。
+
+定向28项通过；完整回归956/956、126文件通过。随后实际001暴露误要求目标保护ZIP具备源confirmedCollection生产回执；目标真实协议用header.coverage与targetCoverage，改为已验证ready保护、绑定SHA和target.contentVerified，最终23定向复测通过。失败现场保留，未进入业务参与者。
+
+首载弹窗和导入按钮尚未接通，不能用needsFirstExportInquiry结果字段冒称UI已询问。下一独立非空整套v12与最小玩家入口，31+2/完整E09/58仍保留。

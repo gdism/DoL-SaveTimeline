@@ -17,12 +17,12 @@ function createFirstExportStore(host) {
             };
         });
     }
-    async function transact(gameId, candidate, signal) {
+    async function transact(gameId, candidate, signal, replacement) {
         if (signal?.aborted) throw problem('CANCELLED', 'First-export operation cancelled');
         const db = await open();
         return new Promise((resolve, reject) => {
             let tx, result, explicitError;
-            try { tx = db.transaction(['firstExports'], candidate ? 'readwrite' : 'readonly'); }
+            try { tx = db.transaction(['firstExports'], candidate || replacement ? 'readwrite' : 'readonly'); }
             catch (error) { db.close(); reject(error); return; }
             const abort = () => { explicitError = problem('CANCELLED', 'First-export operation cancelled'); try { tx.abort(); } catch (_) {} };
             const finish = () => { signal?.removeEventListener('abort', abort); db.close(); };
@@ -32,11 +32,27 @@ function createFirstExportStore(host) {
             signal?.addEventListener('abort', abort, { once: true });
             if (signal?.aborted) { abort(); return; }
             try {
-                const table = tx.objectStore('firstExports'), request = table.get(gameId);
+                const table = tx.objectStore('firstExports');
+                if (replacement && (db.version !== 1 || db.objectStoreNames.length !== 1 ||
+                        table.keyPath !== 'gameId' || table.autoIncrement || table.indexNames.length !== 0))
+                    throw problem('SCHEMA_UNSUPPORTED', 'Unknown first-export storage layout');
+                const request = table.get(gameId);
                 request.onsuccess = () => {
                     try {
                         const row = request.result;
-                        if (candidate && row === undefined) {
+                        if (replacement) {
+                            const equal = (a, b) => a == null ? b == null : b != null &&
+                                Object.keys(a).length === 4 && Object.keys(b).length === 4 &&
+                                ['gameId','schemaVersion','text','sha256'].every(key => a[key] === b[key]);
+                            replacement.check?.();
+                            if (equal(row, candidate)) result = { committed: false };
+                            else {
+                                if (!equal(row, replacement.expected))
+                                    throw problem('WRITE_CONFLICT', 'First-export record changed before commit');
+                                if (candidate === null) table.delete(gameId); else table.put(candidate);
+                                result = { committed: true };
+                            }
+                        } else if (candidate && row === undefined) {
                             table.add(candidate); result = { created: true, row: candidate };
                         } else result = candidate ? { created: false, row: row } : row;
                     } catch (error) { explicitError = error; tx.abort(); }
@@ -46,6 +62,7 @@ function createFirstExportStore(host) {
     }
     return Object.freeze({
         read: (gameId, signal) => transact(gameId, null, signal),
-        insert: (row, signal) => transact(row.gameId, row, signal)
+        insert: (row, signal) => transact(row.gameId, row, signal),
+        replace: (gameId, row, expected, signal, check) => transact(gameId, row, signal, { expected, check })
     });
 }

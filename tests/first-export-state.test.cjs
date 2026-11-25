@@ -10,6 +10,19 @@ function setup(){
         var driver={
             async read(id,signal){reads++;if(signal?.aborted)throw Object.assign(Error('cancelled'),{code:'CANCELLED'});
                 const row=clone(rows.get(id));if(fault.badRead&&row)row.sha256='0'.repeat(64);return row;},
+            async replace(id,row,expected,signal,check){
+                if(signal?.aborted)throw Object.assign(Error('cancelled'),{code:'CANCELLED'});
+                check?.();
+                if(fault.race)rows.set(id,clone(fault.race));
+                if(fault.quota)throw Object.assign(Error('full'),{name:'QuotaExceededError'});
+                const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null),current=rows.get(id);
+                if(same(current,row))return {committed:false};
+                if(!same(current,expected))throw Object.assign(Error('changed'),{code:'WRITE_CONFLICT'});
+                if(row===null)rows.delete(id);else rows.set(id,clone(row));writes++;
+                if(fault.cancelAfterCommit)fault.controller.abort();
+                if(fault.badAfterReplace)fault.badRead=true;
+                return {committed:true};
+            },
             async insert(row,signal){
                 if(signal?.aborted)throw Object.assign(Error('cancelled'),{code:'CANCELLED'});
                 if(fault.quota)throw Object.assign(Error('full'),{name:'QuotaExceededError'});
@@ -100,4 +113,38 @@ test('game namespace isolates records without enabling game or browser identity 
         const empty=await state.read();record.gameId='other';record.firstExport.answer='declined';await state.remember(record);
         host.Config.saves.id='dol';return {empty,original:await state.read(),writes};})()`);
     assert.equal(r.empty.value.state,'unrecorded');assert.equal(r.original.value.record.firstExport.answer,'dismissed');assert.equal(r.writes,2);
+});
+
+test('private clone replacement follows exact source, protects expected CAS and handles true absence idempotently',async()=>{
+ const e=setup(),r=await e.run(`(async()=>{const old=data.parse(data.stringify(record));await state.remember(old);
+ const source={...old,firstExport:{...old.firstExport,answer:'declined'}},received=await state.replace(source,old);
+ const twice=await state.replace(source,old),third={...old,firstExport:{...old.firstExport,answer:'accepted'}};
+ const conflict=await state.replace(null,third),cleared=await state.replace(null,source),again=await state.replace(null,source);
+ return {received,twice,conflict,cleared,again,read:await state.read(),writes};})()`);
+ assert.equal(r.received.ok,true,JSON.stringify(r));assert.equal(r.received.value.record.firstExport.answer,'declined');
+ assert.equal(r.twice.value.alreadyStored,true);assert.equal(r.conflict.code,'WRITE_CONFLICT');
+ assert.equal(r.cleared.value.needsFirstExportInquiry,true);assert.equal(r.again.value.committed,false);
+ assert.equal(r.read.value.record,null);assert.equal(r.writes,3);
+});
+test('clone replacement freezes input and refuses corrupt or concurrently changed records without overwriting',async()=>{
+ const e=setup(),r=await e.run(`(async()=>{await state.remember(record);const baseline=data.parse(data.stringify(record));
+ const source={...baseline,firstExport:{...baseline.firstExport,answer:'accepted'}},pending=state.replace(source,baseline);
+ source.firstExport.answer='declined';const received=await pending;rows.get('dol').text+=' ';
+ const corrupted=await state.replace(null,baseline);return {received,corrupted,writes};})()`);
+ assert.equal(r.received.value.record.firstExport.answer,'accepted');assert.equal(r.corrupted.code,'HASH_MISMATCH');assert.equal(r.writes,2);
+ const q=setup(),race=await q.run(`(async()=>{await state.remember(record);fault.race={...rows.get('dol'),sha256:'c'.repeat(64)};
+ return {r:await state.replace(null,record),writes};})()`);
+ assert.equal(race.r.code,'WRITE_CONFLICT');assert.equal(race.writes,1);
+});
+test('replacement guard and quota prevent writes; postcommit cancellation and failed readback retain committed truth',async()=>{
+ for(const mode of ['guard','quota','cancel']){
+ const e=setup();e.run('var mode='+JSON.stringify(mode));const r=await e.run(`(async()=>{await state.remember(record);
+ fault.quota=mode==='quota';fault.controller=new TestAbortController();fault.cancelAfterCommit=mode==='cancel';
+ return {r:await state.replace(null,record,{signal:fault.controller.signal,check:()=>{if(mode==='guard')throw Object.assign(Error('busy'),{code:'OPERATION_BUSY'});}}),writes};})()`);
+ if(mode==='cancel'){assert.equal(r.r.ok,true);assert.equal(r.r.value.committed,true);assert.equal(r.r.warnings[0].code,'CANCEL_TOO_LATE');}
+ else {assert.equal(r.r.code,mode==='guard'?'OPERATION_BUSY':'QUOTA_EXCEEDED');assert.equal(r.writes,1);}
+ }
+ const e=setup(),r=await e.run(`(async()=>{await state.remember(record);fault.badAfterReplace=true;
+ return await state.replace({...record,firstExport:{...record.firstExport,answer:'accepted'}},record);})()`);
+ assert.equal(r.code,'HASH_MISMATCH');assert.equal(r.details.committed,true);
 });

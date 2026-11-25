@@ -120,6 +120,7 @@ function createBackupServices(host, mode) {
         completeAttachment:(selection,ref,options)=>controlled('complete-normal-attachment',options,signal=>repo().completeAttachment(selection,ref,{signal,check:options?.check})),
         read:(backupId,options)=>controlled('read-implicit',options,signal=>repo().read(backupId,{signal:signal})),
         readFirstExport:options=>controlled('read-first-export',options,signal=>firstExport().read({signal:signal})),
+        replaceFirstExport:(record,expected,options)=>controlled('replace-first-export',options,signal=>firstExport().replace(record,expected,{signal,check:options?.check})),
         recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})),
         listHistorical:(query,options)=>controlled('list-historical-metadata',options,signal=>repo().list(query,{strictIndex:true,signal:signal})),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),

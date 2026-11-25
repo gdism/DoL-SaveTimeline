@@ -56,5 +56,38 @@ function createFirstExportState(host, store) {
             return ok(Object.assign({ created: result.created }, verified), warnings);
         } catch (error) { return fail(error, 'record-first-export', committed); }
     }
-    return Object.freeze({ read: read, remember: remember });
+    // Private clone participant: caller must supply the original protected target record.
+    async function replace(record, expected, options) {
+        let committed = false;
+        try {
+            cancelled(options?.signal);
+            const id = gameId(), frozen = record === null ? null : codec.freeze(record),
+                old = expected === null ? null : codec.freeze(expected);
+            async function row(value) {
+                if (value === null) return null;
+                const body = text(value);
+                return { gameId: id, schemaVersion: 1, text: body, sha256: await hash(body) };
+            }
+            const candidate = await row(frozen), baseline = await row(old);
+            cancelled(options?.signal); options?.check?.();
+            const current = await store.read(id, options?.signal);
+            if (current !== undefined) await validate(current, id);
+            const equal = (a, b) => a == null ? b == null : b != null && a.text === b.text && a.sha256 === b.sha256;
+            if (!equal(current, candidate) && !equal(current, baseline))
+                issue('WRITE_CONFLICT', 'First-export record differs from source and protected target');
+            cancelled(options?.signal); options?.check?.();
+            const result = await store.replace(id, candidate, baseline, options?.signal, options?.check);
+            committed = result.committed === true;
+            // A late cancellation cannot erase a completed metadata transaction.
+            const actual = await store.read(id);
+            if (actual !== undefined) await validate(actual, id);
+            if (!equal(actual, candidate)) issue('WRITE_CONFLICT', 'First-export replacement readback differs');
+            const warnings = options?.signal?.aborted ? [{ code: 'CANCEL_TOO_LATE', reason: 'Committed first-export state verified' }] : [];
+            return ok({ committed, alreadyStored: !committed, continuityPublished: true,
+                needsFirstExportInquiry: frozen === null, sourceRecordIncluded: frozen !== null,
+                state: frozen === null ? 'unrecorded' : 'recorded', record: frozen,
+                revision: candidate?.sha256 ?? null }, warnings);
+        } catch (error) { return fail(error, 'replace-first-export', committed); }
+    }
+    return Object.freeze({ read: read, remember: remember, replace: replace });
 }

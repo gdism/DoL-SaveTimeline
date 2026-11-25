@@ -12,6 +12,8 @@ function createBackupModule(adapter, services, host, options) {
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
     function runtimeStartup(){return runtimeConfigurationStartup||(runtimeConfigurationStartup=createRuntimeConfigurationStartup(host||{},api,()=>disposed,d=>services.recordRuntimeConfigurationStartup(d)));}
     function activeRuntime(){return runtimeActivation||(runtimeActivation=createRuntimeConfigurationActivation(host||{},'backup',()=>services.runtimeSettingsSnapshot(),api,()=>disposed));}
+    function workflow(){return cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed,undefined,
+        (record,expected,options)=>services.replaceFirstExport(record,expected,options)));}
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
@@ -80,10 +82,10 @@ function createBackupModule(adapter, services, host, options) {
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
-        prepareCloneWorkflow:(request,options)=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).prepare(request,options),
-        reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).reprepare(id,options)),
-        runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',()=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).run(id,options)),
-        inspectCloneWorkflow:id=>(cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed))).inspect(id),
+        prepareCloneWorkflow:(request,options)=>workflow().prepare(request,options),
+        reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>workflow().reprepare(id,options)),
+        runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',()=>workflow().run(id,options)),
+        inspectCloneWorkflow:id=>workflow().inspect(id),
         prepareCloneSessionApplication:(id,budgets,options)=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).prepare(id,budgets,options),
         inspectCloneSessionApplication:id=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).inspect(id),
         applyRuntimeConfigurationsFromCloneProtection:(id,selection,budgets,options)=>services.auditCloneOperation('applyCloneEffectiveSettings',()=>(cloneEffectiveImport||(cloneEffectiveImport=createClonePersistentSettingsImport(host||{},api,cloneRewindProvider,()=>disposed,'effective'))).run(id,selection,budgets,options)),
