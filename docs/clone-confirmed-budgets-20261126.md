@@ -12,4 +12,4 @@ createCloneTransfer().configure为新操作补齐用户逐条确认的值，均�
 
 32项预算/报告/workflow/transfer/export关联通过；原964全套基准复用，新增纯报告/默认值不重复无变化大包和全部故障矩阵。最终build/p6-clone-confirmed-budgets-001、game-clone-confirmed-budgets-001三包/真实新PID全部通过：新请求缺省512MiB/300秒/600秒实际冻结到持久head，明确确认后current回执故障→新步→手动重试只应用一次当前；冷重验不replay、新步/旧节点/三配置/来源首载/nativeC保持。上一3e1559f报告format/原生数独立manifest预期/mod不安装/fullClone:false热冷均核对。identity三包源码/ZIP/实际加载一致，全browser/server关闭。
 
-现有限制：configure仅用于新操作；已准备的workflow请求继续冻结。给已有pending操作显式修订执行预算并保留原child/历史的接口尚未实现，不能冒称“现有操作可直接调大后续接”，也不能用新建workflow隐式重放当前来代替。此项为下一核心补齐。
+3c77b23时点限制（执行预算现已由[后续分项](clone-execution-budget-revision-20261126.md)补齐）：configure仅用于新操作；已准备的workflow请求继续冻结。给已有pending操作显式修订执行预算并保留原child/历史的接口尚未实现，不能冒称“现有操作可直接调大后续接”，也不能用新建workflow隐式重放当前来代替。此项为下一核心补齐。

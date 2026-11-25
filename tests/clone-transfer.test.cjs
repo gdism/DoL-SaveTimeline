@@ -7,6 +7,7 @@ var api={
  prepareCloneWorkflow:async(r,o)=>{calls.push('prepare');control.request=copy(r);return ok({operationId:workflow,phase:'prepared',journalWritten:true,stateApplied:false});},
  inspectCloneWorkflow:async id=>{calls.push('inspect');return ok({head:{operationId:id,request:{protectionId:protection},sourceArchiveSha256:sourceHash}});},
  runCloneWorkflow:async(id,o)=>{calls.push('run');if(control.runWait)await control.runWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{cause:'CLONE_REPREPARATION_REQUIRED'});applications++;if(control.lateCancel)flow.cancel();return ok({operationId:id,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,needsFirstExportInquiry:true,fullClone:false});},
+ reviseCloneWorkflowExecutionBudget:async(id,b)=>{calls.push('revise-budget');return ok({operationId:id,executionBudget:copy(b),stateApplied:false,settingsApplied:false,executionBudgetRevised:true});},
  reprepareCloneWorkflowCurrent:async id=>{calls.push('reprepare');return ok({operationId:id,newCurrentPreparationVerified:true,stateApplied:false});}
 };
 var flow=createCloneTransferFlow(host,api,()=>dead),policy={extraRecords:'keep',collisionPolicy:'reject-different'};
@@ -64,4 +65,9 @@ test('explicit overrides survive and invalid/missing remaining resource budgets 
  const getter=flow.configure({get budgets(){effects++;return {};}});return {valid,state,invalid,refused,getter,effects,calls};});
  assert.equal(r.valid.ok,true);assert.equal(r.state.maxFileBytes,1024);assert.equal(r.state.protectionStorageBudget.maxBytes,4000000);assert.equal(r.state.protectionStorageBudget.maxMs,90000);assert.equal(r.state.executionBudget.maxMs,5000);
  assert.equal(r.invalid.code,'REQUEST_INVALID');assert.equal(r.refused.code,'REQUEST_INVALID');assert.equal(r.getter.ok,false);assert.equal(r.effects,0);assert.equal(r.calls.length,0);
+});
+
+test('transfer budget revision requires an existing operation and never starts continuation itself',async()=>{
+ const e=setup(),r=await e.run(async function(){const absent=await flow.reviseExecutionBudget({maxSteps:10,maxMs:700000,idlePollMs:1});configured();await flow.prepare(policy);control.fail=true;await flow.apply();const before=applications,revised=await flow.reviseExecutionBudget({maxSteps:10,maxMs:700000,idlePollMs:1});return {absent,revised,before,applications,state:flow.inspect(),calls};});
+ assert.equal(r.absent.code,'OPERATION_BUSY');assert.equal(r.revised.ok,true);assert.equal(r.before,r.applications);assert.equal(r.state.phase,'pending');assert.equal(r.state.executionBudget.maxMs,700000);assert.equal(r.calls.at(-1),'revise-budget');
 });
