@@ -1,0 +1,24 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+function setup(){const c=vm.createContext({});vm.runInContext(fs.readFileSync('src/backup/clone-coverage.js','utf8'),c);vm.runInContext(`
+var policy={extraRecords:'keep',collisionPolicy:'reject-different'},source={contentVerified:true,confirmedCollection:{contentBindingsVerified:true},sha256:'a'.repeat(64),manifest:{entries:[{kind:'current-save'},{kind:'slot-save'},{kind:'slot-save'},{kind:'mod-package'}],warnings:[{code:'SETTINGS_IMPLEMENTED_SCOPE'}],missingItems:[]},saves:Array.from({length:7},()=>({})),implicitRecords:Array.from({length:4},()=>({})),timelineAttachments:[{}],runtimeLogs:[{scope:'backup|dol',entries:100,pendingCutoff:{rejectedEvents:0,unreportedRejectedEvents:0}},{scope:'rewind|dol',entries:109,pendingCutoff:{rejectedEvents:0,unreportedRejectedEvents:0}}],loadedLibrary:{entryCount:13},continuity:{formatVersion:1}};
+`,c);return {run:s=>vm.runInContext(s,c)};}
+test('source coverage separates retained content from installation, native writeback and whole clone claims',()=>{
+ const e=setup(),r=e.run('createCloneCoverageReport(source,policy)');assert.equal(r.counts.nativeSaveEntriesArchived,7);assert.equal(r.counts.implicitRecords,4);assert.equal(r.counts.storedAttachments,1);assert.equal(r.counts.sourceLoadedLibraryEntries,13);assert.equal(r.counts.logEvents,209);
+ assert.equal(r.modsInstalled,false);assert.equal(r.nativeSlotsWritten,false);assert.equal(r.wholeGameCloneVerified,false);assert.equal(r.sourceAuthenticated,false);assert.equal(r.targetExtraRecords,'kept');assert.equal(r.sourceWarningCount,1);assert.ok(r.limitations.includes('IMPLEMENTED_MODULE_SETTINGS_ONLY'));
+});
+test('undeclared loaded library is never converted to verified empty and missing inquiry requires asking',()=>{
+ const e=setup(),r=e.run('source.loadedLibrary=null;source.continuity=null;createCloneCoverageReport(source,policy)');
+ assert.equal(r.counts.sourceLoadedLibraryEntries,null);assert.equal(r.sourceLoadedLibrary,'not-declared');assert.equal(r.sourceContinuity,'record-absent');assert.equal(r.inquiryRequiredAfterSuccessfulPublication,true);assert.ok(r.limitations.includes('SOURCE_LOADED_LIBRARY_NOT_DECLARED'));
+});
+test('rejection counters stay per packet and do not invent missing detail or aggregate duplicate shared counters',()=>{
+ const e=setup(),r=e.run('source.runtimeLogs.forEach(p=>{p.pendingCutoff.rejectedEvents=5;p.pendingCutoff.unreportedRejectedEvents=2;});createCloneCoverageReport(source,policy)');
+ assert.equal(r.sourceSessionLogRejectionCounters.length,2);assert.equal(r.sourceSessionLogRejectionCounters[0].rejectedEvents,5);assert.equal(Object.hasOwn(r,'totalMissingLogDetails'),false);assert.ok(r.limitations.includes('SOURCE_SESSION_LOG_REJECTIONS_PRESENT'));
+});
+test('unverified sources or unsupported policies cannot receive a coverage report',()=>{
+ const e=setup();assert.throws(()=>e.run('source.contentVerified=false;createCloneCoverageReport(source,policy)'),{code:'CLONE_SOURCE_INCOMPLETE'});
+ assert.throws(()=>e.run("source.contentVerified=true;policy.extraRecords='remove';createCloneCoverageReport(source,policy)"),{code:'CLONE_SOURCE_INCOMPLETE'});
+});
+test('coverage objects contain copied primitives and cannot mutate verified source metadata',()=>{
+ const e=setup();e.run("var r=createCloneCoverageReport(source,policy);r.counts.implicitRecords=0;r.sourceSessionLogRejectionCounters[0].rejectedEvents=999;r.limitations.length=0");
+ const r=e.run('createCloneCoverageReport(source,policy)');assert.equal(r.counts.implicitRecords,4);assert.equal(r.sourceSessionLogRejectionCounters[0].rejectedEvents,0);assert.ok(r.limitations.length>0);
+});
