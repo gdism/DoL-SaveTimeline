@@ -6,6 +6,7 @@ function copyCloneAdmissionBudgetPatch(host, input) {
         runtimeLogBudget: { maxEntries: 20000, maxBytes: 16777216 },
         loadedSaveBudget: { maxEntries: 4096, maxBytes: 1073741824, maxMs: 300000 },
         loadedArchiveBudget: { maxDepth: 32, maxBytes: 1073741824, maxMs: 600000 },
+        workingSlotBudget: { maxEntries: 4096, maxBytes: 134217728, maxMs: 300000 },
         storageBudget: { maxBytes: 536870912, maxMs: 600000 }
     };
     const bad = () => { throw Object.assign(Error('One complete known admission budget with bounded integer values required'), { code: 'REQUEST_INVALID' }); };
