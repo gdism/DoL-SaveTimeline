@@ -112,7 +112,7 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
                     catch(compensation){throw Error('Application failed: '+error.message+'; compensation unverified: '+compensation.message);}
                     return {outcome:'compensated',problem:{code:typeof error.code==='string'?error.code:'APPLICATION_FAILED',reason:error.message}};
                 }
-            },{signal:signal});
+            },{signal:signal,completeRestore:!nativeEntry});
             const outcome=applied.ok?applied.value.value.outcome:applied.details?.applicationAttempted?'pending':'refused';
             const problem=applied.ok?applied.value.value.problem:{code:readinessFailure?.code||applied.code,reason:readinessFailure?.details?.reason||applied.details?.reason||'Application refused before mutation'};
             const facts={operationId:operationId,safetyReady:true,applicationAttempted:applied.ok||!!applied.details?.applicationAttempted,stateApplied:outcome==='applied'?true:outcome==='pending'?null:false,compensationVerified:outcome==='compensated',targetSha256:entry.target.sha256,...(nativeEntry?{targetKind:'native-entry',targetNodeId:entry.target.decoded.reference.nodeId,targetEntrySha256:entry.target.decoded.reference.resultSha256,recordingContinuationReady:false,branchCreated:false}:{})};
@@ -124,6 +124,14 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
                 catch(e){entry.session.markUncertain(entry.ticket,'Applied entry complete result hash unavailable');return failure('RECOVERY_PENDING','hash-entry-result',Object.assign(facts,{receiptVerified:false,resultHashError:e.message}));}
             }
             const receipt=await repo().settle(operationId,entry.target.sha256,outcome,problem,resultSha256);facts.receiptVerified=receipt.ok;
+            if(!nativeEntry&&outcome==='applied'){
+                const observed=applied.value.completeRestoreObservation;
+                const continuation=receipt.ok&&observed?entry.session.settleFullRestore(entry.ticket,true):null;
+                facts.recordingCaptureReady=!!observed&&observed.observers>0&&!observed.problems.length;
+                facts.recordingContinuationReady=facts.recordingCaptureReady&&continuation?.ok===true&&!continuation.value.problems.length;
+                facts.recordingPublicationHeld=!receipt.ok&&facts.recordingCaptureReady;
+                if(observed?.problems.length||continuation&&!continuation.ok||continuation?.value.problems.length)facts.recordingError={code:'COMPLETE_RESTORE_RECORDING_PENDING'};
+            }
             // The complete result was verified synchronously, before receipt I/O.
             // Native rendering and player actions remain free to advance it afterwards.
             if(outcome==='applied')Object.assign(facts,{appliedSnapshotSha256:nativeEntry?resultSha256:entry.target.sha256,verificationPoint:'synchronous-complete-session'});

@@ -6,7 +6,7 @@ function acquireOperationSession(host,moduleName){
     let manager=doc[key];
     if(manager&&(!Object.isFrozen(manager)||manager.version!==1||typeof manager.acquire!=='function'))return failure('COORDINATOR_INCOMPATIBLE','operation-session');
     if(!manager){
-        const owners=new Set(),tickets=new WeakMap();let sourceId=host.crypto.randomUUID(),generation=1,revision=0,last=null,uncertain=null,activeMutation=null;
+        const owners=new Set(),tickets=new WeakMap(),fullRestoreListeners=new Set();let sourceId=host.crypto.randomUUID(),generation=1,revision=0,last=null,uncertain=null,activeMutation=null;
         function stamp(){const state=host.State;return {history:state?.history,moment:state?.history?.[state.activeIndex],index:state?.activeIndex,
             namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null};}
         function fresh(){
@@ -24,6 +24,9 @@ function acquireOperationSession(host,moduleName){
             if(!owners.size)host.jQuery?.(doc).on(':historyupdate.ab2Operation :passageinit.ab2Operation :passageend.ab2Operation',changed);
             const owner={id:host.crypto.randomUUID(),module:name};owners.add(owner);let disposed=false;
             function live(){return !disposed&&owners.has(owner);}
+            function onFullRestore(listener){if(!live()||typeof listener!=='function')return null;const item={owner,listener};fullRestoreListeners.add(item);return ()=>fullRestoreListeners.delete(item);}
+            function notifyFullRestore(items,event){let accepted=0;const problems=[];for(const item of items){if(!owners.has(item.owner)||!fullRestoreListeners.has(item))continue;try{const r=item.listener(Object.freeze(event));if(r&&typeof r.then==='function'){r.catch?.(()=>{});throw Error('Synchronous restore observer required');}if(!r?.ok)problems.push({code:r?.code||'RESTORE_OBSERVATION_FAILED'});else accepted++;}catch(e){problems.push({code:e.code||'RESTORE_OBSERVATION_FAILED',reason:e.message});}}return {observers:accepted+problems.length,accepted,problems};}
+            function settleFullRestore(ticket,verified){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||!entry.fullRestore||verified!==true||activeMutation||uncertain)return failure('OPERATION_INVALID','settle-complete-restore');if(entry.fullRestore.settled)return ok(entry.fullRestore.result);entry.fullRestore.settled=true;const result=notifyFullRestore(entry.fullRestore.listeners,{phase:'verified',operationId:ticket.operationId,source:Object.freeze(scope())});entry.fullRestore.result=result;return ok(result);}
             function inspect(){return ok({ownerId:owner.id,disposed:!live(),source:scope(),mutationMode:typeof host.navigator?.locks?.request==='function'?'web-locks':'unsupported',activeMutation:activeMutation?Object.assign({},activeMutation):null,recoveryPending:uncertain?{operationId:uncertain.operationId,reason:uncertain.reason}:null});}
             function prepare(kind){
                 if(!live())return failure('MODULE_DISPOSED','prepare-operation');
@@ -59,7 +62,13 @@ function acquireOperationSession(host,moduleName){
                     try{
                         const value=mutate();
                         if(value&&typeof value.then==='function'){value.catch?.(()=>{});throw Error('State application returned asynchronous work');}
-                        fresh();revision++;return ok({operationId:ticket.operationId,value:value,source:scope()});
+                        fresh();revision++;const source=scope();let completeRestoreObservation;
+                        if(options?.completeRestore===true&&value?.outcome==='applied'){
+                            // State has been synchronously verified. Capture the new source before yielding to receipt IO.
+                            activeMutation=null;const listeners=[...fullRestoreListeners];tickets.get(ticket).fullRestore={listeners,settled:false};
+                            completeRestoreObservation=notifyFullRestore(listeners,{phase:'applied',operationId:ticket.operationId,source:Object.freeze({...source})});
+                        }
+                        return ok({operationId:ticket.operationId,value:value,source:source,...(completeRestoreObservation?{completeRestoreObservation}:{})});
                     }catch(error){fresh();revision++;uncertain={operationId:ticket.operationId,reason:error.message,owner:owner};return failure('RECOVERY_PENDING','apply-operation',{operationId:ticket.operationId,applicationAttempted:true,reason:error.message});}
                     finally{activeMutation=null;}
                 });}
@@ -67,7 +76,7 @@ function acquireOperationSession(host,moduleName){
             }
             function markUncertain(ticket,reason){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||uncertain&&uncertain.operationId!==ticket.operationId)return failure('OPERATION_INVALID','mark-recovery-pending');entry.done=true;uncertain={operationId:ticket.operationId,reason:String(reason||'Recovery outcome unverified'),owner:owner};return failure('RECOVERY_PENDING','mark-recovery-pending',{operationId:ticket.operationId});}
             function cancel(ticket){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||entry.done)return failure('OPERATION_INVALID','cancel-operation');entry.done=true;return ok({cancelled:true,operationId:ticket.operationId});}
-            return Object.freeze({inspect:inspect,prepare:prepare,check:check,apply:apply,cancel:cancel,markUncertain:markUncertain,dispose:function(){disposed=true;owners.delete(owner);if(!owners.size)host.jQuery?.(doc).off('.ab2Operation');}});
+            return Object.freeze({inspect:inspect,onFullRestore,settleFullRestore,prepare:prepare,check:check,apply:apply,cancel:cancel,markUncertain:markUncertain,dispose:function(){disposed=true;for(const item of fullRestoreListeners)if(item.owner===owner)fullRestoreListeners.delete(item);owners.delete(owner);if(!owners.size)host.jQuery?.(doc).off('.ab2Operation');}});
         }
         manager=Object.freeze({version:1,acquire:acquire});Object.defineProperty(doc,key,{value:manager,configurable:true});
     }

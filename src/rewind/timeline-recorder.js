@@ -3,7 +3,7 @@
 function createTimelineRecorder(host,timeline,getSession,notify){
     const emit=(kind,details)=>{try{notify?.(kind,details);}catch(_){}};
     const frontiers=new WeakMap();
-    const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap(),sourceControllers=new WeakMap();let disposed=false,activeNativeStart=null,activeSourceController=null;
+    const records=new WeakMap(),owned=new Set(),nativeStarts=new WeakMap(),sourceControllers=new WeakMap();let disposed=false,activeNativeStart=null,activeSourceController=null,unsubscribeFullRestore=null;const completeRestores=new Map();
     const now=()=>host.performance?.now?.()??Date.now();
     function error(code,reason){return failure(code,'timeline-recording',{reason:reason});}
     function get(handle){return !disposed&&records.get(handle);}
@@ -118,7 +118,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
     }
     function adoptController(ctrl,value,kind){
         const previous=get(ctrl.current);
-        if(kind==='owned-verified-restore-fork'&&previous?.sealed&&!previous.busy&&!pending(previous)&&previous.verified===previous.captured&&previous.problem?.code==='PROTECTED_MUTATION')previous.problem=null;
+        if(['owned-verified-restore-fork','owned-complete-restore-source'].includes(kind)&&previous?.sealed&&!previous.busy&&!pending(previous)&&previous.verified===previous.captured&&previous.problem?.code==='PROTECTED_MUTATION')previous.problem=null;
         ctrl.current=value.recording;ctrl.recordings.push(value.recording);ctrl.last=nativeView();ctrl.phase='watching';ctrl.problem=null;ctrl.transitions++;ctrl.lastTransition=kind;
         // Always run after the newly installed service observer and capture producer.
         host.jQuery(host.document).off(ctrl.namespace).on(':historyupdate'+ctrl.namespace,()=>sourceHistory(ctrl));
@@ -138,7 +138,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
             if(ctx.sealed||!ctx.capturing&&!ctx.problem){ctrl.phase='cancelled';host.jQuery(host.document).off(ctrl.namespace);return;}
             if(!['BRANCH_REQUIRED','SOURCE_CHANGED'].includes(ctx.problem?.code)){controllerProblem(ctrl,error(ctx.problem?.code||'CAPTURE_GAP','Native boundary was not accepted by the owned producer'));return;}
             if(view.history===ctrl.last.history&&ctx.problem?.code==='SOURCE_CHANGED'){controllerProblem(ctrl,error('SOURCE_CHANGED','Unseen activation outside a native create boundary cannot be rotated as a load'));return;}
-            if(ctx.restoredFork&&!ctx.receiptVerified){controllerProblem(ctrl,error('RECOVERY_PENDING','Navigation or source replacement during unverified restore receipt requires explicit recovery'));return;}
+            if((ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified){controllerProblem(ctrl,error('RECOVERY_PENDING','Navigation or source replacement during unverified restore receipt requires explicit recovery'));return;}
             let parent=null;
             if(view.history===ctrl.last.history){
                 for(const candidate of [...owned].reverse()){
@@ -159,10 +159,26 @@ function createTimelineRecorder(host,timeline,getSession,notify){
         if(activeSourceController||activeNativeStart)return error('OPERATION_BUSY','Native admission already owned');
         const started=begin(false);return started.ok?attachSourceController(started.value):started;
     }
+    function completeRestoreNotification(event){
+        if(disposed)return error('MODULE_DISPOSED','Restore observer disposed');
+        if(event.phase==='verified'){
+            const ctx=completeRestores.get(event.operationId);if(!ctx)return ok({skipped:true});
+            const state=coordination(ctx);if(!state||state.activeMutation||state.recoveryPending)return error('RECOVERY_PENDING','Complete restore publication remains held');
+            ctx.receiptVerified=true;ctx.processing=true;completeRestores.delete(event.operationId);schedule(ctx);return ok({recordingContinuationReady:true});
+        }
+        if(event.phase!=='applied')return error('REQUEST_INVALID','Unknown complete restore observation');
+        const ctrl=activeSourceController;if(!ctrl||!['watching','protected'].includes(ctrl.phase))return error('OPERATION_INVALID','Active source controller required');
+        const previous=get(ctrl.current),state=previous&&coordination(previous);if(!state||state.activeMutation||state.recoveryPending||JSON.stringify(state.source)!==JSON.stringify(event.source))return error('SOURCE_CHANGED','Complete restore source observation differs');
+        const sealed=sealTransition(previous);if(!sealed.ok)return sealed;
+        const started=begin(true);if(!started.ok)return started;const ctx=get(started.value.recording);
+        ctx.completeRestore=true;ctx.receiptVerified=false;ctx.processing=false;clearTimer(ctx);completeRestores.set(event.operationId,ctx);
+        adoptController(ctrl,started.value,'owned-complete-restore-source');return ok({recordingCaptureReady:true,publicationHeldForReceipt:true});
+    }
     function attachSourceController(value){
         const handle=Object.freeze({sourceControllerCapabilityId:host.crypto.randomUUID()}),ctx=get(value.recording),s=coordination(ctx);
         const ctrl={handle:handle,namespace:'.ab2Sources'+handle.sourceControllerCapabilityId.replace(/-/g,''),phase:'starting',problem:null,environment:s.source,current:null,last:null,recordings:[],transitions:-1,lastTransition:null};
         sourceControllers.set(handle,ctrl);activeSourceController=ctrl;adoptController(ctrl,value,'initial-observed-source');
+        if(!unsubscribeFullRestore&&typeof ctx.session.onFullRestore==='function')unsubscribeFullRestore=ctx.session.onFullRestore(completeRestoreNotification);
         return ok({controller:handle,recording:value.recording,writer:value.writer,profileId:value.profileId,branchId:value.branchId,initialNodeId:value.initialNodeId,phase:ctrl.phase,defaultStartup:false,automaticSourceSwitching:true});
     }
     function inspectSourceController(handle){
@@ -176,8 +192,8 @@ function createTimelineRecorder(host,timeline,getSession,notify){
         for(const recording of ctrl.recordings){
             const ctx=get(recording),count=pending(ctx),first=ctx.queue[ctx.head],last=count?ctx.queue.at(-1):null,waiting=dependencyWaiting(ctx);let committed=0;
             for(let i=ctx.head;i<Math.min(ctx.queue.length,ctx.head+1000);i++)if(ctx.queue[i].state==='committed-unverified')committed++;
-            totals.captured+=ctx.captured;totals.pending+=count;totals.verified+=ctx.verified;totals.inFlightQueues+=Number(ctx.busy);totals.problemQueues+=Number(!!ctx.problem);totals.pausedPendingQueues+=Number(count>0&&!ctx.processing&&!ctx.busy);totals.waitingForParentQueues+=Number(waiting);totals.heldForReceiptQueues+=Number(!!ctx.restoredFork&&!ctx.receiptVerified);totals.uninitializedQueues+=Number(!ctx.initialized);totals.pendingTargetUtf16Bytes+=ctx.targetBytes;totals.pendingLogicalInputUtf16Bytes+=ctx.inputBytes;totals.committedUnverifiedObserved+=committed;totals.committedUnverifiedComplete=totals.committedUnverifiedComplete&&count<=1000&&!ctx.busy;
-            if(rows.length<100)rows.push({recording:recording,profileId:ctx.profileId,branchId:ctx.branchId,captured:ctx.captured,pending:count,verified:ctx.verified,capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,sealed:!!ctx.sealed,initialized:ctx.initialized,waitingForParent:waiting,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,
+            totals.captured+=ctx.captured;totals.pending+=count;totals.verified+=ctx.verified;totals.inFlightQueues+=Number(ctx.busy);totals.problemQueues+=Number(!!ctx.problem);totals.pausedPendingQueues+=Number(count>0&&!ctx.processing&&!ctx.busy);totals.waitingForParentQueues+=Number(waiting);totals.heldForReceiptQueues+=Number(!!(ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified);totals.uninitializedQueues+=Number(!ctx.initialized);totals.pendingTargetUtf16Bytes+=ctx.targetBytes;totals.pendingLogicalInputUtf16Bytes+=ctx.inputBytes;totals.committedUnverifiedObserved+=committed;totals.committedUnverifiedComplete=totals.committedUnverifiedComplete&&count<=1000&&!ctx.busy;
+            if(rows.length<100)rows.push({recording:recording,profileId:ctx.profileId,branchId:ctx.branchId,captured:ctx.captured,pending:count,verified:ctx.verified,capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,sealed:!!ctx.sealed,initialized:ctx.initialized,waitingForParent:waiting,publicationHeldForReceipt:!!(ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified,
                 firstPending:first?{nodeId:first.descriptor.nodeId,seq:first.descriptor.seq,state:first.state}:null,lastPending:last?{nodeId:last.descriptor.nodeId,seq:last.descriptor.seq,state:last.state}:null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null});
         }
         const status=ctrl.phase==='failed'||totals.problemQueues?'needs-attention':totals.heldForReceiptQueues?'waiting-for-receipt':totals.pausedPendingQueues?'paused':totals.pending||totals.inFlightQueues||totals.uninitializedQueues?'working':'captured-data-verified';
@@ -285,7 +301,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         const count=pending(ctx),items=ctx.queue.slice(ctx.head,ctx.head+1000),committed=items.filter(item=>item.state==='committed-unverified').length;
         return ok({profileId:ctx.profileId,branchId:ctx.branchId,writerId:ctx.writerId,identity:'observed-source-unbound',automaticNativeSteps:true,defaultStartup:false,
-            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,sealedBatch:!!ctx.sealed,waitingForRealtime:!!ctx.waitingForRealtime,waitingForParent:dependencyWaiting(ctx),parentDependency:timeline.inspectDependency(ctx.writer).value||null,restoredFork:!!ctx.restoredFork,navigationAnchor:!!ctx.navigationAnchor,initializationAnchors:ctx.navigationAnchor?1:0,publicationHeldForReceipt:!!ctx.restoredFork&&!ctx.receiptVerified,forkNodeId:ctx.forkNodeId||null,parentBranchId:ctx.parentBranchId||null,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
+            capturing:ctx.capturing,processing:ctx.processing,inFlight:ctx.busy,initialized:ctx.initialized,waitingForEngine:ctx.waitingForEngine,sealedBatch:!!ctx.sealed,waitingForRealtime:!!ctx.waitingForRealtime,waitingForParent:dependencyWaiting(ctx),parentDependency:timeline.inspectDependency(ctx.writer).value||null,restoredFork:!!ctx.restoredFork,navigationAnchor:!!ctx.navigationAnchor,initializationAnchors:ctx.navigationAnchor?1:0,publicationHeldForReceipt:!!(ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified,forkNodeId:ctx.forkNodeId||null,parentBranchId:ctx.parentBranchId||null,startMs:ctx.startMs,replayContextPreparation:ctx.replayContextPreparation?Object.assign({},ctx.replayContextPreparation,{details:ctx.replayContextPreparation.details?Object.assign({},ctx.replayContextPreparation.details):null}):null,problem:ctx.problem?{code:ctx.problem.code,phase:ctx.problem.phase,details:Object.assign({},ctx.problem.details)}:null,
             captured:ctx.captured,pending:count,verified:ctx.verified,committedUnverified:committed,committedUnverifiedComplete:count<=1000&&!ctx.busy,
             inFlightDurableOutcomeUnconfirmed:ctx.busy,pendingStateMeaning:'last observed fact; in-flight durable outcome may be unknown',
             firstVerified:ctx.firstVerified?Object.assign({},ctx.firstVerified):null,lastVerified:ctx.lastVerified?Object.assign({},ctx.lastVerified):null,
@@ -307,7 +323,7 @@ function createTimelineRecorder(host,timeline,getSession,notify){
     function retry(handle){
         const ctx=get(handle);if(!ctx)return error(disposed?'MODULE_DISPOSED':'OPERATION_INVALID','Owned recording capability required');
         if(ctx.busy)return error('OPERATION_BUSY','Previous attempt still in flight');
-        if(ctx.restoredFork&&!ctx.receiptVerified)return error('RECOVERY_PENDING','Fork publication is held for an unverified restore receipt');
+        if((ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified)return error('RECOVERY_PENDING','Fork publication is held for an unverified restore receipt');
         emit('recording-retry',{profileId:ctx.profileId,branchId:ctx.branchId,pending:pending(ctx),lastAvailable:ctx.lastVerified});
         // Only the original frozen queue resumes. Missing game steps are never fabricated.
         if(!ctx.capturing)queueWakeOnly(ctx);
@@ -354,8 +370,8 @@ function createTimelineRecorder(host,timeline,getSession,notify){
     }
     function releaseFrontier(frontier){if(disposed)return error('MODULE_DISPOSED','Recorder disposed');return frontiers.delete(frontier)?ok({released:true,recordingPaused:false}):error('OPERATION_INVALID','Owned frontier capability required');}
     function hasPendingWork(){return !disposed&&[...owned].some(ctx=>ctx.busy||ctx.processing&&(pending(ctx)>0||ctx.restoredFork&&ctx.receiptVerified&&!ctx.initialized));}
-    function inspectOwnedWork(){const totals={pending:0,inFlight:0,uninitialized:0,heldForReceipt:0};for(const ctx of owned){totals.pending+=pending(ctx);totals.inFlight+=Number(!!ctx.busy);totals.uninitialized+=Number(!ctx.initialized);totals.heldForReceipt+=Number(!!ctx.restoredFork&&!ctx.receiptVerified);}return totals;}
+    function inspectOwnedWork(){const totals={pending:0,inFlight:0,uninitialized:0,heldForReceipt:0};for(const ctx of owned){totals.pending+=pending(ctx);totals.inFlight+=Number(!!ctx.busy);totals.uninitialized+=Number(!ctx.initialized);totals.heldForReceipt+=Number(!!(ctx.restoredFork||ctx.completeRestore)&&!ctx.receiptVerified);}return totals;}
     return Object.freeze({inspectOwnedWork:inspectOwnedWork,captureFrontier:captureFrontier,inspectFrontier:inspectFrontier,releaseFrontier:releaseFrontier,start:start,startSourceController:startSourceController,startSourceControllerAtNativeBoundary:startSourceControllerAtNativeBoundary,inspectSourceController:inspectSourceController,inspectControllerQueues:inspectControllerQueues,retryControllerQueue:retryControllerQueue,cancelSourceController:cancelSourceController,forkAtCurrent:forkAtCurrent,armNativeStart:armNativeStart,armSourceController:armSourceController,inspectNativeStart:inspectNativeStart,cancelNativeStart:cancelNativeStart,forkFromRestore:forkFromRestore,activateRestoredFork:activateRestoredFork,hasPendingWork:hasPendingWork,inspect:inspect,seal:seal,cancel:cancel,retry:retry,readPending:readPending,dispose:function(){
-        if(disposed)return;if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
+        if(disposed)return;unsubscribeFullRestore?.();completeRestores.clear();if(activeSourceController)cancelSourceController(activeSourceController.handle);unsubscribeVerified();if(activeNativeStart)finishNativeStart(activeNativeStart,'cancelled',null);for(const ctx of owned){ctx.capturing=false;ctx.processing=false;detach(ctx);clearTimer(ctx);ctx.controller?.abort();ctx.queue=[];ctx.head=0;ctx.lastCapture=null;}owned.clear();disposed=true;
     }});
 }
