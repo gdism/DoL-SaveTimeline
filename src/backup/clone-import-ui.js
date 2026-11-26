@@ -57,9 +57,9 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(logs, 'budgets.runtimeLogBudget.maxEntries', '日志条数', 20000, 1, d.runtimeLogMaxEntries);
     field(logs, 'budgets.runtimeLogBudget.maxBytes', '日志UTF-8正文合计（MiB）', 16777216, MiB, d.runtimeLogMaxBytes);
     const loaded = group('独立已载入存档库');
-    field(loaded, 'budgets.loadedSaveBudget.maxEntries', '本次独立条目数量', 4096);
-    field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB);
-    field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000);
+    field(loaded, 'budgets.loadedSaveBudget.maxEntries', '本次独立条目数量', 4096, 1, d.loadedSaveMaxEntries);
+    field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB, d.loadedSaveMaxBytes);
+    field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000, d.loadedSaveMaxMs);
     const nested = group('已载入存档所带原包的逐层核验');
     field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32);
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB);

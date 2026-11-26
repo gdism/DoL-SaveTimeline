@@ -1,5 +1,5 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
-function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216 }); }
+function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000 }); }
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
     const defaults = cloneTransferDefaults();
@@ -34,7 +34,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const object = v => v && typeof v === 'object' && !Array.isArray(v);
             const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
-                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
+                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
@@ -56,6 +56,12 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!Number.isSafeInteger(logs.maxEntries) || logs.maxEntries < 1 || logs.maxEntries > 20000 ||
                     !Number.isSafeInteger(logs.maxBytes) || logs.maxBytes < 1 || logs.maxBytes > 16777216)
                 issue('REQUEST_INVALID', 'Log admission budget exceeds supported limits');
+            if (!Object.hasOwn(c.budgets, 'loadedSaveBudget')) c.budgets.loadedSaveBudget = {};
+            const loaded = c.budgets.loadedSaveBudget, loadedDefaults = { maxEntries: defaults.loadedSaveMaxEntries, maxBytes: defaults.loadedSaveMaxBytes, maxMs: defaults.loadedSaveMaxMs };
+            if (!object(loaded) || Object.keys(loaded).some(k => !Object.hasOwn(loadedDefaults, k))) issue('REQUEST_INVALID', 'Known independent library admission budget required');
+            for (const [key, fallback] of Object.entries(loadedDefaults)) if (!Object.hasOwn(loaded, key)) loaded[key] = fallback;
+            for (const [key, max] of Object.entries({ maxEntries: 4096, maxBytes: 1073741824, maxMs: 300000 }))
+                if (!Number.isSafeInteger(loaded[key]) || loaded[key] < 1 || loaded[key] > max) issue('REQUEST_INVALID', 'Independent library admission budget exceeds supported limits');
             if (!Object.hasOwn(c.budgets, 'zipBudget')) c.budgets.zipBudget = {};
             if (!object(c.budgets.zipBudget)) issue('REQUEST_INVALID', 'A ZIP parsing budget object is required');
             const zip = c.budgets.zipBudget, zipDefaults = { maxEntries: defaults.zipMaxEntries, maxArchiveBytes: defaults.zipMaxArchiveBytes, maxEntryBytes: defaults.zipMaxEntryBytes, maxMs: defaults.zipMaxMs };

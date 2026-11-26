@@ -137,3 +137,17 @@ test('confirmed log receive defaults fill missing group while explicit overrides
  const y=copy(x);y.budgets.runtimeLogBudget.maxEntries=20001;return {bad:flow.configure(y),calls};});
  assert.equal(v.bad.code,'REQUEST_INVALID');assert.equal(v.calls.length,0);
 });
+
+
+test('independent library confirmed defaults fill missing fields, freeze and preserve explicit overrides',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ delete configuration.budgets.loadedSaveBudget;const configured=flow.configure(configuration);flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);
+ const revised=flow.configure({...configuration,budgets:{...configuration.budgets,loadedSaveBudget:{maxEntries:1,maxBytes:1,maxMs:1}}});return {configured,request:control.request,revised};});
+ assert.equal(r.configured.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(r.request.budgets.loadedSaveBudget)),{maxEntries:4096,maxBytes:268435456,maxMs:120000});assert.equal(r.revised.code,'OPERATION_BUSY');
+ const f=setup(),v=await f.run(async function(){configuration.budgets.loadedSaveBudget={maxEntries:2,maxBytes:2000,maxMs:30};flow.configure(configuration);configuration.budgets.loadedSaveBudget.maxBytes=1;flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return control.request.budgets.loadedSaveBudget;});
+ assert.equal(v.maxEntries,2);assert.equal(v.maxBytes,2000);assert.equal(v.maxMs,30);
+});
+test('invalid explicit independent budgets never fall back and missing unrelated budgets remain required',()=>{
+ const e=setup(),r=e.run(function(){const outcomes=[];for(const v of [null,[],{unknown:1},{maxEntries:4097},{maxBytes:1073741825},{maxMs:300001},{maxBytes:0}]){const c=copy(configuration);c.budgets.loadedSaveBudget=v;outcomes.push(flow.configure(c));}const c=copy(configuration);delete c.budgets.liveTimelineBudgets;outcomes.push(flow.configure(c));return {outcomes,calls};});
+ for(const v of r.outcomes)assert.equal(v.code,'REQUEST_INVALID');assert.equal(r.calls.length,0);
+});
