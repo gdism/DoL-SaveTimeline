@@ -86,11 +86,24 @@ test('confirmed 200 stage default fills only missing new request and never rewri
  assert.equal(r.before.executionBudget.maxMs,600000);assert.equal(r.request.executionBudget.maxSteps,200);
  assert.equal(r.rejected.code,'OPERATION_BUSY');assert.equal(r.state.executionBudget.maxSteps,200);
 });
-test('stage default does not supply unconfirmed poll cadence or bypass explicit invalid value',()=>{
+test('confirmed idle and ZIP defaults fill only missing fields, reject invalid explicit values and retain other budgets',()=>{
  const e=setup(),r=e.run(function(){
  const missing=copy(configuration);delete missing.executionBudget.maxSteps;delete missing.executionBudget.idlePollMs;
- const absent=flow.configure(missing),bad=flow.configure({...configuration,executionBudget:{maxSteps:0,maxMs:600000,idlePollMs:10}});
- return {absent,bad,calls};
+ const ready=flow.configure(missing),state=flow.inspect(),bad=flow.configure({...configuration,executionBudget:{maxSteps:0,maxMs:600000,idlePollMs:10}});
+ const badZip=copy(configuration);badZip.budgets.zipBudget.maxEntries=4097;const rejectedZip=flow.configure(badZip);
+ const explicit=copy(configuration);explicit.executionBudget.idlePollMs=25;explicit.budgets.zipBudget.maxEntries=100;
+ const override=flow.configure(explicit),overrideState=flow.inspect();return {ready,state,bad,rejectedZip,override,overrideState,calls};
  });
- assert.equal(r.absent.code,'REQUEST_INVALID');assert.equal(r.bad.code,'REQUEST_INVALID');assert.equal(r.calls.length,0);
+ assert.equal(r.ready.ok,true);assert.equal(r.state.executionBudget.maxSteps,200);assert.equal(r.state.executionBudget.idlePollMs,100);
+ assert.equal(r.bad.code,'REQUEST_INVALID');assert.equal(r.rejectedZip.code,'REQUEST_INVALID');assert.equal(r.override.ok,true);
+ assert.equal(r.overrideState.executionBudget.idlePollMs,25);assert.equal(r.calls.length,0);
+});
+test('ZIP entry default freezes into the new workflow without supplying missing unrelated component fields',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ delete configuration.executionBudget.idlePollMs;delete configuration.budgets.zipBudget.maxEntries;
+ flow.configure(configuration);configuration.budgets.zipBudget.maxEntries=1;flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);
+ return {request:control.request};
+ });
+ assert.equal(r.request.budgets.zipBudget.maxEntries,4096);assert.equal(r.request.executionBudget.idlePollMs,100);
+ assert.equal(r.request.budgets.zipBudget.maxArchiveBytes,128);assert.equal(Object.hasOwn(r.request.budgets.zipBudget,'maxEntryBytes'),false);
 });
