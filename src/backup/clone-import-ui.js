@@ -60,8 +60,8 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(loaded, 'budgets.loadedSaveBudget.maxEntries', '本次独立条目数量', 4096, 1, d.loadedSaveMaxEntries);
     field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB, d.loadedSaveMaxBytes);
     field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000, d.loadedSaveMaxMs);
-    const working = group('可编辑已载入槽位（库存在时本次必须填写预算）');
-    const optional = [field(working,'budgets.workingSlotBudget.maxEntries','可编辑槽记录数（含删除标记）',4096),field(working,'budgets.workingSlotBudget.maxBytes','可编辑槽正文及元数据编码合计（MiB）',134217728,MiB),field(working,'budgets.workingSlotBudget.maxMs','可编辑槽核验耗时（秒）',300000,1000)];
+    const working = group('可编辑已载入槽位（已确认默认，可为本次修改）'), workingDefaults=loadedSlotBudgetDefaults();
+    const optional = [field(working,'budgets.workingSlotBudget.maxEntries','可编辑槽记录数（含删除标记）',4096,1,workingDefaults.maxEntries),field(working,'budgets.workingSlotBudget.maxBytes','可编辑槽正文及元数据编码合计（MiB）',134217728,MiB,workingDefaults.maxBytes),field(working,'budgets.workingSlotBudget.maxMs','可编辑槽核验耗时（秒）',300000,1000,workingDefaults.maxMs)];
     for(const f of optional)f.optional=true;
     const nested = group('已载入存档所带原包的逐层核验');
     field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32, 1, d.loadedArchiveMaxDepth);

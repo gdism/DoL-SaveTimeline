@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{timelineFixture}=require('./timeline-fixture.cjs');
-function setup(){const e=timelineFixture();e.evaluate(fs.readFileSync('src/backup/clone-admission-budget.js','utf8'));e.evaluate(fs.readFileSync('src/backup/clone-transfer.js','utf8'));e.evaluate(`
+function setup(){const e=timelineFixture();e.evaluate(fs.readFileSync('src/backup/clone-admission-budget.js','utf8'));e.evaluate(fs.readFileSync('src/backup/loaded-slots.js','utf8'));e.evaluate(fs.readFileSync('src/backup/clone-transfer.js','utf8'));e.evaluate(`
 var control={},calls=[],applications=0,sourceHash=null,protection=host.crypto.randomUUID(),workflow=host.crypto.randomUUID(),dead=false;
 var configuration={budgets:{zipBudget:{maxArchiveBytes:128},attachmentBudgets:{explicit:true},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:10,maxBytes:10000},storageBudget:{maxMs:60000},loadedSaveBudget:{maxEntries:10}},loadedArchiveBudget:{maxDepth:8},executionBudget:{maxSteps:10,maxMs:60000,idlePollMs:1}};
 var api={
@@ -174,3 +174,5 @@ test('cold admission revision retains operation identity and unverified receipt 
 });
 
 test('attachment snapshot defaults freeze for new operations without changing live-library budgets',async()=>{const e=setup(),r=await e.run(async function(){flow.configure(configuration);configuration.budgets.attachmentBudgets.snapshot={maxMs:1};flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return control.request;});assert.equal(r.budgets.attachmentBudgets.snapshot.maxRecords,100000);assert.equal(r.budgets.attachmentBudgets.snapshot.maxMs,120000);assert.equal(r.budgets.liveTimelineBudgets.snapshot,undefined);});
+
+test('editable working budget defaults are copied and frozen for new operations',async()=>{const e=setup(),r=await e.run(async function(){flow.configure(configuration);configuration.budgets.workingSlotBudget={maxEntries:1};flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return control.request.budgets.workingSlotBudget;});assert.deepEqual(JSON.parse(JSON.stringify(r)),{maxEntries:4096,maxBytes:134217728,maxMs:120000});});

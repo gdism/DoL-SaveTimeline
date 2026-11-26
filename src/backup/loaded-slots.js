@@ -1,9 +1,10 @@
+function loadedSlotBudgetDefaults(){return Object.freeze({maxEntries:4096,maxBytes:134217728,maxMs:120000});}
 function copyLoadedSlotBudget(host, input) {
-    const b = createDataTools(host.JSON).nativeData(input), spec = { maxEntries: 4096, maxBytes: 134217728, maxMs: 300000 };
-    if (!b || Array.isArray(b) || Object.keys(b).length !== 3 || Object.keys(b).some(k => !Object.hasOwn(spec, k)) ||
-            Object.entries(spec).some(([k, max]) => !Number.isSafeInteger(b[k]) || b[k] < 1 || b[k] > max))
-        throw Object.assign(Error('Explicit editable slot count, encoded bytes and time budgets required'), { code: 'REQUEST_INVALID' });
-    return b;
+    const b = createDataTools(host.JSON).nativeData(input===undefined?{}:input), spec = { maxEntries: 4096, maxBytes: 134217728, maxMs: 300000 };
+    if (!b || Array.isArray(b) || Object.keys(b).some(k => !Object.hasOwn(spec, k)) ||
+            Object.entries(b).some(([k, v]) => !Number.isSafeInteger(v) || v < 1 || v > spec[k]))
+        throw Object.assign(Error('Known finite editable slot budgets required'), { code: 'REQUEST_INVALID' });
+    return {...loadedSlotBudgetDefaults(),...b};
 }
 function createLoadedSlots(host, api, isDisposed, providedStore) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host), sessions = createArchiveCurrentSession(host);

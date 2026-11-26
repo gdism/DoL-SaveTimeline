@@ -46,7 +46,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;
             for (const [key, max] of Object.entries({ maxDepth: 32, maxBytes: 1073741824, maxMs: 600000 }))
                 if (!Number.isSafeInteger(nested[key]) || nested[key] < 1 || nested[key] > max) issue('REQUEST_INVALID', 'Nested archive budget exceeds supported limits');
-            if (Object.hasOwn(c.budgets,'workingSlotBudget')) c.budgets.workingSlotBudget = copyLoadedSlotBudget(host,c.budgets.workingSlotBudget);
+            c.budgets.workingSlotBudget = copyLoadedSlotBudget(host,c.budgets.workingSlotBudget);
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
             if (!Object.hasOwn(c.budgets, 'storageBudget')) c.budgets.storageBudget = {};
             const storage = c.budgets.storageBudget, execution = c.executionBudget;

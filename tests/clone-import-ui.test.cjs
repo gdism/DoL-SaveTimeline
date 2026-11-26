@@ -57,3 +57,5 @@ test('late file read, cancel and dispose cannot replace a newer selection or sta
 });
 
 test('only attachment frozen tables receive confirmed numeric prefills',()=>{const e=fixture();e.by('open').click();const fields=e.fields(),find=p=>fields.find(n=>n.dataset.cloneBudget===p);assert.equal(find('budgets.attachmentBudgets.snapshot.maxRecords').value,'100000');assert.equal(find('budgets.attachmentBudgets.snapshot.maxTableEncodedBytes').value,'256');assert.equal(find('budgets.attachmentBudgets.snapshot.maxMs').value,'120');assert.equal(find('budgets.liveTimelineBudgets.snapshot.maxRecords').value,'');});
+
+test('editable working slot defaults are displayed with independent units',()=>{const e=fixture();e.by('open').click();const find=p=>e.fields().find(n=>n.dataset.cloneBudget===p);assert.equal(find('budgets.workingSlotBudget.maxEntries').value,'4096');assert.equal(find('budgets.workingSlotBudget.maxBytes').value,'128');assert.equal(find('budgets.workingSlotBudget.maxMs').value,'120');});
