@@ -17,3 +17,12 @@ function copyAttachmentSnapshotBudget(input){
  const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(defaults,k)||d[k].get||d[k].set))invalid();
  return copyTimelineSnapshotBudget(Object.fromEntries(Object.keys(defaults).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]])));
 }
+
+// Only the attachment queue count is confirmed; node/time budgets remain explicit.
+function attachmentFrontierDefaults(){return Object.freeze({maxQueues:1000});}
+function copyAttachmentFrontierBudget(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Object.assign(Error('Explicit attachment frontier node/time budgets required'),{code:'REQUEST_INVALID'});
+ const d=Object.getOwnPropertyDescriptors(input);
+ if(Reflect.ownKeys(d).some(k=>!['maxQueues','maxPendingNodes','maxMs'].includes(k)||d[k].get||d[k].set))throw Object.assign(Error('Known attachment frontier fields required'),{code:'REQUEST_INVALID'});
+ return copyTimelineRecordingFrontierBudget({...attachmentFrontierDefaults(),...Object.fromEntries(Object.keys(d).map(k=>[k,d[k].value]))});
+}

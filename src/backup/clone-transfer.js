@@ -41,6 +41,11 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             if(!object(c.budgets.attachmentBudgets))issue('REQUEST_INVALID','Attachment budgets must be an object');
             c.budgets.attachmentBudgets.snapshot=copyAttachmentSnapshotBudget(c.budgets.attachmentBudgets.snapshot);
+            if(!Object.hasOwn(c.budgets.attachmentBudgets,'frontier'))c.budgets.attachmentBudgets.frontier={};
+            const frontier=c.budgets.attachmentBudgets.frontier;
+            if(!object(frontier))issue('REQUEST_INVALID','Attachment frontier must be an object');
+            if(!Object.hasOwn(frontier,'maxQueues'))frontier.maxQueues=attachmentFrontierDefaults().maxQueues;
+            if(!Number.isSafeInteger(frontier.maxQueues)||frontier.maxQueues<1||frontier.maxQueues>100000)issue('REQUEST_INVALID','Attachment queue limit outside finite range');
             const nested = c.loadedArchiveBudget, nestedDefaults = { maxDepth: defaults.loadedArchiveMaxDepth, maxBytes: defaults.loadedArchiveMaxBytes, maxMs: defaults.loadedArchiveMaxMs };
             if (Object.keys(nested).some(k => !Object.hasOwn(nestedDefaults, k))) issue('REQUEST_INVALID', 'Known nested archive budget fields required');
             for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;
