@@ -139,7 +139,7 @@ function createFullArchive(host) {
             }
             if(input.loadedLibrary){
                 const scope=createLoadedArchiveValidationScope(host,input.loadedLibrary.validationBudget),verified=await createLoadedLibraryArchiveVerifier(host).verifySnapshot(input.loadedLibrary.wire,input.loadedLibrary.budgets,{signal,loadedArchiveContext:scope});if(!verified.ok)return verified;cancelled(signal);const p=verified.value;
-                Object.assign(manifest.loadedLibrary,{recordSha256:p.recordSha256,wireSha256:p.wireSha256,archiveCount:p.archiveCount,entryCount:p.entryCount});await add(manifest.loadedLibrary.path,byteTools.bytes(input.loadedLibrary.wire),{kind:'loaded-library',formatVersion:'ab2-loaded-library-v1'});
+                Object.assign(manifest.loadedLibrary,{recordSha256:p.recordSha256,wireSha256:p.wireSha256,archiveCount:p.archiveCount,entryCount:p.entryCount});await add(manifest.loadedLibrary.path,byteTools.bytes(input.loadedLibrary.wire),{kind:'loaded-library',formatVersion:p.format||'ab2-loaded-library-v1'});
             }
             if(!files.length)issue('EMPTY_SELECTION','No selected content can be exported');
             if(missingItems.length&&input.missingPolicy==='stop')return failure('MISSING_CONTENT','build-archive',{missingItems:missingItems,reason:'Explicit partial decision required'});

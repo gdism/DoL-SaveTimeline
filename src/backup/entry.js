@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow;
+    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow,editableSlots;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -12,6 +12,7 @@ function createBackupModule(adapter, services, host, options) {
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
     function runtimeStartup(){return runtimeConfigurationStartup||(runtimeConfigurationStartup=createRuntimeConfigurationStartup(host||{},api,()=>disposed,d=>services.recordRuntimeConfigurationStartup(d)));}
     function activeRuntime(){return runtimeActivation||(runtimeActivation=createRuntimeConfigurationActivation(host||{},'backup',()=>services.runtimeSettingsSnapshot(),api,()=>disposed));}
+    function slots(){return editableSlots||(editableSlots=createLoadedSlots(host||{},api,()=>disposed));}
     function workflow(){return cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed,undefined,
         (record,expected,options)=>services.replaceFirstExport(record,expected,options)));}
     const api = Object.freeze({
@@ -81,6 +82,11 @@ function createBackupModule(adapter, services, host, options) {
         verifyLoadedLibrarySnapshot:(wire,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).verifySnapshot(wire,budgets,options),
         importLoadedLibrarySnapshot:(wire,selection,budgets,options)=>services.auditCloneOperation('importLoadedLibrarySnapshot',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).importSnapshot(wire,selection,budgets,options)),
         prepareLoadedSaveRestore:(selection,budgets,options)=>services.auditCloneOperation('prepareLoadedSaveRestore',()=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).prepareRestore(selection,budgets,options)),
+        saveLoadedSlot:(selection,title,budget,components,options)=>services.auditCloneOperation('saveLoadedSlot',()=>slots().save(selection,title,budget,components,options)),
+        deleteLoadedSlot:(selection,budget,components,options)=>services.auditCloneOperation('deleteLoadedSlot',()=>slots().remove(selection,budget,components,options)),
+        prepareLoadedSlotRestore:(selection,budget,components,options)=>services.auditCloneOperation('prepareLoadedSlotRestore',()=>slots().prepareRestore(selection,budget,components,options)),
+        readLoadedSlot:(selection,budget,components,options)=>slots().read(selection,budget,components,options),
+        listLoadedSlotOverrides:async(budget,options)=>{try{const rows=await slots().snapshot(budget,options);return ok({entries:rows.map(r=>({slotId:r.slotId,recordSha256:r.recordSha256,revision:r.revision,status:r.status,origin:r.origin,title:r.title,updatedAt:r.updatedAt})),metadataOnly:true,stateApplied:false});}catch(e){return failure(e.code||'LOADED_SLOT_LIST_FAILED','list-loaded-slot-overrides',{reason:e.message,persistentDataWritten:false,stateApplied:false});}},
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
         createCloneTransfer:()=>createCloneTransferFlow(host||{},api,()=>disposed),

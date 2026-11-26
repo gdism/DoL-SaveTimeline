@@ -60,6 +60,9 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(loaded, 'budgets.loadedSaveBudget.maxEntries', '本次独立条目数量', 4096, 1, d.loadedSaveMaxEntries);
     field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB, d.loadedSaveMaxBytes);
     field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000, d.loadedSaveMaxMs);
+    const working = group('可编辑已载入槽位（库存在时本次必须填写预算）');
+    const optional = [field(working,'budgets.workingSlotBudget.maxEntries','可编辑槽记录数（含删除标记）',4096),field(working,'budgets.workingSlotBudget.maxBytes','可编辑槽正文及元数据编码合计（MiB）',134217728,MiB),field(working,'budgets.workingSlotBudget.maxMs','可编辑槽核验耗时（秒）',300000,1000)];
+    for(const f of optional)f.optional=true;
     const nested = group('已载入存档所带原包的逐层核验');
     field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32, 1, d.loadedArchiveMaxDepth);
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB, d.loadedArchiveMaxBytes);
@@ -92,7 +95,7 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
         return value;
     }
     function read() {
-        try { const result = {}; for (const f of fields) { let o = result; for (const key of f.path.slice(0, -1)) o = o[key] || (o[key] = {}); o[f.path.at(-1)] = number(f); } return ok({ configuration: result }); }
+        try { const result = {}; for (const f of fields) { if(f.optional&&!optional.some(v=>v.n.value.trim()!==''))continue; let o = result; for (const key of f.path.slice(0, -1)) o = o[key] || (o[key] = {}); o[f.path.at(-1)] = number(f); } return ok({ configuration: result }); }
         catch (e) { return failure(e.code || 'REQUEST_INVALID', 'clone-import-parameters', { reason: e.message }); }
     }
     return { read, fileLimit: () => number(fileLimit), setDisabled(value) { for (const f of fields) f.n.disabled = value; }, dispose() { root.remove(); } };
@@ -141,7 +144,7 @@ function installCloneImportUI(host, api, parent) {
         panel.dataset.active = String(active); panel.dataset.resultCode = r?.code || ''; panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true); panel.dataset.continuityPublished = String(facts.continuityPublished === true); panel.dataset.fullClone = 'false';
         const coverage = facts.cloneCoverage;
         scope.textContent = coverage?.format === 'ab2-clone-coverage-v1' ? '已归档正常存档 ' + coverage.counts.nativeSaveEntriesArchived +
-            ' 份；来源独立库 ' + (coverage.sourceLoadedLibrary === 'included' ? coverage.counts.sourceLoadedLibraryEntries + ' 条' : '未声明，不能认定为空') +
+            ' 份；来源独立库 ' + (coverage.sourceLoadedLibrary === 'included' ? coverage.counts.sourceLoadedLibraryEntries + ' 条；独立可变槽位 ' + (coverage.counts.sourceEditableSlots ?? '未声明') + ' 条（含删除标记）' : '未声明，不能认定为空') +
             '；日志 ' + coverage.counts.logEvents + ' 条；保留mod包 ' + coverage.counts.modPackagesRetained +
             ' 个；来源警告 ' + coverage.sourceWarningCount + ' 项、缺件 ' + coverage.sourceMissingItemCount +
             ' 项。目标额外记录保留；只应用已实现模块参数；各参与者分别核验，不保证全局同一冻结时点。' +

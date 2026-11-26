@@ -21,6 +21,7 @@ function createCloneCoverageReport(source, policy) {
             slots: entries.filter(e => e.kind === 'slot-save').length,
             implicitRecords: source.implicitRecords.length, storedAttachments: source.timelineAttachments.length,
             sourceLoadedLibraryEntries: source.loadedLibrary?.entryCount ?? null,
+            sourceEditableSlots: source.loadedLibrary?.slotCount ?? null,
             logEvents: logs.reduce((n, p) => n + p.entries, 0),
             modPackagesRetained: entries.filter(e => e.kind === 'mod-package').length },
         sourceLoadedLibrary: source.loadedLibrary ? 'included' : 'not-declared',

@@ -34,9 +34,9 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                 issue('REQUEST_INVALID', 'Explicit component, nested and execution budgets required');
             const object = v => v && typeof v === 'object' && !Array.isArray(v);
             if (!Object.hasOwn(c, 'loadedArchiveBudget')) c.loadedArchiveBudget = {};
-            const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget'];
+            const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
-                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
+                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             const nested = c.loadedArchiveBudget, nestedDefaults = { maxDepth: defaults.loadedArchiveMaxDepth, maxBytes: defaults.loadedArchiveMaxBytes, maxMs: defaults.loadedArchiveMaxMs };
@@ -44,6 +44,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;
             for (const [key, max] of Object.entries({ maxDepth: 32, maxBytes: 1073741824, maxMs: 600000 }))
                 if (!Number.isSafeInteger(nested[key]) || nested[key] < 1 || nested[key] > max) issue('REQUEST_INVALID', 'Nested archive budget exceeds supported limits');
+            if (Object.hasOwn(c.budgets,'workingSlotBudget')) c.budgets.workingSlotBudget = copyLoadedSlotBudget(host,c.budgets.workingSlotBudget);
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
             if (!Object.hasOwn(c.budgets, 'storageBudget')) c.budgets.storageBudget = {};
             const storage = c.budgets.storageBudget, execution = c.executionBudget;
@@ -110,7 +111,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const c = configuration, file = selected, options = { signal: controller.signal };
             check(); sourceArchiveSha256 = await bytes.sha256(file.bytes); check();
             const b = { ...data.nativeData(c.budgets), loadedLibraryBudgets: data.nativeData(c.budgets),
-                loadedArchiveBudget: data.nativeData(c.loadedArchiveBudget) }; delete b.loadedSaveBudget;
+                loadedArchiveBudget: data.nativeData(c.loadedArchiveBudget) }; delete b.loadedSaveBudget;delete b.workingSlotBudget;
             const protectedResult = await api.prepareCloneImportProtection(file.bytes, { archiveSha256: sourceArchiveSha256 }, b, options);
             protectionId = protectedResult?.value?.operationId || protectedResult?.details?.operationId || null;
             const protectedValue = value(protectedResult);

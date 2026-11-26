@@ -22,3 +22,5 @@ test('coverage objects contain copied primitives and cannot mutate verified sour
  const e=setup();e.run("var r=createCloneCoverageReport(source,policy);r.counts.implicitRecords=0;r.sourceSessionLogRejectionCounters[0].rejectedEvents=999;r.limitations.length=0");
  const r=e.run('createCloneCoverageReport(source,policy)');assert.equal(r.counts.implicitRecords,4);assert.equal(r.sourceSessionLogRejectionCounters[0].rejectedEvents,0);assert.ok(r.limitations.length>0);
 });
+
+test('editable slots including tombstones are reported separately from immutable imported mappings',()=>{const e=setup(),r=e.run('source.loadedLibrary.slotCount=3;createCloneCoverageReport(source,policy)');assert.equal(r.counts.sourceEditableSlots,3);assert.equal(r.counts.sourceLoadedLibraryEntries,13);});
