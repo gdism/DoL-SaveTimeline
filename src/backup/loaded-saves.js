@@ -109,7 +109,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         // Only the v2 slot bodies carry inert native/session wire strings. Never use a reviver.
         const parsed=data.parse(wire);let v;if(parsed?.format==='ab2-loaded-library-v2'){
             data.validateNativeTree(parsed);
-            const metadata={...parsed,slots:Array.isArray(parsed.slots)?parsed.slots.map(row=>({...row,nativeText:null,session:row?.session?{...row.session,wire:null}:row?.session})):parsed.slots};
+            const metadata={...parsed,slots:Array.isArray(parsed.slots)?parsed.slots.map(row=>({...row,title:null,nativeText:null,session:row?.session?{...row.session,wire:null}:row?.session})):parsed.slots};
             data.parsePlain(data.stringify(metadata),limit);v=parsed;
         }else v=data.parsePlain(wire,limit);
         exact(v,['format','environment','snapshotFrozenAt','scope','archives','entries','totalBytes','recordSha256',...(v?.format==='ab2-loaded-library-v2'?['slots','slotsFrozenAt']:[])]);
