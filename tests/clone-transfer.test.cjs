@@ -128,3 +128,12 @@ test('entire missing ZIP group uses only confirmed defaults and explicit invalid
   const c=copy(configuration);c.budgets.zipBudget=zip;result.push(flow.configure(c));}return {result,calls};});
  for(const result of v.result)assert.equal(result.code,'REQUEST_INVALID');assert.equal(v.calls.length,0);
 });
+
+test('confirmed log receive defaults fill missing group while explicit overrides and invalid values remain distinct',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ delete configuration.budgets.runtimeLogBudget;flow.configure(configuration);flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return {request:control.request};});
+ assert.equal(r.request.budgets.runtimeLogBudget.maxEntries,20000);assert.equal(r.request.budgets.runtimeLogBudget.maxBytes,16777216);
+ const f=setup(),v=f.run(function(){const x=copy(configuration);x.budgets.runtimeLogBudget={maxEntries:5,maxBytes:1000};flow.configure(x);
+ const y=copy(x);y.budgets.runtimeLogBudget.maxEntries=20001;return {bad:flow.configure(y),calls};});
+ assert.equal(v.bad.code,'REQUEST_INVALID');assert.equal(v.calls.length,0);
+});

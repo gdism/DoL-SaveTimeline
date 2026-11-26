@@ -1,0 +1,55 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
+class Element {
+ constructor(tag,doc){this.tagName=tag;this.doc=doc;this.children=[];this.listeners={};this.dataset={};this.value='';this.checked=false;this.disabled=false;this.hidden=false;this.textContent='';}
+ appendChild(n){this.children.push(n);n.parent=this;return n;}setAttribute(k,v){this[k]=v;}
+ addEventListener(k,f){(this.listeners[k]??=[]).push(f);}removeEventListener(k,f){this.listeners[k]=(this.listeners[k]||[]).filter(x=>x!==f);}
+ dispatch(k,e={}){for(const f of this.listeners[k]||[])f({preventDefault(){},stopPropagation(){},...e});}click(){if(!this.disabled)this.dispatch('click');}
+ focus(){this.doc.activeElement=this;}remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);}
+}
+function fixture(){
+ const doc={createElement(tag){return new Element(tag,this);},all(){const a=[];function walk(n){a.push(n);n.children.forEach(walk);}walk(this.body);return a;},getElementById(id){return this.all().find(n=>n.id===id);}};doc.body=new Element('body',doc);
+ const calls=[],control={},ctx=vm.createContext({host:{document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},calls,control});
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/clone-transfer.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ vm.runInContext(`var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222',liveFlow;
+ var api={createCloneTransfer:()=>liveFlow=createCloneTransferFlow(host,api,()=>false),
+ prepareCloneImportProtection:async(v,s,b,o)=>{calls.push('protect');control.budgets=b;if(control.wait)await control.wait;return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:s.archiveSha256,stateApplied:false});},
+ prepareCloneWorkflow:async r=>{calls.push('prepare');control.request=r;return ok({operationId:id,phase:'prepared',journalWritten:true,stateApplied:false});},
+ runCloneWorkflow:async id=>{calls.push('apply');return ok({operationId:id,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true});}};
+ var ui=installCloneImportUI(host,api,host.document.body);`,ctx);
+ const run=s=>vm.runInContext(s,ctx),by=id=>doc.getElementById('ab2-import-'+id),fields=()=>doc.all().filter(n=>n.dataset.cloneBudget);
+ async function settled(){for(let n=0;n<500;n++){await new Promise(r=>setTimeout(r,1));if(by('panel').dataset.active==='false')return;}throw Error('UI fixture did not settle');}
+ async function selected(){by('open').click();by('file').files=[{name:'owned.zip',size:3,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer}];by('file').dispatch('change');await settled();}
+ function configure(){for(const n of fields())if(n.value==='')n.value='1';by('extras').value='keep';by('extras').dispatch('change');by('collision').checked=true;by('collision').dispatch('change');}
+ return {doc,run,by,fields,selected,settled,configure,calls,control};
+}
+test('new file UI is inert and unknown budget values remain blank until explicitly filled',async()=>{
+ const e=fixture();assert.deepEqual(e.calls,[]);assert.equal(e.fields().length,0);e.by('open').click();
+ const a=e.fields();assert.ok(a.length>40);assert.ok(a.some(n=>n.value===''));assert.deepEqual(e.calls,[]);
+ assert.equal(a.find(n=>n.dataset.cloneBudget==='executionBudget.maxSteps').value,'200');
+ assert.equal(a.find(n=>n.dataset.cloneBudget==='budgets.runtimeLogBudget.maxBytes').value,'16');
+ await e.selected();e.by('extras').value='keep';e.by('extras').dispatch('change');e.by('collision').checked=true;e.by('collision').dispatch('change');
+ e.by('prepare').click();await e.settled();assert.deepEqual(e.calls,[]);assert.ok(e.by('message').textContent.includes('请填写'));
+});
+test('file selection and protection cannot apply; explicit supported policy and separate confirmation required',async()=>{
+ const e=fixture();await e.selected();assert.equal(e.by('prepare').disabled,true);e.configure();e.by('prepare').click();await e.settled();
+ assert.deepEqual(e.calls,['protect','prepare']);assert.equal(e.by('panel').dataset.phase,'ready');assert.equal(e.by('apply').disabled,true);
+ e.by('apply').click();assert.deepEqual(e.calls,['protect','prepare']);e.by('confirm').checked=true;e.by('confirm').dispatch('change');e.by('apply').click();await e.settled();
+ assert.deepEqual(e.calls,['protect','prepare','apply']);assert.equal(e.by('panel').dataset.phase,'complete');assert.equal(e.by('panel').dataset.fullClone,'false');
+});
+test('closing ready file import retains protection/operation and clears consent',async()=>{
+ const e=fixture();await e.selected();e.configure();e.by('prepare').click();await e.settled();
+ e.by('confirm').checked=true;e.by('confirm').dispatch('change');e.by('close').click();e.by('open').click();
+ assert.equal(e.by('apply').disabled,true);assert.ok(e.by('panel').dataset.operationId);assert.deepEqual(e.calls,['protect','prepare']);
+});
+test('file reader rejects oversized and mismatched files before selection, no protection calls',async()=>{
+ const e=fixture(),result=await e.run(`(async()=>{let reads=0;const flow=api.createCloneTransfer(),reader=createCloneFileReader(host,flow,()=>2);
+ const large=await reader.select({size:3,name:'big.zip',arrayBuffer:()=>{reads++;}}),bad=await reader.select({size:2,name:'bad.zip',arrayBuffer:async()=>new ArrayBuffer(1)});
+ return {large,bad,reads,state:flow.inspect()};})()`);
+ assert.equal(result.large.code,'REQUEST_INVALID');assert.equal(result.reads,0);assert.equal(result.bad.code,'FILE_READ_FAILED');assert.equal(result.state.selection,null);assert.deepEqual(e.calls,[]);
+});
+test('late file read, cancel and dispose cannot replace a newer selection or start any import',async()=>{
+ const e=fixture(),r=await e.run(`(async()=>{let release;const f=api.createCloneTransfer(),reader=createCloneFileReader(host,f,()=>100);
+ const old=reader.select({size:1,name:'old.zip',arrayBuffer:()=>new Promise(r=>release=r)});await reader.select({size:1,name:'new.zip',arrayBuffer:async()=>new Uint8Array([2]).buffer});release(new Uint8Array([1]).buffer);
+ const late=await old,state=f.inspect();reader.cancel();const clear=f.inspect();reader.dispose();const refused=await reader.select({size:1,name:'after.zip',arrayBuffer:async()=>new Uint8Array([3]).buffer});return {late,state,clear,refused};})()`);
+ assert.equal(r.late.code,'CANCELLED');assert.equal(r.state.selection.name,'new.zip');assert.equal(r.clear.selection,null);assert.equal(r.refused.code,'MODULE_DISPOSED');assert.deepEqual(e.calls,[]);
+});

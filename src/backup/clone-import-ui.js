@@ -1,0 +1,165 @@
+// A file read never authorizes restoration. Late reads cannot replace a newer selection.
+function createCloneFileReader(host, flow, limit, changed) {
+    let revision = 0, reading = false, disposed = false, result = null;
+    const notify = () => { if (!disposed) changed?.(); };
+    const inspect = () => ({ reading, result });
+    async function select(file) {
+        const s = flow.inspect();
+        if (disposed || s.active || s.operationId) return failure(disposed ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'read-clone-file');
+        const token = ++revision; reading = false; result = null;
+        const cleared = flow.select(null); if (!cleared.ok) return cleared;
+        if (!file) { notify(); return cleared; }
+        try {
+            const max = limit();
+            if (!Number.isSafeInteger(max) || max < 1 || max > 134217728 || !Number.isSafeInteger(file.size) || file.size < 1 ||
+                    file.size > max || typeof file.name !== 'string' || !file.name.trim() || file.name.length > 512 || typeof file.arrayBuffer !== 'function')
+                throw Object.assign(Error('文件为空、超出读取预算或不可读取'), { code: 'REQUEST_INVALID' });
+            reading = true; notify();
+            const buffer = await file.arrayBuffer();
+            if (disposed || token !== revision) return failure('CANCELLED', 'read-clone-file');
+            if (Object.prototype.toString.call(buffer) !== '[object ArrayBuffer]' || buffer.byteLength !== file.size || buffer.byteLength > max)
+                throw Object.assign(Error('读取字节与已选文件大小不一致'), { code: 'FILE_READ_FAILED' });
+            result = flow.select(new Uint8Array(buffer), file.name);
+        } catch (e) {
+            if (disposed || token !== revision) return failure('CANCELLED', 'read-clone-file');
+            result = failure(e.code || 'FILE_READ_FAILED', 'read-clone-file', { reason: String(e.message || e) });
+        } finally { if (!disposed && token === revision) { reading = false; notify(); } }
+        return result;
+    }
+    function cancel() { revision++; reading = false; result = null; if (!flow.inspect().active && !flow.inspect().operationId) flow.select(null); notify(); }
+    return { select, inspect, cancel, dispose() { disposed = true; revision++; reading = false; } };
+}
+function createCloneImportParameterForm(host, parent) {
+    const doc = host.document, d = cloneTransferDefaults(), fields = [], MiB = 1048576;
+    const el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
+    const root = el('details', undefined, parent); el('summary', '本次导入预算', root);
+    el('p', '已确认默认值已填写；其他项尚无正式默认，请为本次操作填写。字节预算不等于实际内存；超限明确报告未完成，不截断或删除。这里不会修改持久设置。', root);
+    function group(title) { const box = el('details', undefined, root); el('summary', title, box); return box; }
+    function field(p, path, title, max, scale = 1, value) {
+        const label = el('label', title, p), n = el('input', undefined, label);
+        n.type = 'number'; n.min = String(1 / scale); n.max = String(max / scale); n.step = 'any'; n.value = value === undefined ? '' : String(value / scale);
+        n.dataset.cloneBudget = path; n.dataset.cloneBudgetScale = String(scale); if (value === undefined) n.placeholder = '本次填写，无正式默认';
+        const f = { n, path: path.split('.'), title, max, scale }; fields.push(f); return f;
+    }
+    const base = group('文件、包校验、保护和执行');
+    const fileLimit = field(base, 'maxFileBytes', '所选文件上限（MiB）', 134217728, MiB, d.maxFileBytes);
+    field(base, 'budgets.zipBudget.maxEntries', '包内文件条目上限', 4096, 1, d.zipMaxEntries);
+    field(base, 'budgets.zipBudget.maxArchiveBytes', '每次校验的整个ZIP上限（MiB）', 134217728, MiB, d.zipMaxArchiveBytes);
+    field(base, 'budgets.zipBudget.maxEntryBytes', '包内单条目上限（MiB）', 134217728, MiB, d.zipMaxEntryBytes);
+    field(base, 'budgets.zipBudget.maxMs', '每次完整包校验耗时（秒）', 600000, 1000, d.zipMaxMs);
+    field(base, 'budgets.storageBudget.maxBytes', '恢复前保护合计编码内容（MiB）', 536870912, MiB, d.protectionMaxBytes);
+    field(base, 'budgets.storageBudget.maxMs', '恢复前保护准备耗时（秒）', 600000, 1000, d.protectionMaxMs);
+    field(base, 'executionBudget.maxSteps', '协调步骤上限（不是游戏步数）', 8192, 1, d.executionMaxSteps);
+    field(base, 'executionBudget.maxMs', '确认后整次执行耗时（秒）', 3600000, 1000, d.executionMaxMs);
+    field(base, 'executionBudget.idlePollMs', '游戏忙后重查间隔（毫秒）', 60000, 1, d.executionIdlePollMs);
+    const logs = group('接收日志');
+    field(logs, 'budgets.runtimeLogBudget.maxEntries', '日志条数', 20000, 1, d.runtimeLogMaxEntries);
+    field(logs, 'budgets.runtimeLogBudget.maxBytes', '日志UTF-8正文合计（MiB）', 16777216, MiB, d.runtimeLogMaxBytes);
+    const loaded = group('独立已载入存档库');
+    field(loaded, 'budgets.loadedSaveBudget.maxEntries', '本次独立条目数量', 4096);
+    field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB);
+    field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000);
+    const nested = group('已载入存档所带原包的逐层核验');
+    field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32);
+    field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB);
+    field(nested, 'loadedArchiveBudget.maxMs', '嵌套核验累计耗时（秒）', 600000, 1000);
+    for (const [key, title, binding] of [['attachmentBudgets', '存档所附完整回溯链', true], ['liveTimelineBudgets', '当前整个回溯库', false]]) {
+        const box = group(title), prefix = 'budgets.' + key + '.';
+        field(box, prefix + 'snapshot.maxRecords', '冻结清单记录数', 1000000);
+        field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB);
+        field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000);
+        field(box, prefix + 'frontier.maxQueues', '待写队列数', 100000);
+        field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000);
+        field(box, prefix + 'frontier.maxMs', '待写记录截止核验耗时（秒）', 600000, 1000);
+        field(box, prefix + 'audit.maxReads', '完整链审核读取次数', 1000000);
+        field(box, prefix + 'audit.maxPayloadBytes', '完整链审核累计正文（MiB）', 1073741824, MiB);
+        field(box, prefix + 'audit.maxMs', '完整链审核耗时（秒）', 600000, 1000);
+        field(box, prefix + 'compression.maxExpandedBytes', '解压后内容字节（MiB）', 1073741824, MiB);
+        field(box, prefix + 'compression.maxCompressedBytes', '压缩内容字节（MiB）', 1073741824, MiB);
+        field(box, prefix + 'compression.maxMs', '链压缩或解压耗时（秒）', 600000, 1000);
+        if (binding) {
+            field(box, prefix + 'binding.maxNormalChars', '关联正常存档文本字符数', 8388608);
+            field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824);
+            field(box, prefix + 'binding.maxMs', '主体与附件绑定核验耗时（秒）', 600000, 1000);
+        }
+        field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824);
+        field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000);
+    }
+    function number(f) {
+        const text = f.n.value.trim(), value = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(text) ? Number(text) * f.scale : NaN;
+        if (!Number.isSafeInteger(value) || value < 1 || value > f.max) throw Object.assign(Error('请填写范围内的预算：' + f.title), { code: 'REQUEST_INVALID' });
+        return value;
+    }
+    function read() {
+        try { const result = {}; for (const f of fields) { let o = result; for (const key of f.path.slice(0, -1)) o = o[key] || (o[key] = {}); o[f.path.at(-1)] = number(f); } return ok({ configuration: result }); }
+        catch (e) { return failure(e.code || 'REQUEST_INVALID', 'clone-import-parameters', { reason: e.message }); }
+    }
+    return { read, fileLimit: () => number(fileLimit), setDisabled(value) { for (const f of fields) f.n.disabled = value; }, dispose() { root.remove(); } };
+}
+function installCloneImportUI(host, api, parent) {
+    const doc = host.document;
+    if (!doc?.createElement || !parent || typeof api.createCloneTransfer !== 'function') return { dispose() {} };
+    const cleanup = [], el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
+    let disposed = false, busy = false, localError = null, flow, reader, unsubscribe, parameters = null;
+    const root = el('section', undefined, parent);
+    function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
+    function button(text, p, id, fn) { const n = el('button', text, p); n.type = 'button'; n.id = 'ab2-import-' + id; listen(n, 'click', fn); return n; }
+    const toggle = button('导入全量 ZIP', root, 'open', () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent); render(); file.focus(); });
+    const panel = el('div', undefined, root); panel.id = 'ab2-import-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
+    el('p', '先选择来源包并校验、保存目标完整保护；确认后才接收来源内容和恢复当前进度。存档进入独立“已载入存档”库，原生槽位不覆盖，mod不自动安装。', panel);
+    const file = el('input', undefined, el('label', '选择全量ZIP', panel)); file.type = 'file'; file.accept = '.zip,application/zip'; file.id = 'ab2-import-file';
+    const extras = el('select', undefined, el('label', '目标中包外额外记录', panel)); extras.id = 'ab2-import-extras';
+    for (const [value, text, disabled] of [['', '请选择处理方式', false], ['keep', '保留额外记录，先完整保护目标', false], ['remove', '不保留额外记录（暂不支持，不能选择）', true]]) { const n = el('option', text, extras); n.value = value; n.disabled = disabled; } extras.value = '';
+    const collision = el('input', undefined, el('label', '同ID内容不同时停止，不覆盖现有记录', panel)); collision.type = 'checkbox'; collision.id = 'ab2-import-collision';
+    const budgetParent = el('div', undefined, panel);
+    const prepare = button('校验并保存恢复前保护', panel, 'prepare', () => {
+        if (disposed || busy || extras.value !== 'keep' || !collision.checked) return;
+        const c = parameters.read(); if (!c.ok) { localError = describe(c); render(); return; }
+        const configured = flow.configure(c.value.configuration); if (!configured.ok) { localError = describe(configured); render(); return; }
+        void perform(() => flow.prepare({ extraRecords: 'keep', collisionPolicy: 'reject-different' }));
+    });
+    const ack = el('input', undefined, el('label', '我已核对来源，确认接收内容并恢复当前进度及配置', panel)); ack.id = 'ab2-import-confirm'; ack.type = 'checkbox';
+    const apply = button('确认导入并恢复', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
+    const cancel = button('请求取消', panel, 'cancel', () => { ack.checked = false; if (reader.inspect().reading) reader.cancel(); else flow.cancel(); render(); });
+    button('关闭', panel, 'close', hide);
+    const identity = el('p', undefined, panel); identity.id = 'ab2-import-identity';
+    const scope = el('p', undefined, panel); scope.id = 'ab2-import-scope';
+    const message = el('p', undefined, panel); message.id = 'ab2-import-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+    function describe(r) {
+        const missing = r?.details?.missingItems, text = (r?.code || 'UNKNOWN') + (r?.details?.reason ? '：' + r.details.reason : '');
+        return text + (Array.isArray(missing) && missing.length ? '；缺件：' + missing.slice(0, 50).map(v =>
+            [v?.name, v?.ref, v?.kind, v?.code].filter(x => typeof x === 'string').join(' / ')).join('；') + (missing.length > 50 ? '；其余见保留的完整操作结果' : '') : '');
+    }
+    function hide() { ack.checked = false; if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+    async function perform(fn) { if (disposed || busy) return; busy = true; localError = null; ack.checked = false; render(); try { const r = await fn(); if (!r?.ok) localError = describe(r); } catch (e) { localError = '结果未确认：' + String(e?.message || e); } finally { busy = false; render(); } }
+    function render() {
+        if (disposed || !flow || !reader) return;
+        const s = flow.inspect(), reading = reader.inspect(), active = busy || s.active || reading.reading, r = s.result, facts = r?.ok ? r.value || {} : r?.details || {};
+        panel.dataset.phase = reading.reading ? 'reading' : s.phase; panel.dataset.operationId = s.operationId || ''; panel.dataset.protectionId = s.protectionId || '';
+        panel.dataset.active = String(active); panel.dataset.resultCode = r?.code || ''; panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true); panel.dataset.continuityPublished = String(facts.continuityPublished === true); panel.dataset.fullClone = 'false';
+        const coverage = facts.cloneCoverage;
+        scope.textContent = coverage?.format === 'ab2-clone-coverage-v1' ? '已归档正常存档 ' + coverage.counts.nativeSaveEntriesArchived +
+            ' 份；来源独立库 ' + (coverage.sourceLoadedLibrary === 'included' ? coverage.counts.sourceLoadedLibraryEntries + ' 条' : '未声明，不能认定为空') +
+            '；日志 ' + coverage.counts.logEvents + ' 条；保留mod包 ' + coverage.counts.modPackagesRetained +
+            ' 个；来源警告 ' + coverage.sourceWarningCount + ' 项、缺件 ' + coverage.sourceMissingItemCount +
+            ' 项。目标额外记录保留；只应用已实现模块参数；各参与者分别核验，不保证全局同一冻结时点。' +
+            coverage.sourceSessionLogRejectionCounters.map(v => ' ' + v.module + ' 来源未记录日志详情计数：' + (v.rejectedEvents === null ? '未提供' : v.rejectedEvents) + '。').join('') : '';
+        file.disabled = active || !!s.operationId; extras.disabled = active || !!s.operationId; collision.disabled = active || !!s.operationId; parameters?.setDisabled(active || !!s.operationId);
+        prepare.disabled = active || !!s.operationId || !s.selection || extras.value !== 'keep' || !collision.checked;
+        ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked; cancel.disabled = !active && !!s.operationId;
+        identity.textContent = '操作编号：' + (s.operationId || '尚未准备') + '；保护副本：' + (s.protectionId || '尚未取得');
+        if (reading.reading) message.textContent = '正在读取已选文件，尚未准备或恢复。';
+        else if (s.active || busy) message.textContent = s.cancelRequested ? '已请求取消，等待真实结果，可能已有部分内容生效。' : '正在校验、保存保护或恢复，请等待结果。';
+        else if (localError || reading.result && !reading.result.ok) message.textContent = '未完成：' + (localError || describe(reading.result)) + '。原数据与已保存保护保留，请处理原因后手动重试。';
+        else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装，完整克隆验收仍未完成。' + (facts.needsFirstExportInquiry ? '来源缺首载记录，仍需按规则询问；本入口未自动导出。' : '') + (s.cancelRequested ? '取消到达时已完成，以真实结果为准。' : '');
+        else if (s.phase === 'ready') message.textContent = '来源已校验，目标完整保护已保存，尚未恢复。请核对后单独勾选确认。';
+        else if (s.operationId) message.textContent = '操作未完成，数据、保护包和回执保留；可明确重试，或用“接续全量导入”按编号检查与调整执行预算。';
+        else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；填写本次预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
+    }
+    flow = api.createCloneTransfer(); reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
+    listen(file, 'change', () => { ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
+    for (const n of [extras, collision, ack]) listen(n, 'change', () => { if (n !== ack) ack.checked = false; render(); });
+    listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
+    render();
+    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+}
