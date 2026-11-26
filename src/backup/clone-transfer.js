@@ -5,7 +5,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
     const defaults = cloneTransferDefaults();
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
-        sourceArchiveSha256 = null, retainedExecutionBudget = null, result = null, controller = null, cancelRequested = false, disposed = false;
+        sourceArchiveSha256 = null, retainedExecutionBudget = null, retainedAdmissionBudgets = null, result = null, controller = null, cancelRequested = false, disposed = false;
     const gone = () => disposed || ownerDisposed?.();
     function issue(code, reason) { throw Object.assign(Error(reason), { code }); }
     function value(r) { if (!r?.ok) throw Object.assign(Error(r?.details?.reason || 'Clone participant failed'), { code: r?.code || 'CLONE_TRANSFER_FAILED', response: r }); return r.value; }
@@ -15,6 +15,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             selection: selected ? { name: selected.name, byteCount: selected.bytes.length } : null,
             configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? defaults.maxFileBytes,
             protectionStorageBudget: configuration ? data.nativeData(configuration.budgets.storageBudget) : null,
+            admissionBudgets: configuration ? data.nativeData({budgets:configuration.budgets,loadedArchiveBudget:configuration.loadedArchiveBudget}) : retainedAdmissionBudgets ? data.nativeData(retainedAdmissionBudgets) : null,
             executionBudget: configuration ? data.nativeData(configuration.executionBudget) : retainedExecutionBudget ? data.nativeData(retainedExecutionBudget) : null,
             canPrepare: !gone() && !active && !!configuration && !!selected && !operationId,
             canApply: !gone() && !active && !!operationId && ['ready', 'pending'].includes(phase),
@@ -135,7 +136,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const r = await api.inspectCloneWorkflow(id), h = value(r).head; check();
             if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
             operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
-            selected = null; configuration = null; retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
+            selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
             return ok({ operationId, protectionId, sourceArchiveSha256, historicalReceiptOnly: true, stateApplied: false, fullClone: false });
         } catch (e) { result = failed(e, 'resume-clone-transfer'); phase = 'error'; return result; }
         finally { controller = null; notify(); }
@@ -172,13 +173,29 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
         } catch (e) { result = e.response || failure('RECOVERY_PENDING', 'revise-clone-transfer-budget', { reason: e.message, operationId, stateApplied: false }); phase = 'pending'; return result; }
         finally { controller = null; notify(); }
     }
+    async function reviseAdmissionBudget(input) {
+        if (gone() || controller || !operationId || !['ready', 'pending'].includes(phase)) return failure(gone() ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'revise-clone-transfer-admission');
+        let patch, change;
+        try { patch = data.nativeData(input); change = copyCloneAdmissionBudgetPatch(host, patch); } catch (e) { return failed(e, 'revise-clone-transfer-admission'); }
+        controller = new host.AbortController(); cancelRequested = false; phase = 'revising-admission-budget'; notify();
+        try {
+            const r = await api.reviseCloneWorkflowAdmissionBudget(operationId, patch, {signal:controller.signal}), v = value(r);
+            if (v.operationId !== operationId || v.stateApplied !== false || v.settingsApplied !== false || v.component !== change.component ||
+                    typeof v.componentBudgetRevised !== 'boolean' || data.stringify(v.budget) !== data.stringify(change.budget))
+                issue('CLONE_PARTICIPANT_UNVERIFIED', 'Admission budget revision receipt differs');
+            const c = configuration || retainedAdmissionBudgets;
+            if (change.component === 'loadedArchiveBudget') c.loadedArchiveBudget = data.nativeData(v.budget); else c.budgets[change.component] = data.nativeData(v.budget);
+            result = r; phase = 'pending'; return r;
+        } catch (e) { result = e.response || failure('RECOVERY_PENDING', 'revise-clone-transfer-admission', {reason:e.message,cause:e.code||e.name,operationId,stateApplied:false}); phase = 'pending'; return result; }
+        finally { controller = null; notify(); }
+    }
     function cancel() {
         if (gone()) return failure('MODULE_DISPOSED', 'cancel-clone-transfer');
         cancelRequested = true; controller?.abort();
         if (!controller && phase === 'ready') phase = 'pending';
         notify(); return ok({ cancelRequested: true, inFlight: !!controller, operationId, protectionId, durableCopiesRetained: true });
     }
-    return Object.freeze({ configure, select, prepare, resume, reviseExecutionBudget, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
+    return Object.freeze({ configure, select, prepare, resume, reviseExecutionBudget, reviseAdmissionBudget, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
         subscribe: listener => { if (typeof listener !== 'function' || gone()) return () => {}; listeners.add(listener); return () => listeners.delete(listener); },
         dispose: () => { if (disposed) return; controller?.abort(); disposed = true; selected = null; notify(); listeners.clear(); } });
 }

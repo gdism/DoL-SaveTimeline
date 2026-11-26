@@ -86,6 +86,7 @@ function createBackupModule(adapter, services, host, options) {
         createCloneTransfer:()=>createCloneTransferFlow(host||{},api,()=>disposed),
         prepareCloneWorkflow:(request,options)=>workflow().prepare(request,options),
         reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>workflow().reprepare(id,options)),
+        reviseCloneWorkflowAdmissionBudget:(id,patch,options)=>services.auditCloneOperation('reviseCloneWorkflowAdmissionBudget',()=>workflow().reviseAdmission(id,patch,options)),
         reviseCloneWorkflowExecutionBudget:(id,budget,options)=>services.auditCloneOperation('reviseCloneWorkflowExecutionBudget',()=>workflow().revise(id,budget,options)),
         runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',async()=>{const r=await workflow().run(id,options);if(r?.ok&&r.value?.phase==='state-verified'&&r.value.coreParticipantsVerified===true&&r.value.continuityPublished===true)services.notifyFirstExportState?.(r);return r;}),
         inspectCloneWorkflow:id=>workflow().inspect(id),
