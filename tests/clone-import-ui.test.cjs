@@ -9,7 +9,7 @@ class Element {
 function fixture(){
  const doc={createElement(tag){return new Element(tag,this);},all(){const a=[];function walk(n){a.push(n);n.children.forEach(walk);}walk(this.body);return a;},getElementById(id){return this.all().find(n=>n.id===id);}};doc.body=new Element('body',doc);
  const calls=[],control={},ctx=vm.createContext({host:{document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},calls,control});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/backup/clone-transfer.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/shared/timeline-read-budgets.js','src/backup/clone-transfer.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222',liveFlow;
  var api={createCloneTransfer:()=>liveFlow=createCloneTransferFlow(host,api,()=>false),
  prepareCloneImportProtection:async(v,s,b,o)=>{calls.push('protect');control.budgets=b;if(control.wait)await control.wait;return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:s.archiveSha256,stateApplied:false});},
@@ -55,3 +55,5 @@ test('late file read, cancel and dispose cannot replace a newer selection or sta
  const late=await old,state=f.inspect();reader.cancel();const clear=f.inspect();reader.dispose();const refused=await reader.select({size:1,name:'after.zip',arrayBuffer:async()=>new Uint8Array([3]).buffer});return {late,state,clear,refused};})()`);
  assert.equal(r.late.code,'CANCELLED');assert.equal(r.state.selection.name,'new.zip');assert.equal(r.clear.selection,null);assert.equal(r.refused.code,'MODULE_DISPOSED');assert.deepEqual(e.calls,[]);
 });
+
+test('only attachment frozen tables receive confirmed numeric prefills',()=>{const e=fixture();e.by('open').click();const fields=e.fields(),find=p=>fields.find(n=>n.dataset.cloneBudget===p);assert.equal(find('budgets.attachmentBudgets.snapshot.maxRecords').value,'100000');assert.equal(find('budgets.attachmentBudgets.snapshot.maxTableEncodedBytes').value,'256');assert.equal(find('budgets.attachmentBudgets.snapshot.maxMs').value,'120');assert.equal(find('budgets.liveTimelineBudgets.snapshot.maxRecords').value,'');});

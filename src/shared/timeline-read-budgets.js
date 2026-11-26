@@ -8,3 +8,12 @@ function copyTimelineRecordingFrontierBudget(input){
     if(Reflect.ownKeys(d).length!==3||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)))reject('Explicit frontier queue/node/time limits required');
     const b=Object.fromEntries(keys.map(k=>[k,d[k].value]));if(b.maxQueues<1||b.maxQueues>100000||b.maxPendingNodes<1||b.maxPendingNodes>1000000||b.maxMs<1||b.maxMs>600000)reject('Frontier budget outside finite range');return b;
 }
+
+// Confirmed limits for a normal save's chain attachment only; live-library callers stay explicit.
+function attachmentSnapshotDefaults(){return Object.freeze({maxRecords:100000,maxTableEncodedBytes:268435456,maxMs:120000});}
+function copyAttachmentSnapshotBudget(input){
+ const defaults=attachmentSnapshotDefaults(),invalid=()=>{throw Object.assign(Error('Known finite attachment snapshot budget required'),{code:'REQUEST_INVALID'});};
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))invalid();
+ const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(defaults,k)||d[k].get||d[k].set))invalid();
+ return copyTimelineSnapshotBudget(Object.fromEntries(Object.keys(defaults).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]])));
+}

@@ -68,10 +68,10 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB, d.loadedArchiveMaxBytes);
     field(nested, 'loadedArchiveBudget.maxMs', '嵌套核验累计耗时（秒）', 600000, 1000, d.loadedArchiveMaxMs);
     for (const [key, title, binding] of [['attachmentBudgets', '存档所附完整回溯链', true], ['liveTimelineBudgets', '当前整个回溯库', false]]) {
-        const box = group(title), prefix = 'budgets.' + key + '.';
-        field(box, prefix + 'snapshot.maxRecords', '冻结清单记录数', 1000000);
-        field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB);
-        field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000);
+        const box = group(title), prefix = 'budgets.' + key + '.', snapshotDefaults=binding?attachmentSnapshotDefaults():{};
+        field(box, prefix + 'snapshot.maxRecords', '冻结清单记录数', 1000000,1,snapshotDefaults.maxRecords);
+        field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB,snapshotDefaults.maxTableEncodedBytes);
+        field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000,snapshotDefaults.maxMs);
         field(box, prefix + 'frontier.maxQueues', '待写队列数', 100000);
         field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000);
         field(box, prefix + 'frontier.maxMs', '待写记录截止核验耗时（秒）', 600000, 1000);
