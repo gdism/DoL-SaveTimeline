@@ -98,14 +98,14 @@ test('confirmed idle and ZIP defaults fill only missing fields, reject invalid e
  assert.equal(r.bad.code,'REQUEST_INVALID');assert.equal(r.rejectedZip.code,'REQUEST_INVALID');assert.equal(r.override.ok,true);
  assert.equal(r.overrideState.executionBudget.idlePollMs,25);assert.equal(r.calls.length,0);
 });
-test('ZIP entry default freezes into the new workflow without supplying missing unrelated component fields',async()=>{
+test('confirmed ZIP defaults freeze into the new workflow without changing explicit overrides',async()=>{
  const e=setup(),r=await e.run(async function(){
  delete configuration.executionBudget.idlePollMs;delete configuration.budgets.zipBudget.maxEntries;
  flow.configure(configuration);configuration.budgets.zipBudget.maxEntries=1;flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);
  return {request:control.request};
  });
  assert.equal(r.request.budgets.zipBudget.maxEntries,4096);assert.equal(r.request.executionBudget.idlePollMs,100);
- assert.equal(r.request.budgets.zipBudget.maxArchiveBytes,128);assert.equal(Object.hasOwn(r.request.budgets.zipBudget,'maxEntryBytes'),false);
+ assert.equal(r.request.budgets.zipBudget.maxArchiveBytes,128);assert.equal(r.request.budgets.zipBudget.maxEntryBytes,134217728);assert.equal(r.request.budgets.zipBudget.maxMs,120000);
 });
 
 test('resumed execution budget is an independent copy and updates only after verified explicit revision',async()=>{
@@ -116,4 +116,15 @@ test('resumed execution budget is an independent copy and updates only after ver
  return {before,after:flow.inspect(),calls};
  });
  assert.equal(r.before.executionBudget.maxMs,600000);assert.equal(r.after.executionBudget.maxMs,700000);assert.equal(r.calls.includes('run'),false);
+});
+
+test('entire missing ZIP group uses only confirmed defaults and explicit invalid input cannot fall back',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ delete configuration.budgets.zipBudget;flow.configure(configuration);flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);
+ return {request:control.request};
+ });
+ assert.deepEqual(JSON.parse(JSON.stringify(r.request.budgets.zipBudget)),{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:120000});
+ const f=setup(),v=f.run(function(){const result=[];for(const zip of [null,{maxEntryBytes:0},{maxMs:600001},{maxArchiveBytes:134217729},{extra:1}]){
+  const c=copy(configuration);c.budgets.zipBudget=zip;result.push(flow.configure(c));}return {result,calls};});
+ for(const result of v.result)assert.equal(result.code,'REQUEST_INVALID');assert.equal(v.calls.length,0);
 });

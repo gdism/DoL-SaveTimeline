@@ -1,7 +1,7 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
-    const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096 });
+    const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000 });
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
         sourceArchiveSha256 = null, retainedExecutionBudget = null, result = null, controller = null, cancelRequested = false, disposed = false;
@@ -33,7 +33,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const object = v => v && typeof v === 'object' && !Array.isArray(v);
             const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
-                    componentKeys.some(k => !Object.hasOwn(c.budgets, k)) ||
+                    componentKeys.some(k => k !== 'zipBudget' && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
@@ -47,10 +47,13 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!Object.hasOwn(execution, 'maxMs')) execution.maxMs = defaults.executionMaxMs;
             if (!Object.hasOwn(execution, 'maxSteps')) execution.maxSteps = defaults.executionMaxSteps;
             if (!Object.hasOwn(execution, 'idlePollMs')) execution.idlePollMs = defaults.executionIdlePollMs;
+            if (!Object.hasOwn(c.budgets, 'zipBudget')) c.budgets.zipBudget = {};
             if (!object(c.budgets.zipBudget)) issue('REQUEST_INVALID', 'A ZIP parsing budget object is required');
-            if (!Object.hasOwn(c.budgets.zipBudget, 'maxEntries')) c.budgets.zipBudget.maxEntries = defaults.zipMaxEntries;
-            if (!Number.isSafeInteger(c.budgets.zipBudget.maxEntries) || c.budgets.zipBudget.maxEntries < 1 || c.budgets.zipBudget.maxEntries > 4096)
-                issue('REQUEST_INVALID', 'ZIP entry count exceeds supported limits');
+            const zip = c.budgets.zipBudget, zipDefaults = { maxEntries: defaults.zipMaxEntries, maxArchiveBytes: defaults.zipMaxArchiveBytes, maxEntryBytes: defaults.zipMaxEntryBytes, maxMs: defaults.zipMaxMs };
+            if (Object.keys(zip).some(k => !Object.hasOwn(zipDefaults, k))) issue('REQUEST_INVALID', 'Known ZIP budget fields required');
+            for (const [key, fallback] of Object.entries(zipDefaults)) if (!Object.hasOwn(zip, key)) zip[key] = fallback;
+            for (const [key, max] of Object.entries({ maxEntries: 4096, maxArchiveBytes: 134217728, maxEntryBytes: 134217728, maxMs: 600000 }))
+                if (!Number.isSafeInteger(zip[key]) || zip[key] < 1 || zip[key] > max) issue('REQUEST_INVALID', 'ZIP budget exceeds supported limits');
             if (!Number.isSafeInteger(storage.maxBytes) || storage.maxBytes < 1 || storage.maxBytes > 536870912 ||
                     !Number.isSafeInteger(storage.maxMs) || storage.maxMs < 1 || storage.maxMs > 600000 ||
                     !Number.isSafeInteger(execution.maxMs) || execution.maxMs < 1 || execution.maxMs > 3600000 ||
