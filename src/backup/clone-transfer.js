@@ -1,5 +1,5 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
-function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000 }); }
+function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000, loadedArchiveMaxDepth: 8 }); }
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
     const defaults = cloneTransferDefaults();
@@ -37,6 +37,9 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                     componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
+            if (!Object.hasOwn(c.loadedArchiveBudget, 'maxDepth')) c.loadedArchiveBudget.maxDepth = defaults.loadedArchiveMaxDepth;
+            if (!Number.isSafeInteger(c.loadedArchiveBudget.maxDepth) || c.loadedArchiveBudget.maxDepth < 1 || c.loadedArchiveBudget.maxDepth > 32)
+                issue('REQUEST_INVALID', 'Nested archive depth exceeds supported limits');
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
             if (!Object.hasOwn(c.budgets, 'storageBudget')) c.budgets.storageBudget = {};
             const storage = c.budgets.storageBudget, execution = c.executionBudget;

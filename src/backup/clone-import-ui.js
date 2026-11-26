@@ -61,7 +61,7 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(loaded, 'budgets.loadedSaveBudget.maxBytes', '独立库存档原包累计编码字节（MiB）', 1073741824, MiB, d.loadedSaveMaxBytes);
     field(loaded, 'budgets.loadedSaveBudget.maxMs', '独立库接收耗时（秒）', 300000, 1000, d.loadedSaveMaxMs);
     const nested = group('已载入存档所带原包的逐层核验');
-    field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32);
+    field(nested, 'loadedArchiveBudget.maxDepth', '原包嵌套深度', 32, 1, d.loadedArchiveMaxDepth);
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB);
     field(nested, 'loadedArchiveBudget.maxMs', '嵌套核验累计耗时（秒）', 600000, 1000);
     for (const [key, title, binding] of [['attachmentBudgets', '存档所附完整回溯链', true], ['liveTimelineBudgets', '当前整个回溯库', false]]) {

@@ -151,3 +151,11 @@ test('invalid explicit independent budgets never fall back and missing unrelated
  const e=setup(),r=e.run(function(){const outcomes=[];for(const v of [null,[],{unknown:1},{maxEntries:4097},{maxBytes:1073741825},{maxMs:300001},{maxBytes:0}]){const c=copy(configuration);c.budgets.loadedSaveBudget=v;outcomes.push(flow.configure(c));}const c=copy(configuration);delete c.budgets.liveTimelineBudgets;outcomes.push(flow.configure(c));return {outcomes,calls};});
  for(const v of r.outcomes)assert.equal(v.code,'REQUEST_INVALID');assert.equal(r.calls.length,0);
 });
+
+
+test('confirmed nested depth fills only missing new value, freezes and cannot rewrite an operation',async()=>{
+ const e=setup(),r=await e.run(async function(){delete configuration.loadedArchiveBudget.maxDepth;flow.configure(configuration);configuration.loadedArchiveBudget.maxDepth=16;flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return {request:control.request,again:flow.configure(configuration)};});
+ assert.equal(r.request.loadedArchiveBudget.maxDepth,8);assert.equal(Object.hasOwn(r.request.loadedArchiveBudget,'maxBytes'),false);assert.equal(Object.hasOwn(r.request.loadedArchiveBudget,'maxMs'),false);assert.equal(r.again.code,'OPERATION_BUSY');
+ const f=setup(),v=await f.run(async function(){configuration.loadedArchiveBudget.maxDepth=16;flow.configure(configuration);flow.select(new Uint8Array([1]),'owned.zip');await flow.prepare(policy);return control.request.loadedArchiveBudget;});assert.equal(v.maxDepth,16);
+});
+test('invalid explicit nested depths never fall back or perform IO',()=>{const e=setup(),r=e.run(function(){const result=[];for(const n of [null,0,33,'8',1.5]){const c=copy(configuration);c.loadedArchiveBudget.maxDepth=n;result.push(flow.configure(c));}return {result,calls};});for(const v of r.result)assert.equal(v.code,'REQUEST_INVALID');assert.equal(r.calls.length,0);});
