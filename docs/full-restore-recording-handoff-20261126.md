@@ -17,3 +17,5 @@
 build/p6-full-restore-handoff-001与game-full-restore-handoff-witness-001三包/真实引擎通过。实际BackupRecovery jobs outcome put期间推进4步：捕获增4、校验增0；回执后根+4步共5条校验。之后再推进4步，新捕获/校验各4，controller为watching。源码/build/ZIP/实际加载identity及全关闭已核对。
 
 完整回归1034/1034通过。旧source002→独立target003实际全量受保护导入/配置与来源回答保持、热冷所选完整槽位恢复均通过：每次4步新增捕获=4、新增校验=4；前次热路径冷读SHA与旧路径保持，原生C不变。最终两份identity（witness/target）核对当前源码/build001/ZIP/实际加载和真实新PID，全部浏览器/服务关闭。仍非第一版/完整E09/31+2/58或所有环境验收。
+
+## 迟到回执报告补充

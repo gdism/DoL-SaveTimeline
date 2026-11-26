@@ -128,9 +128,9 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
                 const observed=applied.value.completeRestoreObservation;
                 const continuation=receipt.ok&&observed?entry.session.settleFullRestore(entry.ticket,true):null;
                 facts.recordingCaptureReady=!!observed&&observed.observers>0&&!observed.problems.length;
-                facts.recordingContinuationReady=facts.recordingCaptureReady&&continuation?.ok===true&&!continuation.value.problems.length;
+                facts.recordingContinuationReady=facts.recordingCaptureReady&&continuation?.ok===true&&continuation.value.accepted>0&&continuation.value.accepted===observed.accepted&&!continuation.value.problems.length;
                 facts.recordingPublicationHeld=!receipt.ok&&facts.recordingCaptureReady;
-                if(observed?.problems.length||continuation&&!continuation.ok||continuation?.value.problems.length)facts.recordingError={code:'COMPLETE_RESTORE_RECORDING_PENDING'};
+                if(observed?.problems.length||continuation&&!continuation.ok||continuation?.value.problems.length||observed?.accepted>0&&receipt.ok&&!facts.recordingContinuationReady)facts.recordingError={code:'COMPLETE_RESTORE_RECORDING_PENDING'};
             }
             // The complete result was verified synchronously, before receipt I/O.
             // Native rendering and player actions remain free to advance it afterwards.
