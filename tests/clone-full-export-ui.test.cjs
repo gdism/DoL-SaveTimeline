@@ -1,0 +1,34 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
+function fixture(){
+ const calls=[],control={},ctx=vm.createContext({host:{JSON,AbortController,crypto:webcrypto},calls,control});
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/backup/clone-export.js','src/backup/clone-full-export-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ vm.runInContext(`var config={budgets:{attachmentBudgets:{explicit:true},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:20000,maxBytes:16777216}},loadedArchiveBudget:{maxDepth:8}};
+ var api={prepareCloneContentExport:async(request,o)=>{calls.push('prepare');control.request=request;control.started?.();if(control.wait)await control.wait;if(control.fail)return failure('MISSING_ITEMS','fixture',{missingItems:[{name:'owned'}]});
+ return ok({handle:'owned-handle',filename:'owned.zip',sha256:'a'.repeat(64),byteCount:100,completion:control.partial?'partial':'complete',manifest:{requestId:request.requestId},cloneContentExport:{selectionForced:true,pendingLogsIncluded:true,completion:'complete',missingItems:[]}});},
+ requestExportDownload:h=>{calls.push('download');if(control.downloadFail)return failure('DOWNLOAD_BLOCKED','fixture');return ok({status:'download-requested',diskConfirmed:false,sha256:'a'.repeat(64)});},releaseExport:h=>{calls.push('release:'+h);return ok({released:true});}};
+ var flow=createCloneFullExportFlow(host,api);`,ctx);
+ return {calls,control,run:s=>vm.runInContext(s,ctx)};
+}
+test('full export freezes parameters; preparation cannot download and success requires independent click',{timeout:5000},async()=>{
+ const e=fixture();const pending=e.run('var p=flow.prepare(config);config.budgets.runtimeLogBudget.maxEntries=1;p');const r=await pending;
+ assert.equal(r.ok,true);assert.equal(e.control.request.runtimeLogBudget.maxEntries,20000);assert.deepEqual(e.calls,['prepare']);
+ assert.equal(e.run('flow.inspect().canDownload'),true);assert.equal(e.run('flow.download()').value.diskConfirmed,false);assert.deepEqual(e.calls,['prepare','download']);
+});
+test('missing or partial result never enables a smaller full download and releases unverified handle',{timeout:5000},async()=>{
+ const e=fixture();e.control.fail=true;assert.equal((await e.run('flow.prepare(config)')).code,'MISSING_ITEMS');assert.equal(e.run('flow.inspect().canDownload'),false);
+ e.control.fail=false;e.control.partial=true;assert.equal((await e.run('flow.prepare(config)')).code,'EXPORT_PREPARATION_UNVERIFIED');assert.deepEqual(e.calls,['prepare','prepare','release:owned-handle']);assert.equal(e.run('flow.download()').ok,false);
+});
+test('late cancelled successful preparation releases once and never initiates download',{timeout:5000},async()=>{
+ const e=fixture();let release,started;e.control.wait=new Promise(r=>release=r);const entered=new Promise(r=>started=r);e.control.started=started;
+ const p=e.run('flow.prepare(config)');await entered;e.run('flow.cancel()');release();const result=await p;
+ assert.equal(result.code,'CANCELLED');assert.deepEqual(e.calls,['prepare','release:owned-handle']);assert.equal(e.run('flow.inspect().canDownload'),false);
+});
+test('blocked download retains prepared handle for manual retry without recollecting',{timeout:5000},async()=>{
+ const e=fixture();await e.run('flow.prepare(config)');e.control.downloadFail=true;assert.equal(e.run('flow.download()').code,'DOWNLOAD_BLOCKED');
+ assert.equal(e.run('flow.inspect().canDownload'),true);e.control.downloadFail=false;assert.equal(e.run('flow.download()').ok,true);assert.deepEqual(e.calls,['prepare','download','download']);
+});
+test('getters do not execute, duplicate prepare is refused and disposal releases a late result',{timeout:5000},async()=>{
+ const e=fixture();const bad=await e.run('var effects=0;flow.prepare({get budgets(){effects++;return {};}})');assert.equal(bad.ok,false);assert.equal(e.run('effects'),0);assert.deepEqual(e.calls,[]);
+ let release,started;e.control.wait=new Promise(r=>release=r);const entered=new Promise(r=>started=r);e.control.started=started;
+ const p=e.run('flow.prepare(config)');await entered;assert.equal((await e.run('flow.prepare(config)')).code,'OPERATION_BUSY');e.run('flow.dispose()');release();assert.equal((await p).code,'CANCELLED');assert.deepEqual(e.calls,['prepare','release:owned-handle']);
+});

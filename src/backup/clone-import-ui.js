@@ -29,14 +29,15 @@ function createCloneFileReader(host, flow, limit, changed) {
     function cancel() { revision++; reading = false; result = null; if (!flow.inspect().active && !flow.inspect().operationId) flow.select(null); notify(); }
     return { select, inspect, cancel, dispose() { disposed = true; revision++; reading = false; } };
 }
-function createCloneImportParameterForm(host, parent) {
+function createCloneImportParameterForm(host, parent, exportMode = false) {
     const doc = host.document, d = cloneTransferDefaults(), fields = [], MiB = 1048576;
     const el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
-    const root = el('details', undefined, parent); el('summary', '本次导入预算', root);
+    const root = el('details', undefined, parent); el('summary', exportMode ? '本次全量导出处理预算' : '本次导入预算', root);
     el('p', '已确认默认值已填写；其他项尚无正式默认，请为本次操作填写。字节预算不等于实际内存；超限明确报告未完成，不截断或删除。这里不会修改持久设置。', root);
     function group(title) { const box = el('details', undefined, root); el('summary', title, box); return box; }
     function field(p, path, title, max, scale = 1, value) {
         const label = el('label', title, p), n = el('input', undefined, label);
+        if (exportMode && (path === 'maxFileBytes' || path.startsWith('executionBudget.') || path.startsWith('budgets.storageBudget.'))) label.hidden = true;
         n.type = 'number'; n.min = String(1 / scale); n.max = String(max / scale); n.step = 'any'; n.value = value === undefined ? '' : String(value / scale);
         n.dataset.cloneBudget = path; n.dataset.cloneBudgetScale = String(scale); if (value === undefined) n.placeholder = '本次填写，无正式默认';
         const f = { n, path: path.split('.'), title, max, scale }; fields.push(f); return f;
