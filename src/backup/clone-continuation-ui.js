@@ -1,0 +1,70 @@
+// A readonly lookup is separate from explicit continuation of a durable clone operation.
+function installCloneContinuationUI(host, api, parent) {
+    const doc = host.document;
+    if (!doc?.createElement || !parent || typeof api.createCloneTransfer !== 'function') return { dispose() {} };
+    const cleanup = [], flow = api.createCloneTransfer();
+    let disposed = false, busy = false, localError = null;
+    const element = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
+    function listen(n, event, fn) { n.addEventListener(event, fn); cleanup.push(() => n.removeEventListener(event, fn)); }
+    function button(text, p, id, fn) { const n = element('button', text, p); n.id = 'ab2-clone-' + id; n.type = 'button'; listen(n, 'click', fn); return n; }
+    const root = element('section', undefined, parent);
+    const toggle = button('接续全量导入', root, 'open', () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); render(); identifier.focus(); });
+    const panel = element('div', undefined, root); panel.id = 'ab2-clone-panel'; panel.hidden = true;
+    toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
+    element('p', '输入此前导入结果中的操作编号，查看本浏览器保存的导入记录。查看不会开始恢复；来源包、恢复前保护和原回执继续保留。', panel);
+    const label = element('label', '导入操作编号', panel), identifier = element('input', undefined, label);
+    identifier.id = 'ab2-clone-operation'; identifier.type = 'text'; identifier.maxLength = 36; identifier.autocomplete = 'off';
+    const lookup = button('查看导入记录', panel, 'lookup', () => { void perform(() => flow.resume(identifier.value.trim())); });
+    const identity = element('p', undefined, panel); identity.id = 'ab2-clone-identity';
+    const ackLabel = element('label', undefined, panel), ack = element('input', undefined, ackLabel);
+    ack.id = 'ab2-clone-confirm'; ack.type = 'checkbox';
+    element('span', '我确认继续此导入：核验并接收来源内容、恢复尚未应用的当前进度和配置。已确认应用的旧进度不会重放；原生存档槽不改写，mod不会自动安装。', ackLabel);
+    const apply = button('确认继续导入', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
+    const reprepare = button('重新准备尚未应用的当前进度', panel, 'reprepare', () => { if (flow.inspect().canReprepare) void perform(() => flow.reprepare()); });
+    element('p', '重新准备会保存新的恢复前副本，不会开始应用。已应用或结果不确定时会拒绝；准备成功后仍需再次确认。', panel);
+    const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; flow.cancel(); render(); });
+    const close = button('关闭', panel, 'close', hide);
+    const message = element('p', undefined, panel); message.id = 'ab2-clone-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+    function hide() {
+        ack.checked = false;
+        if (busy || flow.inspect().active) { flow.cancel(); render(); return; }
+        panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus();
+    }
+    function describe(r) { return (r?.code || 'UNKNOWN') + (r?.details?.reason ? '：' + r.details.reason : ''); }
+    async function perform(fn) {
+        if (disposed || busy) return;
+        busy = true; ack.checked = false; localError = null; render();
+        try { const r = await fn(); if (!r?.ok) localError = describe(r); }
+        catch (e) { localError = '操作结果未确认：' + String(e?.message || e); }
+        finally { busy = false; render(); }
+    }
+    function render() {
+        if (disposed) return;
+        const s = flow.inspect(), active = busy || s.active, r = s.result, facts = r?.ok ? r.value || {} : r?.details || {};
+        panel.dataset.phase = s.phase; panel.dataset.operationId = s.operationId || '';
+        panel.dataset.resultCode = r?.code || ''; panel.dataset.active = String(active);
+        panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true);
+        panel.dataset.continuityPublished = String(facts.continuityPublished === true);
+        panel.dataset.fullClone = 'false';
+        identifier.disabled = active || !!s.operationId; lookup.disabled = active || !!s.operationId || !identifier.value.trim();
+        ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked;
+        reprepare.disabled = active || !s.canReprepare; cancel.disabled = !active; close.disabled = false;
+        identity.textContent = s.operationId ? '操作编号：' + s.operationId + '；保护副本编号：' + (s.protectionId || '尚未取得') : '';
+        if (active) message.textContent = s.cancelRequested ? '已请求取消，正在等待真实结果；可能已有部分内容生效。' :
+            s.phase === 'inspecting' ? '正在读取已有记录，尚未执行恢复。' : '正在核验或接续导入，请等待结果。';
+        else if (localError) message.textContent = '未完成：' + localError + '。保留原数据、保护包和回执；检查原因后手动操作。';
+        else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装；完整跨设备克隆验收仍未完成。' +
+            (facts.needsFirstExportInquiry ? '来源缺首载询问记录，仍需按规则重新询问；本入口未自动导出。' : '') +
+            (s.cancelRequested ? '取消请求到达时操作已完成，以此真实结果为准。' : '');
+        else if (s.operationId) message.textContent = s.result?.value?.historicalReceiptOnly || s.result?.value?.head ?
+            '已读取历史回执；它不证明当前内容仍相同。勾选确认并继续后才会重新核验和执行。' :
+            '操作记录已保留。确认继续会重新核验；重新准备本身不会恢复。';
+        else message.textContent = '请输入已有导入的操作编号。本入口不读取新文件，也不会自动恢复。';
+    }
+    listen(identifier, 'input', () => { localError = null; ack.checked = false; render(); });
+    listen(ack, 'change', render);
+    listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); hide(); } });
+    const unsubscribe = flow.subscribe(render);
+    render();
+    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+}

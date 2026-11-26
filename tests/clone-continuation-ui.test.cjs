@@ -1,0 +1,59 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
+class Node {
+ constructor(tag,doc){this.tagName=tag;this.doc=doc;this.children=[];this.listeners={};this.dataset={};this.value='';this.checked=false;this.disabled=false;this.hidden=false;this.textContent='';}
+ appendChild(n){this.children.push(n);n.parent=this;return n;} setAttribute(k,v){this[k]=v;}
+ addEventListener(k,f){(this.listeners[k]??=[]).push(f);} removeEventListener(k,f){this.listeners[k]=(this.listeners[k]||[]).filter(x=>x!==f);}
+ dispatch(k,event={}){for(const f of this.listeners[k]||[])f({preventDefault(){},stopPropagation(){},...event});}
+ click(){if(!this.disabled)this.dispatch('click');} focus(){this.doc.activeElement=this;}
+ remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);}
+}
+function fixture(){
+ const doc={createElement(tag){return new Node(tag,this);},getElementById(id){const find=n=>n.id===id?n:n.children.map(find).find(Boolean);return find(this.body);}};doc.body=new Node('body',doc);
+ const control={},calls=[],host={document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},ctx=vm.createContext({host,control,calls});
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/clone-transfer.js','src/backup/clone-continuation-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ vm.runInContext(`
+ var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222';
+ var api={createCloneTransfer:()=>createCloneTransferFlow(host,api,()=>false),
+ inspectCloneWorkflow:async key=>{calls.push('inspect');if(control.lookupWait)await control.lookupWait;if(control.missing)return failure('CLONE_WORKFLOW_NOT_FOUND','fixture');return ok({head:{operationId:key,request:{protectionId:protection},sourceArchiveSha256:'a'.repeat(64)}});},
+ runCloneWorkflow:async(key,o)=>{calls.push('apply');control.entered?.();if(control.applyWait)await control.applyWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{reason:'Owned failure'});return ok({operationId:key,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,fullClone:false});},
+ reprepareCloneWorkflowCurrent:async key=>{calls.push('reprepare');return ok({operationId:key,newCurrentPreparationVerified:true,stateApplied:false});}};
+ var ui=installCloneContinuationUI(host,api,host.document.body);
+ `,ctx);
+ const by=id=>doc.getElementById('ab2-clone-'+id),flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+ async function lookup(){by('open').click();by('operation').value='11111111-1111-4111-8111-111111111111';by('operation').dispatch('input');by('lookup').click();await flush();}
+ function confirm(){by('confirm').checked=true;by('confirm').dispatch('change');}
+ return {doc,by,flush,lookup,confirm,calls,control,run:s=>vm.runInContext(s,ctx)};
+}
+test('mount and opening are inert; lookup only inspects and requires fresh confirmation',async()=>{
+ const e=fixture();assert.equal(e.by('panel').hidden,true);assert.deepEqual(e.calls,[]);e.by('open').click();assert.deepEqual(e.calls,[]);
+ await e.lookup();assert.deepEqual(e.calls,['inspect']);assert.equal(e.by('apply').disabled,true);
+ e.by('apply').click();assert.deepEqual(e.calls,['inspect']);e.confirm();e.by('apply').click();e.by('apply').click();await e.flush();
+ assert.deepEqual(e.calls,['inspect','apply']);assert.equal(e.by('panel').dataset.phase,'complete');assert.equal(e.by('panel').dataset.fullClone,'false');
+ assert.ok(e.by('message').textContent.includes('原生槽位未改写'));
+});
+test('close/reopen retains operation but removes consent; reprepare cannot apply',async()=>{
+ const e=fixture();await e.lookup();e.confirm();e.by('close').click();assert.equal(e.by('panel').hidden,true);e.by('open').click();
+ assert.equal(e.by('apply').disabled,true);assert.ok(e.by('panel').dataset.operationId);e.by('reprepare').click();await e.flush();
+ assert.deepEqual(e.calls,['inspect','reprepare']);assert.equal(e.by('apply').disabled,true);assert.equal(e.by('panel').dataset.phase,'ready');
+});
+test('participant failure retains identity and manual retry requires renewed consent',async()=>{
+ const e=fixture();await e.lookup();e.control.fail=true;e.confirm();e.by('apply').click();await e.flush();
+ assert.equal(e.by('panel').dataset.phase,'pending');assert.ok(e.by('message').textContent.includes('RECOVERY_PENDING'));assert.equal(e.by('apply').disabled,true);
+ e.control.fail=false;e.confirm();e.by('apply').click();await e.flush();assert.deepEqual(e.calls,['inspect','apply','apply']);assert.equal(e.by('panel').dataset.phase,'complete');
+});
+test('closing an in-flight application requests cancellation and retains late real success',async()=>{
+ const e=fixture();await e.lookup();let release,entered;
+ e.control.applyWait=new Promise(r=>release=r);const started=new Promise(r=>entered=r);e.control.entered=entered;
+ e.confirm();e.by('apply').click();await started;e.by('close').click();
+ assert.equal(e.by('panel').hidden,false);assert.ok(e.by('message').textContent.includes('已请求取消'));
+ release();await e.flush();assert.equal(e.by('panel').dataset.phase,'complete');assert.ok(e.by('message').textContent.includes('真实结果'));
+});
+test('invalid or missing lookup cannot apply and missing records do not strand the identifier',async()=>{
+ const e=fixture();e.by('open').click();e.by('operation').value='<unsafe>';e.by('operation').dispatch('input');e.by('lookup').click();await e.flush();
+ assert.deepEqual(e.calls,[]);assert.ok(e.by('message').textContent.includes('REQUEST_INVALID'));
+ e.control.missing=true;await e.lookup();assert.equal(e.by('operation').disabled,false);assert.equal(e.by('apply').disabled,true);assert.equal(e.by('panel').dataset.operationId,'');
+});
+test('dispose removes listeners and late lookup cannot remount or apply',async()=>{
+ const e=fixture();let release;e.control.lookupWait=new Promise(r=>release=r);e.by('open').click();e.by('operation').value='11111111-1111-4111-8111-111111111111';e.by('operation').dispatch('input');e.by('lookup').click();
+ e.run('ui.dispose()');release();await e.flush();assert.equal(e.by('panel'),undefined);assert.deepEqual(e.calls,['inspect']);
+});
