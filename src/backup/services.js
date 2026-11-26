@@ -18,7 +18,8 @@ function createBackupServices(host, mode) {
     function autoLogs(){return automaticLogs||(automaticLogs=createAutomaticRuntimeLogging(host,logs,'backup'));}
     function logs(){return diagnostics||(diagnostics=createRuntimeDiagnostics(host,diagnosticFacts,undefined,'backup'));}
     const audit=createBackupOperationAudit(host,(kind,details)=>{if(diagnostics)diagnostics.record(kind,details);});
-    const exports=new Map(),controllers=new Set(),maxExports=4;
+    const exports=new Map(),controllers=new Set(),maxExports=4,firstExportListeners=new Set();
+    function firstExportChanged(r){if(r?.ok&&!disposed)for(const f of firstExportListeners)try{f();}catch(_){}return r;}
     function repo(){
         if(!repository)repository=createBackupRepository(host,createBackupStore(host),mode==='combined'?'required-unavailable':'absent');
         return repository;
@@ -121,7 +122,9 @@ function createBackupServices(host, mode) {
         read:(backupId,options)=>controlled('read-implicit',options,signal=>repo().read(backupId,{signal:signal})),
         readFirstExport:options=>controlled('read-first-export',options,signal=>firstExport().read({signal:signal})),
         replaceFirstExport:(record,expected,options)=>controlled('replace-first-export',options,signal=>firstExport().replace(record,expected,{signal,check:options?.check})),
-        recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})),
+        recordFirstExport:(record,options)=>controlled('record-first-export',options,signal=>firstExport().remember(record,{signal:signal})).then(firstExportChanged),
+        notifyFirstExportState:firstExportChanged,
+        subscribeFirstExportState:listener=>{if(disposed||typeof listener!=='function')return ()=>{};firstExportListeners.add(listener);return ()=>firstExportListeners.delete(listener);},
         listHistorical:(query,options)=>controlled('list-historical-metadata',options,signal=>repo().list(query,{strictIndex:true,signal:signal})),
         list:query=>disposed?Promise.resolve(unavailable('list-implicit')):repo().list(query),
         query:(request,options)=>controlled('query-implicit',options,signal=>repo().query(request,{signal:signal})),
@@ -156,7 +159,7 @@ function createBackupServices(host, mode) {
         }),
         auditCloneOperation:(operation,action)=>audit.run(operation,action),
         prepare:prepare,download:download,release:release,
-        dispose:function(){disposed=true;runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
+        dispose:function(){disposed=true;firstExportListeners.clear();runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}
     };
     const audited=['importRuntimeLogs','importNormalLibrary','importNormalRecord','importStoredAttachment','applyRuntimeLoggingConfiguration','readRuntimeConfiguration','saveRuntimeConfiguration','save','completeAttachment','read','readFirstExport','recordFirstExport','query','pin','remove','removeBatch','collectMods','verifyTimelineAttachment','verifyLiveTimeline','readStoredAttachment','inspectFull','prepareFull','prepare'];
     for(const name of audited){const action=core[name];core[name]=(...args)=>audit.run(name,()=>action(...args));}

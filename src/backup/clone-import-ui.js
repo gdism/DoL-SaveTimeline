@@ -105,7 +105,8 @@ function installCloneImportUI(host, api, parent) {
     const root = el('section', undefined, parent);
     function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
     function button(text, p, id, fn) { const n = el('button', text, p); n.type = 'button'; n.id = 'ab2-import-' + id; listen(n, 'click', fn); return n; }
-    const toggle = button('导入全量 ZIP', root, 'open', () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent); render(); file.focus(); });
+    const toggle = button('导入全量 ZIP', root, 'open', open);
+    function open() { if (disposed) return; panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent); render(); file.focus(); }
     const panel = el('div', undefined, root); panel.id = 'ab2-import-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
     el('p', '先选择来源包并校验、保存目标完整保护；确认后才接收来源内容和恢复当前进度。存档进入独立“已载入存档”库，原生槽位不覆盖，mod不自动安装。', panel);
     const file = el('input', undefined, el('label', '选择全量ZIP', panel)); file.type = 'file'; file.accept = '.zip,application/zip'; file.id = 'ab2-import-file';
@@ -162,5 +163,5 @@ function installCloneImportUI(host, api, parent) {
     for (const n of [extras, collision, ack]) listen(n, 'change', () => { if (n !== ack) ack.checked = false; render(); });
     listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
     render();
-    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { open, dispose() { if (disposed) return; disposed = true; unsubscribe(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }

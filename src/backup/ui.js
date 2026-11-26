@@ -3,7 +3,7 @@ function installBackupUI(host, api) {
     if (!doc?.createElement) return { dispose: function () {} };
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative;
-    let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport;
+    let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry;
     let inventory = [], notices = [];
     function element(tag, text, parent) {
         const node = doc.createElement(tag); if (text !== undefined) node.textContent = text;
@@ -247,8 +247,9 @@ function installBackupUI(host, api) {
         cloneContinuation = installCloneContinuationUI(host, api, root);
         cloneImport = installCloneImportUI(host, api, root);
         cloneFullExport = installCloneFullExportUI(host, api, root);
+        firstExportInquiry = installFirstExportUI(host, api, doc.body, { export: () => cloneFullExport.open(true), import: () => cloneImport.open() });
     }
     mount();
     if (host.jQuery) { const target = host.jQuery(doc), event = ':storyready.ab2BackupUI'; target.on(event, mount); cleanup.push(() => target.off(event, mount)); }
-    return { dispose: function () { disposed = true; ++generation; controller?.abort(); manager?.dispose(); nativeRestore?.dispose(); cloneContinuation?.dispose(); cloneImport?.dispose(); cloneFullExport?.dispose(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
+    return { dispose: function () { disposed = true; ++generation; controller?.abort(); manager?.dispose(); nativeRestore?.dispose(); cloneContinuation?.dispose(); cloneImport?.dispose(); cloneFullExport?.dispose(); firstExportInquiry?.dispose(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
 }

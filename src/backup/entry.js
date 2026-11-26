@@ -66,6 +66,7 @@ function createBackupModule(adapter, services, host, options) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
         readFirstExportRecord: function (options) { return services.readFirstExport(options); },
+        subscribeFirstExportState: listener => services.subscribeFirstExportState(listener),
         recordFirstExportOutcome: function (record, options) { return services.recordFirstExport(record, options); },
         verifyLiveTimelineArchive:(wire,budget,options)=>services.verifyLiveTimeline(wire,budget,options),
         captureConnectedRuntimeConfiguration:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','runtime-configuration-bridge')):createRuntimeConfigurationBridge(host||{}).client.captureRuntimeConfiguration(options),
@@ -86,7 +87,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareCloneWorkflow:(request,options)=>workflow().prepare(request,options),
         reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>workflow().reprepare(id,options)),
         reviseCloneWorkflowExecutionBudget:(id,budget,options)=>services.auditCloneOperation('reviseCloneWorkflowExecutionBudget',()=>workflow().revise(id,budget,options)),
-        runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',()=>workflow().run(id,options)),
+        runCloneWorkflow:(id,options)=>services.auditCloneOperation('runCloneWorkflow',async()=>{const r=await workflow().run(id,options);if(r?.ok&&r.value?.phase==='state-verified'&&r.value.coreParticipantsVerified===true&&r.value.continuityPublished===true)services.notifyFirstExportState?.(r);return r;}),
         inspectCloneWorkflow:id=>workflow().inspect(id),
         prepareCloneSessionApplication:(id,budgets,options)=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).prepare(id,budgets,options),
         inspectCloneSessionApplication:id=>(cloneSessionPlan||(cloneSessionPlan=createCloneSessionPlan(host||{},api,()=>disposed))).inspect(id),
