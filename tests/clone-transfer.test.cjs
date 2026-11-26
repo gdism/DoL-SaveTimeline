@@ -107,3 +107,13 @@ test('ZIP entry default freezes into the new workflow without supplying missing 
  assert.equal(r.request.budgets.zipBudget.maxEntries,4096);assert.equal(r.request.executionBudget.idlePollMs,100);
  assert.equal(r.request.budgets.zipBudget.maxArchiveBytes,128);assert.equal(Object.hasOwn(r.request.budgets.zipBudget,'maxEntryBytes'),false);
 });
+
+test('resumed execution budget is an independent copy and updates only after verified explicit revision',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ api.inspectCloneWorkflow=async id=>ok({head:{operationId:id,request:{protectionId:protection,executionBudget:{maxSteps:200,maxMs:600000,idlePollMs:100}},sourceArchiveSha256:'a'.repeat(64)}});
+ await flow.resume(workflow);const viewed=flow.inspect();viewed.executionBudget.maxMs=1;
+ const before=flow.inspect();await flow.reviseExecutionBudget({maxSteps:201,maxMs:700000,idlePollMs:100});
+ return {before,after:flow.inspect(),calls};
+ });
+ assert.equal(r.before.executionBudget.maxMs,600000);assert.equal(r.after.executionBudget.maxMs,700000);assert.equal(r.calls.includes('run'),false);
+});

@@ -4,7 +4,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
     const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096 });
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
-        sourceArchiveSha256 = null, result = null, controller = null, cancelRequested = false, disposed = false;
+        sourceArchiveSha256 = null, retainedExecutionBudget = null, result = null, controller = null, cancelRequested = false, disposed = false;
     const gone = () => disposed || ownerDisposed?.();
     function issue(code, reason) { throw Object.assign(Error(reason), { code }); }
     function value(r) { if (!r?.ok) throw Object.assign(Error(r?.details?.reason || 'Clone participant failed'), { code: r?.code || 'CLONE_TRANSFER_FAILED', response: r }); return r.value; }
@@ -14,7 +14,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             selection: selected ? { name: selected.name, byteCount: selected.bytes.length } : null,
             configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? defaults.maxFileBytes,
             protectionStorageBudget: configuration ? data.nativeData(configuration.budgets.storageBudget) : null,
-            executionBudget: configuration ? data.nativeData(configuration.executionBudget) : null,
+            executionBudget: configuration ? data.nativeData(configuration.executionBudget) : retainedExecutionBudget ? data.nativeData(retainedExecutionBudget) : null,
             canPrepare: !gone() && !active && !!configuration && !!selected && !operationId,
             canApply: !gone() && !active && !!operationId && ['ready', 'pending'].includes(phase),
             canReprepare: !gone() && !active && !!operationId && phase === 'pending',
@@ -111,7 +111,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const r = await api.inspectCloneWorkflow(id), h = value(r).head; check();
             if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
             operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
-            selected = null; configuration = null; phase = 'pending'; result = r;
+            selected = null; configuration = null; retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
             return ok({ operationId, protectionId, sourceArchiveSha256, historicalReceiptOnly: true, stateApplied: false, fullClone: false });
         } catch (e) { result = failed(e, 'resume-clone-transfer'); phase = 'error'; return result; }
         finally { controller = null; notify(); }
@@ -143,6 +143,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                     !v.executionBudget || !['maxSteps', 'maxMs', 'idlePollMs'].every(k => v.executionBudget[k] === budget[k]))
                 issue('CLONE_PARTICIPANT_UNVERIFIED', 'Budget revision receipt differs');
             if (configuration) configuration.executionBudget = data.nativeData(v.executionBudget);
+            retainedExecutionBudget = data.nativeData(v.executionBudget);
             result = r; phase = 'pending'; return r;
         } catch (e) { result = e.response || failure('RECOVERY_PENDING', 'revise-clone-transfer-budget', { reason: e.message, operationId, stateApplied: false }); phase = 'pending'; return result; }
         finally { controller = null; notify(); }

@@ -3,7 +3,7 @@ function installCloneContinuationUI(host, api, parent) {
     const doc = host.document;
     if (!doc?.createElement || !parent || typeof api.createCloneTransfer !== 'function') return { dispose() {} };
     const cleanup = [], flow = api.createCloneTransfer();
-    let disposed = false, busy = false, localError = null;
+    let disposed = false, busy = false, localError = null, displayedBudget = null;
     const element = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
     function listen(n, event, fn) { n.addEventListener(event, fn); cleanup.push(() => n.removeEventListener(event, fn)); }
     function button(text, p, id, fn) { const n = element('button', text, p); n.id = 'ab2-clone-' + id; n.type = 'button'; listen(n, 'click', fn); return n; }
@@ -22,6 +22,20 @@ function installCloneContinuationUI(host, api, parent) {
     const apply = button('确认继续导入', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
     const reprepare = button('重新准备尚未应用的当前进度', panel, 'reprepare', () => { if (flow.inspect().canReprepare) void perform(() => flow.reprepare()); });
     element('p', '重新准备会保存新的恢复前副本，不会开始应用。已应用或结果不确定时会拒绝；准备成功后仍需再次确认。', panel);
+    const budgetBox = element('details', undefined, panel); element('summary', '调整本次执行预算', budgetBox);
+    element('p', '只修改此操作的执行限制，不改变来源、保护包、历史记录或其他组件预算，也不会自动继续。保存后须重新确认。', budgetBox);
+    function budgetField(label, name, max) {
+        const n = element('input', undefined, element('label', label, budgetBox)); n.id = 'ab2-clone-budget-' + name;
+        n.type = 'number'; n.min = '1'; n.max = String(max); n.step = '1'; return n;
+    }
+    const steps = budgetField('协调步骤上限（不是游戏步数，1—8192）', 'steps', 8192);
+    const milliseconds = budgetField('整次执行耗时上限（毫秒，最多3600000；600000为10分钟）', 'ms', 3600000);
+    const idle = budgetField('游戏忙后重查间隔（毫秒，1—60000）', 'idle', 60000);
+    const revise = button('只保存执行预算', budgetBox, 'budget-save', () => {
+        const fields = [steps, milliseconds, idle], values = fields.map(n => /^[1-9][0-9]*$/.test(n.value.trim()) ? Number(n.value) : NaN);
+        if (!values.every((v, i) => Number.isSafeInteger(v) && v <= Number(fields[i].max))) { localError = 'REQUEST_INVALID：请填写范围内的正整数执行预算'; ack.checked = false; render(); return; }
+        void perform(() => flow.reviseExecutionBudget({ maxSteps: values[0], maxMs: values[1], idlePollMs: values[2] }));
+    });
     const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; flow.cancel(); render(); });
     const close = button('关闭', panel, 'close', hide);
     const message = element('p', undefined, panel); message.id = 'ab2-clone-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
@@ -46,6 +60,11 @@ function installCloneContinuationUI(host, api, parent) {
         panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true);
         panel.dataset.continuityPublished = String(facts.continuityPublished === true);
         panel.dataset.fullClone = 'false';
+        const b = s.executionBudget, key = b ? [b.maxSteps, b.maxMs, b.idlePollMs].join(':') : null;
+        if (key && key !== displayedBudget) { [steps.value, milliseconds.value, idle.value] = [b.maxSteps, b.maxMs, b.idlePollMs].map(String); displayedBudget = key; }
+        const canRevise = !!s.operationId && ['ready', 'pending'].includes(s.phase);
+        for (const n of [steps, milliseconds, idle]) n.disabled = active || !canRevise;
+        revise.disabled = active || !canRevise;
         identifier.disabled = active || !!s.operationId; lookup.disabled = active || !!s.operationId || !identifier.value.trim();
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked;
         reprepare.disabled = active || !s.canReprepare; cancel.disabled = !active; close.disabled = false;
@@ -56,6 +75,7 @@ function installCloneContinuationUI(host, api, parent) {
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装；完整跨设备克隆验收仍未完成。' +
             (facts.needsFirstExportInquiry ? '来源缺首载询问记录，仍需按规则重新询问；本入口未自动导出。' : '') +
             (s.cancelRequested ? '取消请求到达时操作已完成，以此真实结果为准。' : '');
+        else if (r?.ok && facts.executionBudget) message.textContent = '执行预算已保存并核验，尚未继续恢复。请重新确认后手动继续。';
         else if (s.operationId) message.textContent = s.result?.value?.historicalReceiptOnly || s.result?.value?.head ?
             '已读取历史回执；它不证明当前内容仍相同。勾选确认并继续后才会重新核验和执行。' :
             '操作记录已保留。确认继续会重新核验；重新准备本身不会恢复。';
@@ -63,6 +83,7 @@ function installCloneContinuationUI(host, api, parent) {
     }
     listen(identifier, 'input', () => { localError = null; ack.checked = false; render(); });
     listen(ack, 'change', render);
+    for (const n of [steps, milliseconds, idle]) listen(n, 'input', () => { ack.checked = false; localError = null; render(); });
     listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); hide(); } });
     const unsubscribe = flow.subscribe(render);
     render();

@@ -14,8 +14,9 @@ function fixture(){
  vm.runInContext(`
  var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222';
  var api={createCloneTransfer:()=>createCloneTransferFlow(host,api,()=>false),
- inspectCloneWorkflow:async key=>{calls.push('inspect');if(control.lookupWait)await control.lookupWait;if(control.missing)return failure('CLONE_WORKFLOW_NOT_FOUND','fixture');return ok({head:{operationId:key,request:{protectionId:protection},sourceArchiveSha256:'a'.repeat(64)}});},
+ inspectCloneWorkflow:async key=>{calls.push('inspect');if(control.lookupWait)await control.lookupWait;if(control.missing)return failure('CLONE_WORKFLOW_NOT_FOUND','fixture');return ok({head:{operationId:key,request:{protectionId:protection,executionBudget:{maxSteps:200,maxMs:600000,idlePollMs:100}},sourceArchiveSha256:'a'.repeat(64)}});},
  runCloneWorkflow:async(key,o)=>{calls.push('apply');control.entered?.();if(control.applyWait)await control.applyWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{reason:'Owned failure'});return ok({operationId:key,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,fullClone:false});},
+ reviseCloneWorkflowExecutionBudget:async(key,b)=>{calls.push('revise');control.budget={...b};if(control.reviseFail)return failure('QUOTA_EXCEEDED','fixture');return ok({operationId:key,executionBudget:b,stateApplied:false,settingsApplied:false,executionBudgetRevised:true});},
  reprepareCloneWorkflowCurrent:async key=>{calls.push('reprepare');return ok({operationId:key,newCurrentPreparationVerified:true,stateApplied:false});}};
  var ui=installCloneContinuationUI(host,api,host.document.body);
  `,ctx);
@@ -56,4 +57,17 @@ test('invalid or missing lookup cannot apply and missing records do not strand t
 test('dispose removes listeners and late lookup cannot remount or apply',async()=>{
  const e=fixture();let release;e.control.lookupWait=new Promise(r=>release=r);e.by('open').click();e.by('operation').value='11111111-1111-4111-8111-111111111111';e.by('operation').dispatch('input');e.by('lookup').click();
  e.run('ui.dispose()');release();await e.flush();assert.equal(e.by('panel'),undefined);assert.deepEqual(e.calls,['inspect']);
+});
+
+test('budget editor loads actual resumed values and saving clears consent without running',async()=>{
+ const e=fixture();await e.lookup();assert.equal(e.by('budget-steps').value,'200');assert.equal(e.by('budget-ms').value,'600000');assert.equal(e.by('budget-idle').value,'100');
+ e.confirm();e.by('budget-ms').value='700000';e.by('budget-ms').dispatch('input');assert.equal(e.by('apply').disabled,true);
+ e.by('budget-save').click();await e.flush();assert.deepEqual(e.calls,['inspect','revise']);assert.equal(e.control.budget.maxMs,700000);
+ assert.equal(e.by('budget-ms').value,'700000');assert.equal(e.by('apply').disabled,true);
+ e.confirm();e.by('apply').click();await e.flush();assert.deepEqual(e.calls,['inspect','revise','apply']);
+});
+test('invalid budget does no IO and failed save cannot claim success or trigger recovery',async()=>{
+ const e=fixture();await e.lookup();e.by('budget-steps').value='0';e.by('budget-save').click();await e.flush();assert.deepEqual(e.calls,['inspect']);assert.ok(e.by('message').textContent.includes('REQUEST_INVALID'));
+ e.by('budget-steps').value='201';e.control.reviseFail=true;e.by('budget-save').click();await e.flush();
+ assert.deepEqual(e.calls,['inspect','revise']);assert.ok(e.by('message').textContent.includes('QUOTA_EXCEEDED'));assert.equal(e.by('apply').disabled,true);
 });
