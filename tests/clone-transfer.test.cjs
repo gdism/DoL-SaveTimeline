@@ -71,3 +71,26 @@ test('transfer budget revision requires an existing operation and never starts c
  const e=setup(),r=await e.run(async function(){const absent=await flow.reviseExecutionBudget({maxSteps:10,maxMs:700000,idlePollMs:1});configured();await flow.prepare(policy);control.fail=true;await flow.apply();const before=applications,revised=await flow.reviseExecutionBudget({maxSteps:10,maxMs:700000,idlePollMs:1});return {absent,revised,before,applications,state:flow.inspect(),calls};});
  assert.equal(r.absent.code,'OPERATION_BUSY');assert.equal(r.revised.ok,true);assert.equal(r.before,r.applications);assert.equal(r.state.phase,'pending');assert.equal(r.state.executionBudget.maxMs,700000);assert.equal(r.calls.at(-1),'revise-budget');
 });
+
+
+test('confirmed 200 stage default fills only missing new request and never rewrites frozen operation',async()=>{
+ const e=setup(),r=await e.run(async function(){
+ delete configuration.executionBudget.maxSteps;delete configuration.executionBudget.maxMs;
+ const configured=flow.configure(configuration),before=flow.inspect();
+ configuration.executionBudget.maxSteps=400;flow.select(new Uint8Array([1]),'owned.zip');
+ await flow.prepare(policy);
+ const rejected=flow.configure({...configuration,executionBudget:{maxSteps:500,maxMs:700000,idlePollMs:10}});
+ return {configured,before,request:control.request,rejected,state:flow.inspect()};
+ });
+ assert.equal(r.configured.ok,true);assert.equal(r.before.executionBudget.maxSteps,200);
+ assert.equal(r.before.executionBudget.maxMs,600000);assert.equal(r.request.executionBudget.maxSteps,200);
+ assert.equal(r.rejected.code,'OPERATION_BUSY');assert.equal(r.state.executionBudget.maxSteps,200);
+});
+test('stage default does not supply unconfirmed poll cadence or bypass explicit invalid value',()=>{
+ const e=setup(),r=e.run(function(){
+ const missing=copy(configuration);delete missing.executionBudget.maxSteps;delete missing.executionBudget.idlePollMs;
+ const absent=flow.configure(missing),bad=flow.configure({...configuration,executionBudget:{maxSteps:0,maxMs:600000,idlePollMs:10}});
+ return {absent,bad,calls};
+ });
+ assert.equal(r.absent.code,'REQUEST_INVALID');assert.equal(r.bad.code,'REQUEST_INVALID');assert.equal(r.calls.length,0);
+});

@@ -1,7 +1,7 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
-    const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000 });
+    const defaults = Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200 });
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
         sourceArchiveSha256 = null, result = null, controller = null, cancelRequested = false, disposed = false;
@@ -45,6 +45,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!Object.hasOwn(storage, 'maxBytes')) storage.maxBytes = defaults.protectionMaxBytes;
             if (!Object.hasOwn(storage, 'maxMs')) storage.maxMs = defaults.protectionMaxMs;
             if (!Object.hasOwn(execution, 'maxMs')) execution.maxMs = defaults.executionMaxMs;
+            if (!Object.hasOwn(execution, 'maxSteps')) execution.maxSteps = defaults.executionMaxSteps;
             if (!Number.isSafeInteger(storage.maxBytes) || storage.maxBytes < 1 || storage.maxBytes > 536870912 ||
                     !Number.isSafeInteger(storage.maxMs) || storage.maxMs < 1 || storage.maxMs > 600000 ||
                     !Number.isSafeInteger(execution.maxMs) || execution.maxMs < 1 || execution.maxMs > 3600000 ||
