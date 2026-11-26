@@ -1,5 +1,5 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
-function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000, loadedArchiveMaxDepth: 8 }); }
+function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000, loadedArchiveMaxDepth: 8, loadedArchiveMaxBytes: 268435456, loadedArchiveMaxMs: 120000 }); }
 function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
     const defaults = cloneTransferDefaults();
@@ -28,18 +28,21 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
         try {
             if (gone()) issue('MODULE_DISPOSED', 'Clone transfer owner disposed');
             if (controller || operationId) issue('OPERATION_BUSY', 'Existing transfer must retain its frozen request');
-            const c = data.nativeData(input), required = ['budgets', 'loadedArchiveBudget', 'executionBudget'];
-            if (!c || required.some(k => !Object.hasOwn(c, k)) || Object.keys(c).some(k => !required.includes(k) && k !== 'maxFileBytes'))
+            const c = data.nativeData(input), required = ['budgets', 'executionBudget'];
+            if (!c || required.some(k => !Object.hasOwn(c, k)) || Object.keys(c).some(k => !required.includes(k) && !['maxFileBytes', 'loadedArchiveBudget'].includes(k)))
                 issue('REQUEST_INVALID', 'Explicit component, nested and execution budgets required');
             const object = v => v && typeof v === 'object' && !Array.isArray(v);
+            if (!Object.hasOwn(c, 'loadedArchiveBudget')) c.loadedArchiveBudget = {};
             const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
                     componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
-            if (!Object.hasOwn(c.loadedArchiveBudget, 'maxDepth')) c.loadedArchiveBudget.maxDepth = defaults.loadedArchiveMaxDepth;
-            if (!Number.isSafeInteger(c.loadedArchiveBudget.maxDepth) || c.loadedArchiveBudget.maxDepth < 1 || c.loadedArchiveBudget.maxDepth > 32)
-                issue('REQUEST_INVALID', 'Nested archive depth exceeds supported limits');
+            const nested = c.loadedArchiveBudget, nestedDefaults = { maxDepth: defaults.loadedArchiveMaxDepth, maxBytes: defaults.loadedArchiveMaxBytes, maxMs: defaults.loadedArchiveMaxMs };
+            if (Object.keys(nested).some(k => !Object.hasOwn(nestedDefaults, k))) issue('REQUEST_INVALID', 'Known nested archive budget fields required');
+            for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;
+            for (const [key, max] of Object.entries({ maxDepth: 32, maxBytes: 1073741824, maxMs: 600000 }))
+                if (!Number.isSafeInteger(nested[key]) || nested[key] < 1 || nested[key] > max) issue('REQUEST_INVALID', 'Nested archive budget exceeds supported limits');
             if (!Object.hasOwn(c, 'maxFileBytes')) c.maxFileBytes = defaults.maxFileBytes;
             if (!Object.hasOwn(c.budgets, 'storageBudget')) c.budgets.storageBudget = {};
             const storage = c.budgets.storageBudget, execution = c.executionBudget;

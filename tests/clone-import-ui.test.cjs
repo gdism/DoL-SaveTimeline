@@ -27,7 +27,7 @@ test('new file UI is inert and unknown budget values remain blank until explicit
  const a=e.fields();assert.ok(a.length>40);assert.ok(a.some(n=>n.value===''));assert.deepEqual(e.calls,[]);
  assert.equal(a.find(n=>n.dataset.cloneBudget==='executionBudget.maxSteps').value,'200');
  assert.equal(a.find(n=>n.dataset.cloneBudget==='budgets.runtimeLogBudget.maxBytes').value,'16');
- assert.equal(a.find(n=>n.dataset.cloneBudget==='loadedArchiveBudget.maxDepth').value,'8');assert.equal(a.find(n=>n.dataset.cloneBudget==='loadedArchiveBudget.maxMs').value,'');
+ assert.equal(a.find(n=>n.dataset.cloneBudget==='loadedArchiveBudget.maxDepth').value,'8');assert.equal(a.find(n=>n.dataset.cloneBudget==='loadedArchiveBudget.maxMs').value,'120');assert.equal(a.find(n=>n.dataset.cloneBudget==='loadedArchiveBudget.maxBytes').value,'256');
  assert.equal(a.find(n=>n.dataset.cloneBudget==='budgets.loadedSaveBudget.maxEntries').value,'4096');assert.equal(a.find(n=>n.dataset.cloneBudget==='budgets.loadedSaveBudget.maxBytes').value,'256');assert.equal(a.find(n=>n.dataset.cloneBudget==='budgets.loadedSaveBudget.maxMs').value,'120');
  await e.selected();e.by('extras').value='keep';e.by('extras').dispatch('change');e.by('collision').checked=true;e.by('collision').dispatch('change');
  e.by('prepare').click();await e.settled();assert.deepEqual(e.calls,[]);assert.ok(e.by('message').textContent.includes('请填写'));
