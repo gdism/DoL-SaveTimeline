@@ -28,10 +28,11 @@ function createLoadedSlotStore(host) {
         }); } finally { db.close(); }
     }
     const read = (id, signal, check) => transaction('readonly', signal, check, t => t.then(t.store.get(id), r => t.done(r || null)));
-    const replace = (row, expected, signal, check) => transaction('readwrite', signal, check, t => t.then(t.store.get(row.slotId), old => {
+    const replace = (row, expected, signal, check) => withLoadedLibraryAccess(host,'shared',signal,check,async()=>{
+        await verifyLoadedSlotOrigins(host,[row],signal,check);return transaction('readwrite', signal, check, t => t.then(t.store.get(row.slotId), old => {
         if ((old?.recordSha256 ?? null) !== expected) throw error('TARGET_CHANGED', 'Editable slot changed before commit');
         check?.(); t.store.put(row); t.done({ committed: true });
-    }));
+    }));});
     const snapshot = (budget, signal, check) => transaction('readonly', signal, check, t => {
         const rows = []; let total = 0;
         t.then(t.store.openCursor(), c => { if (!c) { t.done(rows); return; }
@@ -40,7 +41,8 @@ function createLoadedSlotStore(host) {
             rows.push(c.value); c.continue();
         });
     });
-    const importSet = (rows, signal, check) => transaction('readwrite', signal, check, t => {
+    const importSet = (rows, signal, check) => withLoadedLibraryAccess(host,'shared',signal,check,async()=>{
+        await verifyLoadedSlotOrigins(host,rows,signal,check);return transaction('readwrite', signal, check, t => {
         const add = []; let index = 0;
         function next() { if (index === rows.length) { check?.(); for (const row of add) { check?.(); t.store.add(row); } t.done({ added: add.length }); return; }
             const row = rows[index++]; t.then(t.store.get(row.slotId), old => {
@@ -48,12 +50,12 @@ function createLoadedSlotStore(host) {
                 if (!old) add.push(row); next();
             });
         } next();
-    });
+    });});
     // CAS the complete batch before publishing any row. Deterministic tombstones are retry receipts.
     const deactivateExactBatch = (changes,signal,check,verifyOnly=false) => {
         if(!Array.isArray(changes)||changes.length>4096||new Set(changes.map(c=>c.expected?.slotId)).size!==changes.length||changes.some(c=>!c.expected||!c.replacement||c.expected.slotId!==c.replacement.slotId||c.replacement.status!=='deleted'||c.replacement.nativeText!==null||c.replacement.session!==null))throw error('REQUEST_INVALID','Bound exact rows and inactive replacements required');
         if(!changes.length)return Promise.resolve({changed:0,alreadyInactive:0,atomic:true});
-        return transaction(verifyOnly?'readonly':'readwrite',signal,check,t=>{
+        return withLoadedLibraryAccess(host,'shared',signal,check,()=>transaction(verifyOnly?'readonly':'readwrite',signal,check,t=>{
             const pending=[];let index=0,alreadyInactive=0;
             function next(){if(index===changes.length){check?.();for(const row of pending){check?.();t.store.put(row);}t.done({changed:pending.length,alreadyInactive,atomic:true});return;}
                 const item=changes[index++];t.then(t.store.get(item.expected.slotId),actual=>{
@@ -62,7 +64,7 @@ function createLoadedSlotStore(host) {
                     else throw error('TARGET_CHANGED','Protected extra slot changed, disappeared or was recreated; batch unchanged');next();
                 });
             }next();
-        });
+        }));
     };
     return Object.freeze({ read, replace, snapshot, importSet, deactivateExactBatch });
 }

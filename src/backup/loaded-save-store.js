@@ -25,7 +25,7 @@ function createLoadedSaveStore(host){
             }catch(e){abort(e);}
         });}finally{db.close();}
     }
-    function importSet(sourceArchives,entries,signal,check){return transaction('readwrite',signal,check,t=>{
+    function importSet(sourceArchives,entries,signal,check){return withLoadedLibraryAccess(host,'shared',signal,check,()=>transaction('readwrite',signal,check,t=>{
         const archives=t.tx.objectStore('archives'),store=t.tx.objectStore('entries'),known=new Set(),newArchives=[],newEntries=[];let n=0;
         function scanArchives(){
             if(n===sourceArchives.length){n=0;scanEntries();return;}
@@ -45,10 +45,13 @@ function createLoadedSaveStore(host){
                 if(!old)newEntries.push(row);scanEntries();
             });
         }scanArchives();
-    });}
+    }));}
     function importBundle(archive,entries,signal,check){return importSet([archive],entries,signal,check);}
     function read(id,signal,check){return transaction('readonly',signal,check,t=>t.then(t.tx.objectStore('entries').get(id),entry=>{
         if(!entry){t.done(null);return;}t.then(t.tx.objectStore('archives').get(entry.archiveSha256),archive=>t.done({entry,archive}));
+    }));}
+    function readOrigin(id,signal,check){return transaction('readonly',signal,check,t=>t.then(t.tx.objectStore('entries').get(id),entry=>{
+        if(!entry){t.done(null);return;}t.then(t.tx.objectStore('archives').getKey(entry.archiveSha256),key=>t.done({entry,archivePresent:key===entry.archiveSha256}));
     }));}
     function readBundle(archiveSha256,ids,signal,check){return transaction('readonly',signal,check,t=>t.then(t.tx.objectStore('archives').get(archiveSha256),archive=>{
         const entries=[];let n=0;function next(){if(n===ids.length){t.done({archive,entries});return;}t.then(t.tx.objectStore('entries').get(ids[n++]),row=>{entries.push(row);next();});}next();
@@ -73,5 +76,5 @@ function createLoadedSaveStore(host){
             if(entries.length>=budget.maxEntries||total>budget.maxBytes)throw error('LOADED_SAVE_BUDGET_EXCEEDED','Loaded entry snapshot budget exceeded');entries.push(c.value);c.continue();
         });}
     });}
-    return Object.freeze({importBundle,importSet,read,readBundle,list,snapshot});
+    return Object.freeze({importBundle,importSet,read,readOrigin,readBundle,list,snapshot});
 }
