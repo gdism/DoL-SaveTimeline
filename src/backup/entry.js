@@ -1,6 +1,6 @@
 function createBackupModule(adapter, services, host, options) {
     let disposed = false;
-    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow,editableSlots;
+    let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,cloneLoadedExtras,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow,editableSlots;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
     let operations,recoveryService;
@@ -105,6 +105,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
         readCloneImportProtection:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).read(operationId,budgets,options),
         inspectCloneTargetExtras:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).inventory(operationId,budgets,options),
+        removeCloneLoadedSlotExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneLoadedSlotExtras',()=>(cloneLoadedExtras||(cloneLoadedExtras=createCloneLoadedSlotExtras(host||{},api,()=>disposed))).run(operationId,selection,budgets,options)),
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },

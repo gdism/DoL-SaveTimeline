@@ -49,5 +49,20 @@ function createLoadedSlotStore(host) {
             });
         } next();
     });
-    return Object.freeze({ read, replace, snapshot, importSet });
+    // CAS the complete batch before publishing any row. Deterministic tombstones are retry receipts.
+    const deactivateExactBatch = (changes,signal,check,verifyOnly=false) => {
+        if(!Array.isArray(changes)||changes.length>4096||new Set(changes.map(c=>c.expected?.slotId)).size!==changes.length||changes.some(c=>!c.expected||!c.replacement||c.expected.slotId!==c.replacement.slotId||c.replacement.status!=='deleted'||c.replacement.nativeText!==null||c.replacement.session!==null))throw error('REQUEST_INVALID','Bound exact rows and inactive replacements required');
+        if(!changes.length)return Promise.resolve({changed:0,alreadyInactive:0,atomic:true});
+        return transaction(verifyOnly?'readonly':'readwrite',signal,check,t=>{
+            const pending=[];let index=0,alreadyInactive=0;
+            function next(){if(index===changes.length){check?.();for(const row of pending){check?.();t.store.put(row);}t.done({changed:pending.length,alreadyInactive,atomic:true});return;}
+                const item=changes[index++];t.then(t.store.get(item.expected.slotId),actual=>{
+                    if(data.stringify(actual)===data.stringify(item.replacement))alreadyInactive++;
+                    else if(!verifyOnly&&data.stringify(actual)===data.stringify(item.expected))pending.push(item.replacement);
+                    else throw error('TARGET_CHANGED','Protected extra slot changed, disappeared or was recreated; batch unchanged');next();
+                });
+            }next();
+        });
+    };
+    return Object.freeze({ read, replace, snapshot, importSet, deactivateExactBatch });
 }
