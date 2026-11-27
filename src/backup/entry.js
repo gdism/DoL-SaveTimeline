@@ -104,6 +104,7 @@ function createBackupModule(adapter, services, host, options) {
         inspectCloneDataImport:id=>(cloneDataImport||(cloneDataImport=createCloneDataImport(host||{},api,cloneRewindProvider,()=>disposed))).inspect(id),
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
         readCloneImportProtection:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).read(operationId,budgets,options),
+        inspectCloneTargetExtras:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).inventory(operationId,budgets,options),
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
