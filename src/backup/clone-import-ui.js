@@ -68,7 +68,7 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB, d.loadedArchiveMaxBytes);
     field(nested, 'loadedArchiveBudget.maxMs', '嵌套核验累计耗时（秒）', 600000, 1000, d.loadedArchiveMaxMs);
     for (const [key, title, binding] of [['attachmentBudgets', '存档所附完整回溯链', true], ['liveTimelineBudgets', '当前整个回溯库', false]]) {
-        const box = group(title), prefix = 'budgets.' + key + '.', snapshotDefaults=binding?attachmentSnapshotDefaults():{}, auditDefaults=binding?attachmentAuditDefaults():{};
+        const box = group(title), prefix = 'budgets.' + key + '.', snapshotDefaults=binding?attachmentSnapshotDefaults():{}, auditDefaults=binding?attachmentAuditDefaults():{}, compressionDefaults=binding?attachmentCompressionDefaults():{};
         field(box, prefix + 'snapshot.maxRecords', '冻结清单记录数', 1000000,1,snapshotDefaults.maxRecords);
         field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB,snapshotDefaults.maxTableEncodedBytes);
         field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000,snapshotDefaults.maxMs);
@@ -78,9 +78,9 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
         field(box, prefix + 'audit.maxReads', '完整链审核读取次数', 1000000, 1, auditDefaults.maxReads);
         field(box, prefix + 'audit.maxPayloadBytes', '完整链审核累计正文（MiB）', 1073741824, MiB, auditDefaults.maxPayloadBytes);
         field(box, prefix + 'audit.maxMs', '完整链审核耗时（秒）', 600000, 1000, auditDefaults.maxMs);
-        field(box, prefix + 'compression.maxExpandedBytes', '解压后内容字节（MiB）', 1073741824, MiB);
-        field(box, prefix + 'compression.maxCompressedBytes', '压缩内容字节（MiB）', 1073741824, MiB);
-        field(box, prefix + 'compression.maxMs', '链压缩或解压耗时（秒）', 600000, 1000);
+        field(box, prefix + 'compression.maxExpandedBytes', '解压后内容字节（MiB）', 1073741824, MiB, compressionDefaults.maxExpandedBytes);
+        field(box, prefix + 'compression.maxCompressedBytes', '压缩内容字节（MiB）', 1073741824, MiB, compressionDefaults.maxCompressedBytes);
+        field(box, prefix + 'compression.maxMs', '链压缩或解压耗时（秒）', 600000, 1000, compressionDefaults.maxMs);
         if (binding) {
             field(box, prefix + 'binding.maxNormalChars', '关联正常存档文本字符数', 8388608);
             field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824);

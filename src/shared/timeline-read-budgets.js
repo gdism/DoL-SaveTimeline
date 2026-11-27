@@ -34,3 +34,13 @@ function copyAttachmentAuditBudget(input){
  const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(defaults,k)||d[k].get||d[k].set))throw Object.assign(Error('Known attachment audit fields required'),{code:'REQUEST_INVALID'});
  return copyReconstructionBudget(Object.fromEntries(Object.keys(defaults).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]])));
 }
+
+function copyAttachmentFiniteBudget(input,defaults,limits){
+ const bad=()=>{throw Object.assign(Error('Known finite attachment budget required'),{code:'REQUEST_INVALID'});};
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))bad();
+ const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(limits,k)||d[k].get||d[k].set))bad();
+ const b=Object.fromEntries(Object.keys(limits).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]]));
+ if(Object.entries(limits).some(([k,max])=>!Number.isSafeInteger(b[k])||b[k]<1||b[k]>max))bad();return b;
+}
+function attachmentCompressionDefaults(){return Object.freeze({maxExpandedBytes:268435456,maxCompressedBytes:268435456,maxMs:120000});}
+function copyAttachmentCompressionBudget(input){return copyAttachmentFiniteBudget(input,attachmentCompressionDefaults(),{maxExpandedBytes:1073741824,maxCompressedBytes:1073741824,maxMs:600000});}
