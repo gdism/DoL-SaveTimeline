@@ -33,7 +33,7 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     const doc = host.document, d = cloneTransferDefaults(), fields = [], MiB = 1048576;
     const el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
     const root = el('details', undefined, parent); el('summary', exportMode ? '本次全量导出处理预算' : '本次导入预算', root);
-    el('p', '已确认默认值已填写；其他项尚无正式默认，请为本次操作填写。字节预算不等于实际内存；超限明确报告未完成，不截断或删除。这里不会修改持久设置。', root);
+    el('p', '已填写可修改的处理预算；确认适合本次操作后可直接使用。字节预算不等于实际内存；超限明确报告未完成，不截断或删除。这里不会修改持久设置。', root);
     function group(title) { const box = el('details', undefined, root); el('summary', title, box); return box; }
     function field(p, path, title, max, scale = 1, value) {
         const label = el('label', title, p), n = el('input', undefined, label);
@@ -68,13 +68,13 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
     field(nested, 'loadedArchiveBudget.maxBytes', '嵌套核验累计ZIP字节（MiB）', 1073741824, MiB, d.loadedArchiveMaxBytes);
     field(nested, 'loadedArchiveBudget.maxMs', '嵌套核验累计耗时（秒）', 600000, 1000, d.loadedArchiveMaxMs);
     for (const [key, title, binding] of [['attachmentBudgets', '存档所附完整回溯链', true], ['liveTimelineBudgets', '当前整个回溯库', false]]) {
-        const box = group(title), prefix = 'budgets.' + key + '.', snapshotDefaults=binding?attachmentSnapshotDefaults():{}, auditDefaults=binding?attachmentAuditDefaults():{}, compressionDefaults=binding?attachmentCompressionDefaults():{};
+        const box = group(title), prefix = 'budgets.' + key + '.', liveDefaults=liveTimelineOperationDefaults(), snapshotDefaults=binding?attachmentSnapshotDefaults():liveDefaults.snapshot, auditDefaults=binding?attachmentAuditDefaults():liveDefaults.audit, compressionDefaults=binding?attachmentCompressionDefaults():liveDefaults.compression;
         field(box, prefix + 'snapshot.maxRecords', '冻结清单记录数', 1000000,1,snapshotDefaults.maxRecords);
         field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB,snapshotDefaults.maxTableEncodedBytes);
         field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000,snapshotDefaults.maxMs);
-        field(box, prefix + 'frontier.maxQueues', '待写队列数', 100000, 1, binding?attachmentFrontierDefaults().maxQueues:undefined);
-        field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000, 1, binding?attachmentFrontierDefaults().maxPendingNodes:undefined);
-        field(box, prefix + 'frontier.maxMs', '待写记录截止核验耗时（秒）', 600000, 1000, binding?attachmentFrontierDefaults().maxMs:undefined);
+        field(box, prefix + 'frontier.maxQueues', '待写队列数', 100000, 1, binding?attachmentFrontierDefaults().maxQueues:liveDefaults.frontier.maxQueues);
+        field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000, 1, binding?attachmentFrontierDefaults().maxPendingNodes:liveDefaults.frontier.maxPendingNodes);
+        field(box, prefix + 'frontier.maxMs', '待写记录截止核验耗时（秒）', 600000, 1000, binding?attachmentFrontierDefaults().maxMs:liveDefaults.frontier.maxMs);
         field(box, prefix + 'audit.maxReads', '完整链审核读取次数', 1000000, 1, auditDefaults.maxReads);
         field(box, prefix + 'audit.maxPayloadBytes', '完整链审核累计正文（MiB）', 1073741824, MiB, auditDefaults.maxPayloadBytes);
         field(box, prefix + 'audit.maxMs', '完整链审核耗时（秒）', 600000, 1000, auditDefaults.maxMs);
@@ -87,8 +87,8 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
             field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824,1,d.maxChainChars);
             field(box, prefix + 'binding.maxMs', '主体与附件绑定核验耗时（秒）', 600000, 1000,d.maxMs);
         }
-        field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824,1,binding?attachmentEnvelopeDefaults().maxChars:undefined);
-        field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000,binding?attachmentEnvelopeDefaults().maxMs:undefined);
+        field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824,1,binding?attachmentEnvelopeDefaults().maxChars:liveDefaults.envelope.maxChars);
+        field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000,binding?attachmentEnvelopeDefaults().maxMs:liveDefaults.envelope.maxMs);
     }
     function number(f) {
         const text = f.n.value.trim(), value = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(text) ? Number(text) * f.scale : NaN;
@@ -160,7 +160,7 @@ function installCloneImportUI(host, api, parent) {
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装，完整克隆验收仍未完成。' + (facts.needsFirstExportInquiry ? '来源缺首载记录，仍需按规则询问；本入口未自动导出。' : '') + (s.cancelRequested ? '取消到达时已完成，以真实结果为准。' : '');
         else if (s.phase === 'ready') message.textContent = '来源已校验，目标完整保护已保存，尚未恢复。请核对后单独勾选确认。';
         else if (s.operationId) message.textContent = '操作未完成，数据、保护包和回执保留；可明确重试，或用“接续全量导入”按编号检查与调整执行预算。';
-        else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；填写本次预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
+        else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；核对处理预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
     }
     flow = api.createCloneTransfer(); reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
     listen(file, 'change', () => { ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });

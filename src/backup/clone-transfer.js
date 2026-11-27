@@ -36,10 +36,10 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!Object.hasOwn(c, 'loadedArchiveBudget')) c.loadedArchiveBudget = {};
             const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
-                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget', 'attachmentBudgets'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             c.budgets.attachmentBudgets=copyAttachmentBudgets(c.budgets.attachmentBudgets);
+            c.budgets.liveTimelineBudgets=copyLiveTimelineOperationBudgets(c.budgets.liveTimelineBudgets);
             const nested = c.loadedArchiveBudget, nestedDefaults = { maxDepth: defaults.loadedArchiveMaxDepth, maxBytes: defaults.loadedArchiveMaxBytes, maxMs: defaults.loadedArchiveMaxMs };
             if (Object.keys(nested).some(k => !Object.hasOwn(nestedDefaults, k))) issue('REQUEST_INVALID', 'Known nested archive budget fields required');
             for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;

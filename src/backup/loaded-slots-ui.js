@@ -25,7 +25,7 @@ function installLoadedSlotsUI(host,api,fallback){
  el('h2','已载入存档',panel);el('p','存档使用独立库，原生槽位不覆盖。列表为元数据观察，读档时完整核验并先保护当前进度。删除清空独立槽位，来源ZIP继续保留；完整原生页面其余功能仍待接入。',panel);
  const budgetParent=el('div',undefined,panel),title=el('input',undefined,el('label','保存说明（最多256字符）',panel));title.id='ab2-loaded-title';title.maxLength=256;
  const controls=el('div',undefined,panel),button=(text,id,parent,fn)=>{const n=el('button',text,parent);n.type='button';n.id='ab2-loaded-'+id;if(/^(save|load|delete)-/.test(id))n.onclick=fn;else on(n,'click',fn);return n;};
- const message=el('p','请核对处理预算后刷新列表；未确认的预算需为本次填写。',panel);message.id='ab2-loaded-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+ const message=el('p','请核对可修改的处理预算后刷新列表。',panel);message.id='ab2-loaded-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const list=el('div',undefined,panel);list.id='ab2-loaded-list';const confirmBox=el('section',undefined,panel),prompt=el('p',undefined,confirmBox),ack=el('input',undefined,el('label','我已核对以上操作并确认',confirmBox));ack.type='checkbox';ack.id='ab2-loaded-confirm';confirmBox.hidden=true;
  const describe=r=>r?.ok?'操作完成':(r?.code||'OPERATION_FAILED')+(r?.details?.reason?'：'+r.details.reason:'');
  const allowed=()=>{try{return !!host.Config?.saves&&(typeof host.Config.saves.isAllowed!=='function'||!!host.Config.saves.isAllowed());}catch(_){return false;}};

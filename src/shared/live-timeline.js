@@ -5,6 +5,21 @@ function copyLiveTimelineBudgets(input){
  function finite(v,spec){const x=Object.getOwnPropertyDescriptors(v||{}),names=Object.keys(spec);if(Reflect.ownKeys(x).length!==names.length||names.some(k=>!x[k]||x[k].get||x[k].set||!Number.isSafeInteger(x[k].value)||x[k].value<1||x[k].value>spec[k]))bad();return Object.fromEntries(names.map(k=>[k,x[k].value]));}
  return {snapshot:copyTimelineSnapshotBudget(d.snapshot.value),frontier:copyTimelineRecordingFrontierBudget(d.frontier.value),audit:copyReconstructionBudget(d.audit.value),compression:finite(d.compression.value,{maxExpandedBytes:1073741824,maxCompressedBytes:1073741824,maxMs:600000}),envelope:finite(d.envelope.value,{maxChars:1073741824,maxMs:600000})};
 }
+// Independent defaults for new clone operations only; direct library readers stay explicit.
+function liveTimelineOperationDefaults(){return {
+ snapshot:{maxRecords:100000,maxTableEncodedBytes:268435456,maxMs:120000},
+ frontier:{maxQueues:1000,maxPendingNodes:10000,maxMs:120000},
+ audit:{maxReads:200000,maxPayloadBytes:268435456,maxMs:120000},
+ compression:{maxExpandedBytes:268435456,maxCompressedBytes:268435456,maxMs:120000},
+ envelope:{maxChars:536870912,maxMs:300000}
+};}
+function copyLiveTimelineOperationBudgets(input){
+ const defaults=liveTimelineOperationDefaults(),bad=()=>{throw Object.assign(Error('Known new-operation live-library budgets required'),{code:'REQUEST_INVALID'});};
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))bad();
+ const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(defaults,k)||d[k].get||d[k].set))bad();
+ const result={};for(const [group,fallback]of Object.entries(defaults)){const value=d[group]?.value;if(value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)))bad();const fields=Object.getOwnPropertyDescriptors(value||{});if(Reflect.ownKeys(fields).some(k=>!Object.hasOwn(fallback,k)||fields[k].get||fields[k].set))bad();result[group]=Object.fromEntries(Object.keys(fallback).map(k=>[k,Object.hasOwn(fields,k)?fields[k].value:fallback[k]]));}
+ return copyLiveTimelineBudgets(result);
+}
 function createLiveTimelineArchive(host,isDisposed,isRealtimeBusy,provided){
  const data=createDataTools(host.JSON),bytes=createByteTools(host),now=()=>host.performance?.now?.()??Date.now(),hash=s=>bytes.sha256(bytes.bytes(s));let disposed=false,owned=null;
  const issue=(code,reason)=>{throw Object.assign(Error(reason),{code});},fields=(v,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))issue('LIVE_TIMELINE_FORMAT_INVALID','Unknown live-library envelope fields');},environment=()=>({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null});
