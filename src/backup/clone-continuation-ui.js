@@ -36,6 +36,7 @@ function installCloneContinuationUI(host, api, parent) {
         if (!values.every((v, i) => Number.isSafeInteger(v) && v <= Number(fields[i].max))) { localError = 'REQUEST_INVALID：请填写范围内的正整数执行预算'; ack.checked = false; render(); return; }
         void perform(() => flow.reviseExecutionBudget({ maxSteps: values[0], maxMs: values[1], idlePollMs: values[2] }));
     });
+    const admissionEditor = installCloneAdmissionBudgetEditor(host,panel,flow,perform,()=>{ack.checked=false;localError=null;render();});
     const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; flow.cancel(); render(); });
     const close = button('关闭', panel, 'close', hide);
     const message = element('p', undefined, panel); message.id = 'ab2-clone-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
@@ -65,6 +66,7 @@ function installCloneContinuationUI(host, api, parent) {
         const canRevise = !!s.operationId && ['ready', 'pending'].includes(s.phase);
         for (const n of [steps, milliseconds, idle]) n.disabled = active || !canRevise;
         revise.disabled = active || !canRevise;
+        admissionEditor.render(s,active);
         identifier.disabled = active || !!s.operationId; lookup.disabled = active || !!s.operationId || !identifier.value.trim();
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked;
         reprepare.disabled = active || !s.canReprepare; cancel.disabled = !active; close.disabled = false;
@@ -75,6 +77,7 @@ function installCloneContinuationUI(host, api, parent) {
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装；完整跨设备克隆验收仍未完成。' +
             (facts.needsFirstExportInquiry ? '来源缺首载询问记录，仍需按规则重新询问；本入口未自动导出。' : '') +
             (s.cancelRequested ? '取消请求到达时操作已完成，以此真实结果为准。' : '');
+        else if (r?.ok && typeof facts.componentBudgetRevised==='boolean') message.textContent='本组预算已保存并核验，尚未继续恢复。请重新确认后手动继续。';
         else if (r?.ok && facts.executionBudget) message.textContent = '执行预算已保存并核验，尚未继续恢复。请重新确认后手动继续。';
         else if (s.operationId) message.textContent = s.result?.value?.historicalReceiptOnly || s.result?.value?.head ?
             '已读取历史回执；它不证明当前内容仍相同。勾选确认并继续后才会重新核验和执行。' :
@@ -87,5 +90,5 @@ function installCloneContinuationUI(host, api, parent) {
     listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); hide(); } });
     const unsubscribe = flow.subscribe(render);
     render();
-    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); admissionEditor.dispose(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }
