@@ -36,23 +36,10 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!Object.hasOwn(c, 'loadedArchiveBudget')) c.loadedArchiveBudget = {};
             const componentKeys = ['zipBudget', 'attachmentBudgets', 'liveTimelineBudgets', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget'];
             if (!object(c.budgets) || !object(c.loadedArchiveBudget) || !object(c.executionBudget) ||
-                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
+                    componentKeys.some(k => !['zipBudget', 'runtimeLogBudget', 'loadedSaveBudget', 'workingSlotBudget', 'attachmentBudgets'].includes(k) && !Object.hasOwn(c.budgets, k)) ||
                     Object.keys(c.budgets).some(k => !componentKeys.includes(k) && k !== 'storageBudget'))
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
-            if(!object(c.budgets.attachmentBudgets))issue('REQUEST_INVALID','Attachment budgets must be an object');
-            c.budgets.attachmentBudgets.snapshot=copyAttachmentSnapshotBudget(c.budgets.attachmentBudgets.snapshot);
-            c.budgets.attachmentBudgets.audit=copyAttachmentAuditBudget(c.budgets.attachmentBudgets.audit);
-            c.budgets.attachmentBudgets.compression=copyAttachmentCompressionBudget(c.budgets.attachmentBudgets.compression);
-            c.budgets.attachmentBudgets.binding=copyAttachmentBindingBudget(c.budgets.attachmentBudgets.binding);
-            if(!Object.hasOwn(c.budgets.attachmentBudgets,'frontier'))c.budgets.attachmentBudgets.frontier={};
-            const frontier=c.budgets.attachmentBudgets.frontier;
-            if(!object(frontier))issue('REQUEST_INVALID','Attachment frontier must be an object');
-            if(!Object.hasOwn(frontier,'maxQueues'))frontier.maxQueues=attachmentFrontierDefaults().maxQueues;
-            if(!Number.isSafeInteger(frontier.maxQueues)||frontier.maxQueues<1||frontier.maxQueues>100000)issue('REQUEST_INVALID','Attachment queue limit outside finite range');
-            if(!Object.hasOwn(frontier,'maxPendingNodes'))frontier.maxPendingNodes=attachmentFrontierDefaults().maxPendingNodes;
-            if(!Number.isSafeInteger(frontier.maxPendingNodes)||frontier.maxPendingNodes<1||frontier.maxPendingNodes>1000000)issue('REQUEST_INVALID','Attachment pending-node limit outside finite range');
-            if(!Object.hasOwn(frontier,'maxMs'))frontier.maxMs=attachmentFrontierDefaults().maxMs;
-            if(!Number.isSafeInteger(frontier.maxMs)||frontier.maxMs<1||frontier.maxMs>600000)issue('REQUEST_INVALID','Attachment cutoff elapsed limit outside finite range');
+            c.budgets.attachmentBudgets=copyAttachmentBudgets(c.budgets.attachmentBudgets);
             const nested = c.loadedArchiveBudget, nestedDefaults = { maxDepth: defaults.loadedArchiveMaxDepth, maxBytes: defaults.loadedArchiveMaxBytes, maxMs: defaults.loadedArchiveMaxMs };
             if (Object.keys(nested).some(k => !Object.hasOwn(nestedDefaults, k))) issue('REQUEST_INVALID', 'Known nested archive budget fields required');
             for (const [key, fallback] of Object.entries(nestedDefaults)) if (!Object.hasOwn(nested, key)) nested[key] = fallback;

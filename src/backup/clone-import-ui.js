@@ -87,8 +87,8 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
             field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824,1,d.maxChainChars);
             field(box, prefix + 'binding.maxMs', '主体与附件绑定核验耗时（秒）', 600000, 1000,d.maxMs);
         }
-        field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824);
-        field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000);
+        field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824,1,binding?attachmentEnvelopeDefaults().maxChars:undefined);
+        field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000,binding?attachmentEnvelopeDefaults().maxMs:undefined);
     }
     function number(f) {
         const text = f.n.value.trim(), value = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(text) ? Number(text) * f.scale : NaN;

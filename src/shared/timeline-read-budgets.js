@@ -47,3 +47,14 @@ function copyAttachmentCompressionBudget(input){return copyAttachmentFiniteBudge
 
 function attachmentBindingDefaults(){return Object.freeze({maxNormalChars:8388608,maxChainChars:536870912,maxMs:120000});}
 function copyAttachmentBindingBudget(input){return copyAttachmentFiniteBudget(input,attachmentBindingDefaults(),{maxNormalChars:8388608,maxChainChars:1073741824,maxMs:600000});}
+
+// Selected under the user's routine-budget delegation; full-scale costs remain unverified.
+function attachmentEnvelopeDefaults(){return Object.freeze({maxChars:536870912,maxMs:300000});}
+function copyAttachmentEnvelopeBudget(input){return copyAttachmentFiniteBudget(input,attachmentEnvelopeDefaults(),{maxChars:1073741824,maxMs:600000});}
+function copyAttachmentBudgets(input){
+ const copies={snapshot:copyAttachmentSnapshotBudget,frontier:copyAttachmentFrontierBudget,audit:copyAttachmentAuditBudget,compression:copyAttachmentCompressionBudget,binding:copyAttachmentBindingBudget,envelope:copyAttachmentEnvelopeBudget};
+ const invalid=()=>{throw Object.assign(Error('Known attachment budget groups required'),{code:'REQUEST_INVALID'});};
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))invalid();
+ const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(copies,k)||d[k].get||d[k].set))invalid();
+ return Object.fromEntries(Object.entries(copies).map(([k,copy])=>[k,copy(d[k]?.value)]));
+}

@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{timelineFixture}=require('./timeline-fixture.cjs');
 function setup(){const e=timelineFixture();e.evaluate(fs.readFileSync('src/backup/clone-admission-budget.js','utf8'));e.evaluate(fs.readFileSync('src/backup/loaded-slots.js','utf8'));e.evaluate(fs.readFileSync('src/backup/clone-transfer.js','utf8'));e.evaluate(`
 var control={},calls=[],applications=0,sourceHash=null,protection=host.crypto.randomUUID(),workflow=host.crypto.randomUUID(),dead=false;
-var configuration={budgets:{zipBudget:{maxArchiveBytes:128},attachmentBudgets:{explicit:true},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:10,maxBytes:10000},storageBudget:{maxMs:60000},loadedSaveBudget:{maxEntries:10}},loadedArchiveBudget:{maxDepth:8},executionBudget:{maxSteps:10,maxMs:60000,idlePollMs:1}};
+var configuration={budgets:{zipBudget:{maxArchiveBytes:128},attachmentBudgets:{},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:10,maxBytes:10000},storageBudget:{maxMs:60000},loadedSaveBudget:{maxEntries:10}},loadedArchiveBudget:{maxDepth:8},executionBudget:{maxSteps:10,maxMs:60000,idlePollMs:1}};
 var api={
  prepareCloneImportProtection:async(input,selection,b,o)=>{calls.push('protect');control.started?.();sourceHash=selection.archiveSha256;if(control.wait)await control.wait;if(o.signal.aborted)return failure('CANCELLED','fixture');return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:sourceHash,stateApplied:false});},
  prepareCloneWorkflow:async(r,o)=>{calls.push('prepare');control.request=copy(r);return ok({operationId:workflow,phase:'prepared',journalWritten:true,stateApplied:false});},
@@ -58,10 +58,10 @@ test('confirmed defaults fill only new missing protection/file/whole-execution v
  assert.equal(r.before.protectionStorageBudget.maxBytes,536870912);assert.equal(r.before.protectionStorageBudget.maxMs,300000);assert.equal(r.before.executionBudget.maxMs,600000);
  assert.equal(r.request.budgets.storageBudget.maxBytes,536870912);assert.equal(r.request.executionBudget.maxMs,600000);assert.equal(r.request.budgets.loadedSaveBudget.maxEntries,10);
 });
-test('explicit overrides survive and invalid/missing remaining resource budgets fail without IO',async()=>{
+test('explicit overrides survive and invalid remaining resource budgets fail without IO',async()=>{
  const e=setup(),r=await e.run(async function(){const c={...configuration,maxFileBytes:1024,executionBudget:{maxSteps:10,maxMs:5000,idlePollMs:2}};c.budgets.storageBudget={maxBytes:4000000,maxMs:90000};
  const valid=flow.configure(c),state=flow.inspect(),invalid=flow.configure({...c,executionBudget:{...c.executionBudget,maxMs:3600001}});
- const missing=copy(c);delete missing.budgets.attachmentBudgets;const refused=flow.configure(missing);let effects=0;
+ const missing=copy(c);missing.budgets.attachmentBudgets=null;const refused=flow.configure(missing);let effects=0;
  const getter=flow.configure({get budgets(){effects++;return {};}});return {valid,state,invalid,refused,getter,effects,calls};});
  assert.equal(r.valid.ok,true);assert.equal(r.state.maxFileBytes,1024);assert.equal(r.state.protectionStorageBudget.maxBytes,4000000);assert.equal(r.state.protectionStorageBudget.maxMs,90000);assert.equal(r.state.executionBudget.maxMs,5000);
  assert.equal(r.invalid.code,'REQUEST_INVALID');assert.equal(r.refused.code,'REQUEST_INVALID');assert.equal(r.getter.ok,false);assert.equal(r.effects,0);assert.equal(r.calls.length,0);
@@ -190,3 +190,5 @@ test('confirmed attachment audit defaults freeze independently from explicit liv
 test('attachment compression defaults freeze for a new operation without filling live-library compression',async()=>{const e=setup(),r=await e.run(async function(){flow.configure(configuration);configuration.budgets.attachmentBudgets.compression={maxMs:1};return flow.inspect().admissionBudgets.budgets;});assert.equal(r.attachmentBudgets.compression.maxMs,120000);assert.equal(r.attachmentBudgets.compression.maxCompressedBytes,268435456);assert.equal(r.liveTimelineBudgets.compression,undefined);});
 
 test('new attachment binding defaults freeze independently from live-library budgets',async()=>{const e=setup(),r=await e.run(async function(){flow.configure(configuration);configuration.budgets.attachmentBudgets.binding={maxMs:1};return flow.inspect().admissionBudgets.budgets;});assert.equal(r.attachmentBudgets.binding.maxMs,120000);assert.equal(r.attachmentBudgets.binding.maxNormalChars,8388608);assert.equal(r.liveTimelineBudgets.binding,undefined);});
+
+test('new operations can omit all attachment budgets with frozen bounded defaults and strict explicit values',async()=>{const e=setup(),r=await e.run(async function(){delete configuration.budgets.attachmentBudgets;const configured=flow.configure(configuration);configuration.budgets.attachmentBudgets={envelope:{maxMs:1}};const first=flow.inspect();const bad=flow.configure({...configuration,budgets:{...configuration.budgets,attachmentBudgets:{unknown:1}}});return {configured,first,bad};});assert.equal(r.configured.ok,true);assert.equal(r.first.admissionBudgets.budgets.attachmentBudgets.envelope.maxMs,300000);assert.equal(r.first.admissionBudgets.budgets.attachmentBudgets.binding.maxNormalChars,8388608);assert.equal(r.bad.ok,false);});
