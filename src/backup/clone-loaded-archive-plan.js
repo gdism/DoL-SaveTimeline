@@ -76,11 +76,11 @@ function createCloneLoadedArchiveInspection(host, api, isDisposed) {
                 if (p != null && (!p.ok || p.value?.version !== 1 || typeof p.value.realtimeBusy !== 'boolean')) issue('PRIORITY_UNAVAILABLE', 'Known realtime priority required');
                 if (!host.Engine?.isIdle?.() || p?.value.realtimeBusy) issue('OPERATION_BUSY', 'Game and realtime recording have priority');
             };
-            check(); const pb = {...b,loadedLibraryBudgets:b,loadedArchiveBudget:nested}; delete pb.loadedSaveBudget; delete pb.workingSlotBudget;
+            check(); const pb = {...b,loadedLibraryBudgets:data.nativeData(b),loadedArchiveBudget:nested}; delete pb.loadedSaveBudget; delete pb.workingSlotBudget;
             const protectedCopy = value(await api.readCloneImportProtection(id,pb,{signal:options?.signal})); check();
             if (protectedCopy.phase !== 'protection-ready' || protectedCopy.protectionVerified !== true || protectedCopy.operationId !== id) issue('CLONE_PROTECTION_INVALID', 'Verified ready protection required');
             const decode = a => {if (!a?.wire) issue('CLONE_EXTRA_SCOPE_UNDECLARED', 'Verified loaded library required');const v = data.parse(a.wire);data.validateNativeTree(v);if (v.recordSha256 !== a.recordSha256) issue('HASH_MISMATCH', 'Loaded library binding changed');return v;};
-            const read = async raw => {const r = value(await api.inspectFullArchive(raw,b.zipBudget,{signal:options?.signal,attachmentBudgets:b.attachmentBudgets,liveTimelineBudgets:b.liveTimelineBudgets,loadedLibraryBudgets:b,loadedArchiveBudget:nested}));check();if (r.contentVerified !== true) issue('CLONE_PROTECTION_INVALID', 'Content-verified archive required');return r;};
+            const read = async raw => {const r = value(await api.inspectFullArchive(raw,b.zipBudget,{signal:options?.signal,attachmentBudgets:b.attachmentBudgets,liveTimelineBudgets:b.liveTimelineBudgets,loadedLibraryBudgets:data.nativeData(b),loadedArchiveBudget:nested}));check();if (r.contentVerified !== true) issue('CLONE_PROTECTION_INVALID', 'Content-verified archive required');return r;};
             const source = await read(protectedCopy.sourceBytes), target = await read(protectedCopy.protectionBytes), h = protectedCopy.header;
             if (source.sha256 !== h.sourceArchiveSha256 || target.sha256 !== h.protectionArchiveSha256 || source.confirmedCollection?.contentBindingsVerified !== true) issue('CLONE_PROTECTION_INVALID', 'Protected source or target identity differs');
             const sourceLibrary = decode(source.loadedLibrary), targetLibrary = decode(target.loadedLibrary);
