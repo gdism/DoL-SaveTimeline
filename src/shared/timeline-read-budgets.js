@@ -18,11 +18,11 @@ function copyAttachmentSnapshotBudget(input){
  return copyTimelineSnapshotBudget(Object.fromEntries(Object.keys(defaults).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]])));
 }
 
-// Confirmed attachment queue/node limits; elapsed time remains explicit.
-function attachmentFrontierDefaults(){return Object.freeze({maxQueues:1000,maxPendingNodes:10000});}
+// Confirmed attachment cutoff limits; live-library callers remain explicit.
+function attachmentFrontierDefaults(){return Object.freeze({maxQueues:1000,maxPendingNodes:10000,maxMs:120000});}
 function copyAttachmentFrontierBudget(input){
- if(!input||typeof input!=='object'||Array.isArray(input))throw Object.assign(Error('Explicit attachment frontier elapsed budget required'),{code:'REQUEST_INVALID'});
- const d=Object.getOwnPropertyDescriptors(input);
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))throw Object.assign(Error('Finite attachment frontier budget required'),{code:'REQUEST_INVALID'});
+ const d=Object.getOwnPropertyDescriptors(input||{});
  if(Reflect.ownKeys(d).some(k=>!['maxQueues','maxPendingNodes','maxMs'].includes(k)||d[k].get||d[k].set))throw Object.assign(Error('Known attachment frontier fields required'),{code:'REQUEST_INVALID'});
  return copyTimelineRecordingFrontierBudget({...attachmentFrontierDefaults(),...Object.fromEntries(Object.keys(d).map(k=>[k,d[k].value]))});
 }
