@@ -24,10 +24,10 @@ function createCloneLoadedArchiveExtras(host, api, isDisposed, providedStore) {
                 if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');
             };
             check();const pb={...b,loadedLibraryBudgets:data.nativeData(b),loadedArchiveBudget:nested};delete pb.loadedSaveBudget;delete pb.workingSlotBudget;
-            const p=value(await api.readCloneImportProtection(id,pb,{signal:options?.signal}));check();const h=p.header;
+            const p=value(await api.readCloneImportProtection(id,pb,{signal:options?.signal,includeVerifiedArchives:true}));check();const h=p.header;
             if(p.operationId!==id||p.phase!=='protection-ready'||p.protectionVerified!==true||h.recordSha256!==chosen.headerSha256||h.sourceArchiveSha256!==chosen.sourceArchiveSha256)issue('CLONE_PROTECTION_INVALID','Original complete protection or selected source changed');
             const inspect=async raw=>{const a=value(await api.inspectFullArchive(raw,b.zipBudget,{signal:options?.signal,attachmentBudgets:b.attachmentBudgets,liveTimelineBudgets:b.liveTimelineBudgets,loadedLibraryBudgets:data.nativeData(b),loadedArchiveBudget:nested}));check();if(a.contentVerified!==true)issue('CLONE_PROTECTION_INVALID','Content-verified frozen archive required');return a;};
-            const source=await inspect(p.sourceBytes),target=await inspect(p.protectionBytes);
+            const {source,target}=await cloneProtectionArchives(p,inspect,check);
             if(source.sha256!==h.sourceArchiveSha256||target.sha256!==h.protectionArchiveSha256||source.confirmedCollection?.contentBindingsVerified!==true)issue('CLONE_PROTECTION_INVALID','Protected archive identities differ');
             const loaded=a=>{if(!a.loadedLibrary)issue('CLONE_EXTRA_SCOPE_UNDECLARED','Explicit frozen loaded library required');const v=data.parse(a.loadedLibrary.wire);data.validateNativeTree(v);if(v.format!=='ab2-loaded-library-v2'||v.recordSha256!==a.loadedLibrary.recordSha256||!Array.isArray(v.archives)||!Array.isArray(v.entries)||!Array.isArray(v.slots))issue('CLONE_EXTRA_SCOPE_UNDECLARED','Verified v2 editable slot scope required');return v;};
             const s=loaded(source),t=loaded(target),retained=new Set([source.sha256,...s.archives.map(a=>a.archiveSha256)]),selected=new Set(chosen.archiveSha256s);

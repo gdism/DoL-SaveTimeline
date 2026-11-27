@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {timelineFixture}=require('./timeline-fixture.cjs');
-function setup(){const e=timelineFixture();for(const f of ['src/backup/loaded-slots.js','src/shared/live-timeline.js','src/backup/clone-admission-budget.js','src/backup/clone-transfer.js','src/backup/clone-loaded-archive-plan.js'])e.evaluate(fs.readFileSync(f,'utf8'));e.evaluate(`
+function setup(){const e=timelineFixture();for(const f of ['src/backup/clone-protected-archives.js','src/backup/loaded-slots.js','src/shared/live-timeline.js','src/backup/clone-admission-budget.js','src/backup/clone-transfer.js','src/backup/clone-loaded-archive-plan.js'])e.evaluate(fs.readFileSync(f,'utf8'));e.evaluate(`
  var plan=createCloneLoadedArchivePlan(host),planCopy=v=>dataTools.nativeData(v),hashes=['a','b','c','d','e','f'].map(c=>c.repeat(64)),id=host.crypto.randomUUID(),binding={operationId:id,headerSha256:hashes[0],sourceArchiveSha256:'9'.repeat(64),targetArchiveSha256:hashes[2]},budget={maxRecords:100,maxTableEncodedBytes:100000,maxMs:1000},checks=0;
  function lib(){return {format:'ab2-loaded-library-v2',recordSha256:hashes[3],archives:[],entries:[],slots:[]};}
  function bundle(lib,index){const a={archiveSha256:hashes[index],byteCount:3,base64:'AQID'},entry={loadedSaveId:a.archiveSha256+':'+id,entryId:id,archiveSha256:a.archiveSha256,recordSha256:hashes[5]};lib.archives.push(a);lib.entries.push(entry);return entry;}
