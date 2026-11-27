@@ -43,7 +43,7 @@ function createCloneLoadedArchivePlan(host) {
             references.get(archiveId).push({slotId:row.slotId,status:row.status,recordSha256:row.recordSha256});
         }
         for (const [archiveSha256, original] of t.archives) {
-            check(); if (s.archives.has(archiveSha256)) continue;
+            check(); if (s.archives.has(archiveSha256) || archiveSha256 === binding.sourceArchiveSha256) continue;
             const expected = new Map((targetEntries.get(archiveSha256) || []).map(row => [row.loadedSaveId, row]));
             const observed = new Map((currentEntries.get(archiveSha256) || []).map(row => [row.loadedSaveId, row]));
             const actual = c.archives.get(archiveSha256), dependents = references.get(archiveSha256) || [];
