@@ -14,9 +14,10 @@ function installCloneTargetInventoryUI(host,parent,api,flow,perform,clearConsent
   removeAck=el('input',undefined,el('label','我确认只移除保护时点包外的已载入可变槽位正文，保留删除标记和完整后台原件',root));removeAck.type='checkbox';removeAck.id=prefix+'-inventory-remove-confirm';
   removeButton=el('button','仅移除这批额外可变槽位的正文',root);removeButton.type='button';removeButton.id=prefix+'-inventory-remove';removeButton.addEventListener('click',removeClick);removeAck.addEventListener('change',ackChanged);
  }
+ const archiveUI=typeof installCloneLoadedArchiveExtrasUI==='function'?installCloneLoadedArchiveExtrasUI(host,root,api,flow,perform,clearConsent,prefix):{render(){},cancel(){},dispose(){}};
  const key=s=>data.stringify({operationId:s.operationId,protectionId:s.protectionId,sourceArchiveSha256:s.sourceArchiveSha256,admissionBudgets:s.admissionBudgets});
  const valid=s=>!!s.operationId&&!!s.protectionId&&!!s.admissionBudgets?.budgets&&!!s.admissionBudgets?.loadedArchiveBudget;
- function cancel(){controller?.abort();}
+ function cancel(){controller?.abort();archiveUI.cancel();}
  function canRemove(s){const g=preview?.slots;return result?.ok&&!result.removedScope&&s.phase==='complete'&&g?.sourceScope==='declared'&&g.targetScope==='declared'&&g.counts.targetOnly>0&&g.counts.conflict===0;}
  function render(active){if(disposed)return;const s=flow.inspect(),current=key(s);if(context!==null&&context!==current){cancel();result=null;preview=null;context=null;if(removeAck)removeAck.checked=false;}readButton.disabled=active||!!controller||!valid(s);table.hidden=!result?.ok;root.dataset.phase=controller?activity==='remove'?'removing':'reading':result?.ok?'complete':result?'error':'idle';
   if(removeAck){removeAck.disabled=!!active||!!controller||!canRemove(s);removeButton.disabled=removeAck.disabled||!removeAck.checked;}
@@ -25,6 +26,7 @@ function installCloneTargetInventoryUI(host,parent,api,flow,perform,clearConsent
   else if(result?.ok)status.textContent='已核对保护时点共 '+result.rowsChecked+' 行。未声明或仅部分声明的范围不当作空库；原生槽位和日志当前不提供移除。此结果不是当前使用库的实时清单，仍未执行移除。';
   else if(result)status.textContent='未完成：'+result.code+(result.reason?'：'+result.reason:'')+'。保护材料保留，可处理原因后手动重查。';
   else status.textContent=valid(s)?'尚未读取差异；查看后仍需重新勾选恢复确认。':'请先完成保护准备，或按操作编号查看已有导入记录。';
+  archiveUI.render(!!active||!!controller);
  }
  async function read(){let own;try{if(disposed||controller)return failure('OPERATION_BUSY','clone-target-inventory-preview');const s=flow.inspect();if(!valid(s))return failure('CLONE_PROTECTION_INCOMPLETE','clone-target-inventory-preview');context=key(s);result=null;preview=null;activity='read';if(removeAck)removeAck.checked=false;own=controller=new host.AbortController();
    const c=data.nativeData(s.admissionBudgets),budgets={...c.budgets,loadedLibraryBudgets:data.nativeData(c.budgets),loadedArchiveBudget:c.loadedArchiveBudget};delete budgets.loadedSaveBudget;delete budgets.workingSlotBudget;
@@ -48,5 +50,5 @@ function installCloneTargetInventoryUI(host,parent,api,flow,perform,clearConsent
   finally{if(controller===own)controller=null;if(!disposed)render(false);}
  }
  const click=()=>{clearConsent();void perform(read);};readButton.addEventListener('click',click);render(false);
- return {render,cancel,dispose(){disposed=true;cancel();readButton.removeEventListener('click',click);removeButton?.removeEventListener('click',removeClick);removeAck?.removeEventListener('change',ackChanged);root.remove();}};
+ return {render,cancel,dispose(){disposed=true;cancel();readButton.removeEventListener('click',click);removeButton?.removeEventListener('click',removeClick);removeAck?.removeEventListener('change',ackChanged);archiveUI.dispose();root.remove();}};
 }
