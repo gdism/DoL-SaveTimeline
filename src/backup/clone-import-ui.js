@@ -82,9 +82,10 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
         field(box, prefix + 'compression.maxCompressedBytes', '压缩内容字节（MiB）', 1073741824, MiB, compressionDefaults.maxCompressedBytes);
         field(box, prefix + 'compression.maxMs', '链压缩或解压耗时（秒）', 600000, 1000, compressionDefaults.maxMs);
         if (binding) {
-            field(box, prefix + 'binding.maxNormalChars', '关联正常存档文本字符数', 8388608);
-            field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824);
-            field(box, prefix + 'binding.maxMs', '主体与附件绑定核验耗时（秒）', 600000, 1000);
+            const d=attachmentBindingDefaults();
+            field(box, prefix + 'binding.maxNormalChars', '关联正常存档文本字符数', 8388608,1,d.maxNormalChars);
+            field(box, prefix + 'binding.maxChainChars', '关联回溯链文本字符数', 1073741824,1,d.maxChainChars);
+            field(box, prefix + 'binding.maxMs', '主体与附件绑定核验耗时（秒）', 600000, 1000,d.maxMs);
         }
         field(box, prefix + 'envelope.maxChars', '完整链封装文本字符数', 1073741824);
         field(box, prefix + 'envelope.maxMs', '该链或库完整处理耗时（秒）', 600000, 1000);

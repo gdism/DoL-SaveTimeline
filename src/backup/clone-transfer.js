@@ -43,6 +43,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             c.budgets.attachmentBudgets.snapshot=copyAttachmentSnapshotBudget(c.budgets.attachmentBudgets.snapshot);
             c.budgets.attachmentBudgets.audit=copyAttachmentAuditBudget(c.budgets.attachmentBudgets.audit);
             c.budgets.attachmentBudgets.compression=copyAttachmentCompressionBudget(c.budgets.attachmentBudgets.compression);
+            c.budgets.attachmentBudgets.binding=copyAttachmentBindingBudget(c.budgets.attachmentBudgets.binding);
             if(!Object.hasOwn(c.budgets.attachmentBudgets,'frontier'))c.budgets.attachmentBudgets.frontier={};
             const frontier=c.budgets.attachmentBudgets.frontier;
             if(!object(frontier))issue('REQUEST_INVALID','Attachment frontier must be an object');

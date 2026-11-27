@@ -44,3 +44,6 @@ function copyAttachmentFiniteBudget(input,defaults,limits){
 }
 function attachmentCompressionDefaults(){return Object.freeze({maxExpandedBytes:268435456,maxCompressedBytes:268435456,maxMs:120000});}
 function copyAttachmentCompressionBudget(input){return copyAttachmentFiniteBudget(input,attachmentCompressionDefaults(),{maxExpandedBytes:1073741824,maxCompressedBytes:1073741824,maxMs:600000});}
+
+function attachmentBindingDefaults(){return Object.freeze({maxNormalChars:8388608,maxChainChars:536870912,maxMs:120000});}
+function copyAttachmentBindingBudget(input){return copyAttachmentFiniteBudget(input,attachmentBindingDefaults(),{maxNormalChars:8388608,maxChainChars:1073741824,maxMs:600000});}
