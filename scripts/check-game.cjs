@@ -234,10 +234,13 @@ async function check(profile, html) {
         let spawnError;
         browser.on('error', error => {spawnError=error;});
         const active = path.join(browserProfile,'DevToolsActivePort');
-        for(let i=0;i<100 && !fs.existsSync(active) && !spawnError;i++) await pause(100);
-        if(spawnError || !fs.existsSync(active)) throw spawnError || new Error('Owned browser startup failed');
-        const port=fs.readFileSync(active,'utf8').split('\n')[0];
-        if(!/^\d+$/.test(port)) throw new Error('Invalid owned browser endpoint');
+        let port;
+        for(let i=0;i<100 && !spawnError;i++) {
+            try {const candidate=fs.readFileSync(active,'utf8').split('\n')[0];if(/^\d+$/.test(candidate)){port=candidate;break;}if(candidate)throw new Error('Invalid owned browser endpoint');}
+            catch(error){if(!['ENOENT','EBUSY'].includes(error.code))throw error;}
+            await pause(100);
+        }
+        if(spawnError || !port) throw spawnError || new Error('Owned browser startup failed');
         endpoint='http://127.0.0.1:'+port;
         let pages=[];
         for(let i=0;i<50;i++){
@@ -305,6 +308,7 @@ async function check(profile, html) {
         delete loaded.source;
         if(split){report.splitModules.observedOrder=loaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.observedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Split loader order differs from requested order');report.splitModules.observedExtra=Array.isArray(loaded.extra)?loaded.extra.map(x=>({name:x.name,sha256:digest(x.content),chars:x.content?.length})):typeof loaded.extra;report.splitModules.backupStarted=!!loaded.backup?.ok;save();if(!Array.isArray(loaded.extra)||loaded.extra.length!==1||digest(loaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Split backup source differs');report.splitModules.loadedBackupSourceSha256=digest(loaded.extra[0].content);delete loaded.extra;}
         report.loaded=loaded;save();
+        if(process.argv.includes('--clone-defaults-smoke')&&profile!=='rewind-only'){const probe=require('../tests/browser-clone-defaults-smoke.cjs');report.cloneDefaultsSmoke=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(profile)+')',report,'cloneDefaultsSmoke',300);if(report.cloneDefaultsSmoke.status!=='passed')throw Error('Clone default smoke failed');save();}
         if(process.argv.includes('--first-export-ui')&&profile!=='rewind-only'){
             const probe=require('../tests/browser-first-export-ui.cjs');report.playerFirstExport={};
             for(const phase of ['start','answer','resume']){
