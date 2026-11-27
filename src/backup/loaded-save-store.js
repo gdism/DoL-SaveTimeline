@@ -85,6 +85,15 @@ function createLoadedSaveStore(host){
             if(entries.length>=budget.maxEntries||total>budget.maxBytes)throw error('LOADED_SAVE_BUDGET_EXCEEDED','Loaded entry snapshot budget exceeded');entries.push(c.value);c.continue();
         });}
     });}
+    function listRemovalReceipts(protectionId,budget,signal,check){return transaction('readonly',signal,check,t=>{
+        const rows=[];let scanned=0,encoded=0;
+        if(!t.tx.objectStoreNames.contains('removals')){t.done({rows,scanned,encodedBytes:encoded});return;}
+        t.then(t.tx.objectStore('removals').openCursor(),cursor=>{
+            if(!cursor){t.done({rows,scanned,encodedBytes:encoded});return;}
+            if(++scanned>budget.maxRecords||(encoded+=new host.TextEncoder().encode(data.stringify(cursor.value)).length)>budget.maxTableEncodedBytes)throw error('CLONE_INVENTORY_BUDGET_EXCEEDED','Atomic removal receipt scan budget exceeded');
+            if(cursor.value?.protectionId===protectionId)rows.push(cursor.value);cursor.continue();
+        });
+    });}
     // Receipt publication and all deletions commit together. A receipt never permits deleting a reimport.
     async function removeExactBundles(plan,budget,signal,check,readSlots,verifyOnly=false){
         const {archives,entries,receipt}=plan||{};
@@ -114,5 +123,5 @@ function createLoadedSaveStore(host){
             },true);
         },true);
     }
-    return Object.freeze({importBundle,importSet,read,readOrigin,readBundle,list,snapshot,removeExactBundles});
+    return Object.freeze({importBundle,importSet,read,readOrigin,readBundle,list,snapshot,listRemovalReceipts,removeExactBundles});
 }

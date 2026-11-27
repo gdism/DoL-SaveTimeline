@@ -57,8 +57,8 @@ function createCloneLoadedArchivePlan(host) {
     return Object.freeze({compare});
 }
 
-function createCloneLoadedArchiveInspection(host, api, isDisposed) {
-    const data = createDataTools(host.JSON), issue = (code, message) => {throw Object.assign(Error(message), {code});};
+function createCloneLoadedArchiveInspection(host, api, isDisposed, providedStore) {
+    const data = createDataTools(host.JSON), bytes=createByteTools(host), issue = (code, message) => {throw Object.assign(Error(message), {code});};
     const value = r => {if (!r?.ok) issue(r?.code || 'CLONE_INVENTORY_FAILED', r?.details?.reason || 'Loaded archive inspection refused'); return r.value;};
     async function inspect(id, input, options) {
         try {
@@ -66,6 +66,8 @@ function createCloneLoadedArchiveInspection(host, api, isDisposed) {
             if (!b || Object.keys(b).length !== keys.length || keys.some(k => !Object.hasOwn(b,k))) issue('REQUEST_INVALID', 'Complete clone component budgets required');
             for (const key of keys) copyCloneAdmissionBudgetPatch(host, {[key]:b[key]});
             const inventoryBudget = options?.inventoryBudget === undefined ? undefined : copyTimelineSnapshotBudget(data.nativeData(options.inventoryBudget));
+            if(options?.includeRemovalReceipts!==undefined&&typeof options.includeRemovalReceipts!=='boolean')issue('REQUEST_INVALID','Explicit boolean removal receipt request required');
+            const includeReceipts=options?.includeRemovalReceipts===true,receiptBudget=includeReceipts?copyTimelineSnapshotBudget(data.nativeData(options?.removalReceiptBudget??{maxRecords:20000,maxTableEncodedBytes:16777216,maxMs:120000})):null;
             const nested = data.nativeData(options?.loadedArchiveBudget); copyCloneAdmissionBudgetPatch(host, {loadedArchiveBudget:nested});
             const document = host.document, environment = data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);
             const check = () => {
@@ -86,7 +88,23 @@ function createCloneLoadedArchiveInspection(host, api, isDisposed) {
             const sourceLibrary = decode(source.loadedLibrary), targetLibrary = decode(target.loadedLibrary);
             if (sourceLibrary.format !== 'ab2-loaded-library-v2' || targetLibrary.format !== 'ab2-loaded-library-v2') issue('CLONE_EXTRA_SCOPE_UNDECLARED', 'Explicit frozen editable slot scopes required');
             const current = value(await api.prepareLoadedLibrarySnapshot(b,{signal:options?.signal,loadedArchiveBudget:nested}));check();
-            const result = await createCloneLoadedArchivePlan(host).compare(sourceLibrary,targetLibrary,decode(current),{operationId:id,headerSha256:h.recordSha256,sourceArchiveSha256:h.sourceArchiveSha256,targetArchiveSha256:h.protectionArchiveSha256},inventoryBudget,{signal:options?.signal,check});check();return ok(result);
+            const result = await createCloneLoadedArchivePlan(host).compare(sourceLibrary,targetLibrary,decode(current),{operationId:id,headerSha256:h.recordSha256,sourceArchiveSha256:h.sourceArchiveSha256,targetArchiveSha256:h.protectionArchiveSha256},inventoryBudget,{signal:options?.signal,check});check();
+            if(includeReceipts){
+                const started=host.performance?.now?.()??Date.now(),guard=()=>{check();if((host.performance?.now?.()??Date.now())-started>receiptBudget.maxMs)issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Atomic receipt lookup time exceeded');};
+                const scan=await (providedStore||createLoadedSaveStore(host)).listRemovalReceipts(id,receiptBudget,options?.signal,guard);guard();
+                if(!Array.isArray(scan?.rows)||!Number.isSafeInteger(scan.scanned)||scan.scanned<scan.rows.length||scan.scanned>receiptBudget.maxRecords||!Number.isSafeInteger(scan.encodedBytes)||scan.encodedBytes<0||scan.encodedBytes>receiptBudget.maxTableEncodedBytes)issue('CLONE_PARTICIPANT_UNVERIFIED','Bounded atomic receipt scan required');
+                const bundles=new Map(result.bundles.map(v=>[v.archiveSha256,v])),receipts=[],seen=new Set(),hash=v=>bytes.sha256(bytes.bytes(data.stringify(v)));
+                for(const row of scan.rows){
+                    guard();const ids=row?.archiveSha256s;
+                    if(!Array.isArray(ids)||!ids.length||ids.length>4096||new Set(ids).size!==ids.length||ids.some(v=>!bundles.has(v))||data.stringify(ids)!==data.stringify(ids.slice().sort()))issue('REMOVAL_RECEIPT_INVALID','Unknown protected original bundle receipt');
+                    const body={format:'ab2-loaded-archive-removal-v1',protectionId:id,headerSha256:h.recordSha256,sourceArchiveSha256:h.sourceArchiveSha256,targetLibrarySha256:targetLibrary.recordSha256,archiveSha256s:ids,entryIds:ids.flatMap(k=>bundles.get(k).entryIds).sort()},removalId=await hash(body),receiptBody={...body,removalId},expected={...receiptBody,receiptSha256:await hash(receiptBody)};guard();
+                    if(data.stringify(row)!==data.stringify(expected)||seen.has(removalId))issue('REMOVAL_RECEIPT_INVALID','Atomic receipt differs from verified complete protection');seen.add(removalId);
+                    const statuses=ids.map(k=>bundles.get(k).status),currentObservation=statuses.every(v=>v==='already-absent')?'absent-observed':statuses.includes('retained-dependency')?'dependency-retained':'present-or-changed';
+                    receipts.push({removalId,receiptSha256:expected.receiptSha256,archiveSha256s:ids.slice(),entryCount:expected.entryIds.length,currentObservation,frozenSelectionVerified:true});
+                }
+                guard();Object.assign(result,{removalReceiptsIncluded:true,removalReceipts:receipts,removalReceiptRowsScanned:scan.scanned,removalReceiptEncodedBytes:scan.encodedBytes,removalReceiptBudget:receiptBudget,receiptReadIsExecutionVerification:false});
+            }
+            return ok(result);
         } catch (e) {return failure(typeof e.code === 'string' ? e.code : e.name && e.name !== 'Error' ? e.name : 'CLONE_INVENTORY_FAILED','inspect-clone-loaded-archive-extras',{reason:e.message,recordsRemoved:0,partialResultReturned:false,persistentDataWritten:false,stateApplied:false,fullClone:false});}
     }
     return Object.freeze({inspect});
