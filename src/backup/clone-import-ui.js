@@ -105,7 +105,8 @@ function installCloneImportUI(host, api, parent) {
     const doc = host.document;
     if (!doc?.createElement || !parent || typeof api.createCloneTransfer !== 'function') return { dispose() {} };
     const cleanup = [], el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
-    let disposed = false, busy = false, localError = null, flow, reader, unsubscribe, parameters = null;
+    let disposed = false, busy = false, localError = null, reader, unsubscribe, parameters = null;
+    const flow = api.createCloneTransfer();
     const root = el('section', undefined, parent);
     function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
     function button(text, p, id, fn) { const n = el('button', text, p); n.type = 'button'; n.id = 'ab2-import-' + id; listen(n, 'click', fn); return n; }
@@ -126,7 +127,8 @@ function installCloneImportUI(host, api, parent) {
     });
     const ack = el('input', undefined, el('label', '我已核对来源，确认接收内容并恢复当前进度及配置', panel)); ack.id = 'ab2-import-confirm'; ack.type = 'checkbox';
     const apply = button('确认导入并恢复', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
-    const cancel = button('请求取消', panel, 'cancel', () => { ack.checked = false; if (reader.inspect().reading) reader.cancel(); else flow.cancel(); render(); });
+    const inventoryView = installCloneTargetInventoryUI(host,panel,api,flow,perform,()=>{ack.checked=false;localError=null;render();},'ab2-import');
+    const cancel = button('请求取消', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); if (reader.inspect().reading) reader.cancel(); else flow.cancel(); render(); });
     button('关闭', panel, 'close', hide);
     const identity = el('p', undefined, panel); identity.id = 'ab2-import-identity';
     const scope = el('p', undefined, panel); scope.id = 'ab2-import-scope';
@@ -136,11 +138,12 @@ function installCloneImportUI(host, api, parent) {
         return text + (Array.isArray(missing) && missing.length ? '；缺件：' + missing.slice(0, 50).map(v =>
             [v?.name, v?.ref, v?.kind, v?.code].filter(x => typeof x === 'string').join(' / ')).join('；') + (missing.length > 50 ? '；其余见保留的完整操作结果' : '') : '');
     }
-    function hide() { ack.checked = false; if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+    function hide() { ack.checked = false; inventoryView.cancel(); if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
     async function perform(fn) { if (disposed || busy) return; busy = true; localError = null; ack.checked = false; render(); try { const r = await fn(); if (!r?.ok) localError = describe(r); } catch (e) { localError = '结果未确认：' + String(e?.message || e); } finally { busy = false; render(); } }
     function render() {
         if (disposed || !flow || !reader) return;
         const s = flow.inspect(), reading = reader.inspect(), active = busy || s.active || reading.reading, r = s.result, facts = r?.ok ? r.value || {} : r?.details || {};
+        inventoryView.render(active);
         panel.dataset.phase = reading.reading ? 'reading' : s.phase; panel.dataset.operationId = s.operationId || ''; panel.dataset.protectionId = s.protectionId || '';
         panel.dataset.active = String(active); panel.dataset.resultCode = r?.code || ''; panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true); panel.dataset.continuityPublished = String(facts.continuityPublished === true); panel.dataset.fullClone = 'false';
         const coverage = facts.cloneCoverage;
@@ -162,10 +165,10 @@ function installCloneImportUI(host, api, parent) {
         else if (s.operationId) message.textContent = '操作未完成，数据、保护包和回执保留；可明确重试，或用“接续全量导入”按编号检查与调整执行预算。';
         else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；核对处理预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
     }
-    flow = api.createCloneTransfer(); reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
+    reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
     listen(file, 'change', () => { ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
     for (const n of [extras, collision, ack]) listen(n, 'change', () => { if (n !== ack) ack.checked = false; render(); });
     listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
     render();
-    return { open, dispose() { if (disposed) return; disposed = true; unsubscribe(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { open, dispose() { if (disposed) return; disposed = true; unsubscribe(); inventoryView.dispose(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }

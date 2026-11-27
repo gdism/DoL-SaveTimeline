@@ -37,11 +37,13 @@ function installCloneContinuationUI(host, api, parent) {
         void perform(() => flow.reviseExecutionBudget({ maxSteps: values[0], maxMs: values[1], idlePollMs: values[2] }));
     });
     const admissionEditor = installCloneAdmissionBudgetEditor(host,panel,flow,perform,()=>{ack.checked=false;localError=null;render();});
-    const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; flow.cancel(); render(); });
+    const inventoryView = installCloneTargetInventoryUI(host,panel,api,flow,perform,()=>{ack.checked=false;localError=null;render();},'ab2-clone');
+    const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); flow.cancel(); render(); });
     const close = button('关闭', panel, 'close', hide);
     const message = element('p', undefined, panel); message.id = 'ab2-clone-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
     function hide() {
         ack.checked = false;
+        inventoryView.cancel();
         if (busy || flow.inspect().active) { flow.cancel(); render(); return; }
         panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus();
     }
@@ -67,6 +69,7 @@ function installCloneContinuationUI(host, api, parent) {
         for (const n of [steps, milliseconds, idle]) n.disabled = active || !canRevise;
         revise.disabled = active || !canRevise;
         admissionEditor.render(s,active);
+        inventoryView.render(active);
         identifier.disabled = active || !!s.operationId; lookup.disabled = active || !!s.operationId || !identifier.value.trim();
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked;
         reprepare.disabled = active || !s.canReprepare; cancel.disabled = !active; close.disabled = false;
@@ -90,5 +93,5 @@ function installCloneContinuationUI(host, api, parent) {
     listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); hide(); } });
     const unsubscribe = flow.subscribe(render);
     render();
-    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); admissionEditor.dispose(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); admissionEditor.dispose(); inventoryView.dispose(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }

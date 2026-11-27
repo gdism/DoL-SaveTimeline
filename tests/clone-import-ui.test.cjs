@@ -9,9 +9,10 @@ class Element {
 function fixture(){
  const doc={createElement(tag){return new Element(tag,this);},all(){const a=[];function walk(n){a.push(n);n.children.forEach(walk);}walk(this.body);return a;},getElementById(id){return this.all().find(n=>n.id===id);}};doc.body=new Element('body',doc);
  const calls=[],control={},ctx=vm.createContext({host:{document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},calls,control});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/clone-transfer.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/clone-transfer.js','src/backup/clone-target-inventory-ui.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222',liveFlow;
  var api={createCloneTransfer:()=>liveFlow=createCloneTransferFlow(host,api,()=>false),
+ inspectCloneTargetExtras:async(id,b,o)=>{calls.push('inventory');control.inventorySignal=o.signal;if(control.inventoryWait)await control.inventoryWait;return failure('CLONE_INVENTORY_FAILED','fixture',{reason:'Owned inventory check'});},
  prepareCloneImportProtection:async(v,s,b,o)=>{calls.push('protect');control.budgets=b;if(control.wait)await control.wait;return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:s.archiveSha256,stateApplied:false});},
  prepareCloneWorkflow:async r=>{calls.push('prepare');control.request=r;return ok({operationId:id,phase:'prepared',journalWritten:true,stateApplied:false});},
  runCloneWorkflow:async id=>{calls.push('apply');return ok({operationId:id,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true});}};
@@ -71,3 +72,8 @@ test('binding defaults display exact text character counts and seconds',()=>{con
 test('attachment envelope prefills chosen finite defaults with seconds conversion',()=>{const e=fixture();e.by('open').click();const find=p=>e.fields().find(n=>n.dataset.cloneBudget===p);assert.equal(find('budgets.attachmentBudgets.envelope.maxChars').value,'536870912');assert.equal(find('budgets.attachmentBudgets.envelope.maxMs').value,'300');assert.equal(find('budgets.liveTimelineBudgets.envelope.maxMs').value,'300');});
 
 test('all new-operation live inputs have finite editable defaults without replacing explicit policy',async()=>{const e=fixture();await e.selected();const fields=e.fields().filter(n=>n.dataset.cloneBudget.startsWith('budgets.liveTimelineBudgets.'));assert.equal(fields.length,14);assert.ok(fields.every(n=>n.value!==''));assert.equal(e.by('prepare').disabled,true);assert.deepEqual(e.calls,[]);});
+
+test('file import inventory clears application consent and its cancel button aborts only the readonly lookup',async()=>{
+ const e=fixture();await e.selected();e.configure();e.by('prepare').click();await e.settled();e.by('confirm').checked=true;e.by('confirm').dispatch('change');assert.equal(e.by('apply').disabled,false);
+ let release;e.control.inventoryWait=new Promise(r=>release=r);e.by('inventory-read').click();assert.equal(e.by('confirm').checked,false);assert.equal(e.by('apply').disabled,true);assert.equal(e.by('inventory').dataset.phase,'reading');e.by('cancel').click();assert.equal(e.control.inventorySignal.aborted,true);release();await e.settled();assert.deepEqual(e.calls,['protect','prepare','inventory']);assert.ok(e.by('panel').dataset.operationId);assert.equal(e.by('apply').disabled,true);assert.notEqual(e.by('inventory').dataset.phase,'complete');
+});
