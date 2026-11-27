@@ -29,14 +29,25 @@ function createCloneTargetInventory(host,providedDecoder){
   try{
    await group('implicit-records',source.implicitRecords.map(v=>v.record),target.implicitRecords.map(v=>v.record),'backupId');
    const sides=a=>a.timelineAttachments.map(v=>{if(!v.storedRecord)issue('CLONE_INVENTORY_INVALID','Stored attachment identity required');return v.storedRecord;});await group('stored-attachments',sides(source),sides(target),'backupId');
-   const sl=loaded(source),tl=loaded(target);await group('loaded-archives',sl?.archives.map(a=>({archiveSha256:a.archiveSha256,byteCount:a.byteCount}))??null,tl?.archives.map(a=>({archiveSha256:a.archiveSha256,byteCount:a.byteCount}))??null,'archiveSha256');
-   await group('loaded-entries',sl?.entries??null,tl?.entries??null,'loadedSaveId');await group('loaded-slots',sl?.format==='ab2-loaded-library-v2'?sl.slots:null,tl?.format==='ab2-loaded-library-v2'?tl.slots:null,'slotId');
+   const sl=loaded(source),tl=loaded(target),sourceArchives=sl?.archives.map(a=>({archiveSha256:a.archiveSha256,byteCount:a.byteCount}))??null,sourceEntries=sl?sl.entries.slice():null;
+   const nativeAdmission=!!sl&&Number.isSafeInteger(source.byteCount)&&source.byteCount>0;
+   if(nativeAdmission){
+    sourceArchives.push({archiveSha256:source.sha256,byteCount:source.byteCount});
+    // Same immutable mapping schema as loaded-saves.entries(); compatibility is tested against it.
+    for(const s of source.saves){
+     check();if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s.entryId)||!sha(s.sha256)||typeof s.text!=='string')issue('CLONE_INVENTORY_INVALID','Known source native entry identity required');
+     const body={format:'ab2-loaded-save-v1',loadedSaveId:source.sha256+':'+s.entryId,archiveSha256:source.sha256,entryId:s.entryId,nativeSha256:s.sha256,kind:s.kind,slotRef:s.slotRef||null,backupId:s.backupId||null,sourceRevision:s.sourceRevision||null,nativeBytes:bytes.bytes(s.text).length};
+     sourceEntries.push({...data.nativeData(body),recordSha256:await bytes.sha256(bytes.bytes(data.stringify(body)))});check();
+    }
+   }
+   await group('loaded-archives',sourceArchives,tl?.archives.map(a=>({archiveSha256:a.archiveSha256,byteCount:a.byteCount}))??null,'archiveSha256');
+   await group('loaded-entries',sourceEntries,tl?.entries??null,'loadedSaveId');await group('loaded-slots',sl?.format==='ab2-loaded-library-v2'?sl.slots:null,tl?.format==='ab2-loaded-library-v2'?tl.slots:null,'slotId');
    // The actual store has one global event ID key across both module scopes.
    await group('runtime-logs',logs(source),logs(target),'id',{excluded:true,sourceComplete:source.runtimeLogs.length===2,targetComplete:target.runtimeLogs.length===2});
    const st=await timeline(source),tt=await timeline(target),keys={profiles:'profileId',branches:'branchId',writers:'writerId',nodes:'nodeId',payloads:'nodeId',jobs:'nodeId',replayContexts:'rootNodeId'};
    for(const [name,key]of Object.entries(keys))await group('timeline.'+name,st?.[name]??null,tt?.[name]??null,key,{exactEncoding:true});
    const native=a=>a.saves.filter(s=>s.kind==='slot').map(s=>({slotIdentity:data.stringify(canonical(s.slotRef)),nativeSha256:s.sha256}));await group('native-slots',native(source),native(target),'slotIdentity',{excluded:true});check();
-   return {format:'ab2-clone-target-inventory-v1',...binding,scope:'frozen-source-and-target-protection',groups,rowsChecked:rows,encodedRowBytes:encodedBytes,budget,liveStateRevalidated:false,removalAuthorized:false,recordsRemoved:0,stateApplied:false,persistentDataWritten:false,sourceAuthenticated:false,fullClone:false,limitations:['FROZEN_PROTECTION_ONLY','CURRENT_PROGRESS_AND_CONFIGURATION_HANDLED_SEPARATELY','NATIVE_SLOTS_EXCLUDED','OPERATION_LOGS_RETAINED_FOR_DIAGNOSIS','LIVE_DEPENDENCIES_AND_CURRENT_ROWS_REQUIRE_REVALIDATION']};
+   return {format:'ab2-clone-target-inventory-v1',...binding,scope:'frozen-source-and-target-protection',groups,rowsChecked:rows,encodedRowBytes:encodedBytes,budget,sourceNativeAdmissionIncluded:nativeAdmission,sourceNativeAdmissionEntries:nativeAdmission?source.saves.length:0,liveStateRevalidated:false,removalAuthorized:false,recordsRemoved:0,stateApplied:false,persistentDataWritten:false,sourceAuthenticated:false,fullClone:false,limitations:['FROZEN_PROTECTION_ONLY','CURRENT_PROGRESS_AND_CONFIGURATION_HANDLED_SEPARATELY','NATIVE_SLOTS_EXCLUDED','OPERATION_LOGS_RETAINED_FOR_DIAGNOSIS','LIVE_DEPENDENCIES_AND_CURRENT_ROWS_REQUIRE_REVALIDATION']};
   }finally{if(decoder&&!providedDecoder)decoder.dispose();}
  }
  return Object.freeze({compare,defaults});

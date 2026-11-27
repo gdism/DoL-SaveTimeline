@@ -4,7 +4,7 @@ function installCloneTargetInventoryUI(host,parent,api,flow,perform,clearConsent
  const data=createDataTools(host.JSON),doc=host.document,el=(tag,text,p)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;p?.appendChild(n);return n;};
  const labels={'implicit-records':'隐式备份','stored-attachments':'备份链附件','loaded-archives':'已导入的原 ZIP','loaded-entries':'已载入存档来源映射','loaded-slots':'已载入可变槽位（含删除标记）','runtime-logs':'操作日志','timeline.profiles':'回溯来源','timeline.branches':'回溯分支','timeline.writers':'回溯写入身份记录','timeline.nodes':'回溯节点','timeline.payloads':'回溯节点正文','timeline.jobs':'回溯校验记录','timeline.replayContexts':'回溯原生上下文','native-slots':'原生存档槽位'};
  const root=el('details',undefined,parent);root.id=prefix+'-inventory';el('summary','核对保护时点的额外记录',root);
- el('p','明确点击后读取已保存的完整保护。这里只核对保护冻结时点；之后的新步和新存档不在这份清单内，查看不会恢复或移除任何记录。',root);
+ el('p','明确点击后读取已保存的完整保护。这里只核对保护冻结时点；之后的新步和新存档不在这份清单内，清单包含接收来源原包及正常存档所需的原件和映射。查看不会恢复或移除任何记录。',root);
  const readButton=el('button','查看已保存保护中的记录差异',root);readButton.type='button';readButton.id=prefix+'-inventory-read';
  const status=el('p',undefined,root);status.id=prefix+'-inventory-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const table=el('table',undefined,root),head=el('tr',undefined,el('thead',undefined,table));for(const title of ['记录范围','包外额外记录 C','同 ID 冲突','相同','来源独有','无法分类'])el('th',title,head);const body=el('tbody',undefined,table);table.hidden=true;
