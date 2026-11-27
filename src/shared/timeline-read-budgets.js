@@ -26,3 +26,11 @@ function copyAttachmentFrontierBudget(input){
  if(Reflect.ownKeys(d).some(k=>!['maxQueues','maxPendingNodes','maxMs'].includes(k)||d[k].get||d[k].set))throw Object.assign(Error('Known attachment frontier fields required'),{code:'REQUEST_INVALID'});
  return copyTimelineRecordingFrontierBudget({...attachmentFrontierDefaults(),...Object.fromEntries(Object.keys(d).map(k=>[k,d[k].value]))});
 }
+
+function attachmentAuditDefaults(){return Object.freeze({maxReads:200000,maxPayloadBytes:268435456,maxMs:120000});}
+function copyAttachmentAuditBudget(input){
+ const defaults=attachmentAuditDefaults();
+ if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))throw Object.assign(Error('Finite attachment audit budget required'),{code:'REQUEST_INVALID'});
+ const d=Object.getOwnPropertyDescriptors(input||{});if(Reflect.ownKeys(d).some(k=>!Object.hasOwn(defaults,k)||d[k].get||d[k].set))throw Object.assign(Error('Known attachment audit fields required'),{code:'REQUEST_INVALID'});
+ return copyReconstructionBudget(Object.fromEntries(Object.keys(defaults).map(k=>[k,Object.hasOwn(d,k)?d[k].value:defaults[k]])));
+}

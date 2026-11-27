@@ -41,6 +41,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                 issue('REQUEST_INVALID', 'Explicit remaining component and nested budgets required');
             if(!object(c.budgets.attachmentBudgets))issue('REQUEST_INVALID','Attachment budgets must be an object');
             c.budgets.attachmentBudgets.snapshot=copyAttachmentSnapshotBudget(c.budgets.attachmentBudgets.snapshot);
+            c.budgets.attachmentBudgets.audit=copyAttachmentAuditBudget(c.budgets.attachmentBudgets.audit);
             if(!Object.hasOwn(c.budgets.attachmentBudgets,'frontier'))c.budgets.attachmentBudgets.frontier={};
             const frontier=c.budgets.attachmentBudgets.frontier;
             if(!object(frontier))issue('REQUEST_INVALID','Attachment frontier must be an object');
