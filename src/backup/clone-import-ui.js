@@ -73,7 +73,7 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
         field(box, prefix + 'snapshot.maxTableEncodedBytes', '冻结各表累计编码字节（MiB）', 1073741824, MiB,snapshotDefaults.maxTableEncodedBytes);
         field(box, prefix + 'snapshot.maxMs', '冻结耗时（秒）', 600000, 1000,snapshotDefaults.maxMs);
         field(box, prefix + 'frontier.maxQueues', '待写队列数', 100000, 1, binding?attachmentFrontierDefaults().maxQueues:undefined);
-        field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000);
+        field(box, prefix + 'frontier.maxPendingNodes', '待写节点数', 1000000, 1, binding?attachmentFrontierDefaults().maxPendingNodes:undefined);
         field(box, prefix + 'frontier.maxMs', '待写记录截止核验耗时（秒）', 600000, 1000);
         field(box, prefix + 'audit.maxReads', '完整链审核读取次数', 1000000);
         field(box, prefix + 'audit.maxPayloadBytes', '完整链审核累计正文（MiB）', 1073741824, MiB);
