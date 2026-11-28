@@ -20,6 +20,13 @@ function createCloneNativeNormalRemovalStore(host,providedSides){
                     next(tables.requests.get(key),prior=>{
                         if(prior&&!same(prior,batch))throw bad('REMOVAL_RECEIPT_INVALID','Stored batch receipt differs');if(!prior&&verifyOnly)throw bad('REMOVAL_RECEIPT_INVALID','Own atomic batch receipt required');
                         const cursor=tables.backups.openCursor();cursor.onsuccess=()=>{try{check();const c=cursor.result;if(!c){preflight(!!prior);return;}if(++scanned>budget.maxRecords)throw bad('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal reference scan exceeded');const row=c.value;take(row);
+                            // New or changed outsiders are not covered by the original protection.
+                            // Reject unknown fields instead of guessing their dependency semantics.
+                            const known=createArchiveImplicitRecord(host).freeze(row),ref=known.attachmentRef;
+                            if(c.key!==known.backupId||known.reason!=='manual'||typeof known.pinned!=='boolean'||!Number.isSafeInteger(known.revision)||known.revision<1||!(known.status==='ready'&&['absent','stored-verified'].includes(known.attachmentState)||known.status==='pending-attachment'&&known.attachmentState==='required-unavailable'))throw bad('SCHEMA_UNSUPPORTED','Unknown current normal publication/dependency state');
+                            if(known.attachmentState==='stored-verified'){
+                                const fields=['format','backupId','normalPayloadSha256','wireSha256','wireChars','attachmentRecordSha256'];if(!ref||Object.keys(ref).length!==fields.length||fields.some(k=>!Object.hasOwn(ref,k))||ref.format!=='ab2-normal-timeline-completion-v1'||ref.backupId!==known.backupId||ref.normalPayloadSha256!==known.payloadSha256||!['wireSha256','attachmentRecordSha256'].every(k=>typeof ref[k]==='string'&&/^[0-9a-f]{64}$/.test(ref[k]))||!Number.isSafeInteger(ref.wireChars)||ref.wireChars<1||ref.wireChars>134217728)throw bad('SCHEMA_UNSUPPORTED','Unknown current normal attachment dependency');
+                            }else if(Object.hasOwn(known,'attachmentRef'))throw bad('SCHEMA_UNSUPPORTED','Unexpected current normal attachment reference');
                             if(selected.has(c.key)){if(c.key!==row?.backupId)throw bad('TARGET_CHANGED','Normal primary key differs');observed.set(c.key,row);}
                             else if(!row||typeof row.payloadId!=='string')uncertain=true;else outsiders.set(row.payloadId,(outsiders.get(row.payloadId)||0)+1);c.continue();}catch(e){fail(e);}};
                     });
