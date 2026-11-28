@@ -105,6 +105,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareCloneImportProtection:(input,selection,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).prepare(input,selection,budgets,options),
         readCloneImportProtection:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).read(operationId,budgets,options),
         inspectCloneTargetExtras:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).inventory(operationId,budgets,options),
+        inspectCloneNormalExtras:(operationId,budgets,options)=>createCloneNormalExtraInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         inspectCloneTimelineExtras:(operationId,budgets,options)=>createCloneTimelineExtraInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         inspectCloneLoadedArchiveExtras:(operationId,budgets,options)=>createCloneLoadedArchiveInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         removeCloneLoadedArchiveExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneLoadedArchiveExtras',()=>createCloneLoadedArchiveExtras(host||{},api,()=>disposed).run(operationId,selection,budgets,options)),
