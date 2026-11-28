@@ -1,4 +1,11 @@
-// Narrow scope: protected, unpinned, published native-only normals. Never removes a sidecar.
+function checkCloneNormalDependencyMetadata(host,row,key){
+    const bad=message=>{throw Object.assign(Error(message),{code:'SCHEMA_UNSUPPORTED'});},known=createArchiveImplicitRecord(host).freeze(row),ref=known.attachmentRef;
+    if(key!==known.backupId||known.reason!=='manual'||typeof known.pinned!=='boolean'||!Number.isSafeInteger(known.revision)||known.revision<1||!(known.status==='ready'&&['absent','stored-verified'].includes(known.attachmentState)||known.status==='pending-attachment'&&known.attachmentState==='required-unavailable'))bad('Unknown current normal publication/dependency state');
+    if(known.attachmentState==='stored-verified'){
+        const fields=['format','backupId','normalPayloadSha256','wireSha256','wireChars','attachmentRecordSha256'];if(!ref||Object.keys(ref).length!==fields.length||fields.some(k=>!Object.hasOwn(ref,k))||ref.format!=='ab2-normal-timeline-completion-v1'||ref.backupId!==known.backupId||ref.normalPayloadSha256!==known.payloadSha256||!['wireSha256','attachmentRecordSha256'].every(k=>typeof ref[k]==='string'&&/^[0-9a-f]{64}$/.test(ref[k]))||!Number.isSafeInteger(ref.wireChars)||ref.wireChars<1||ref.wireChars>134217728)bad('Unknown current normal attachment dependency');
+    }else if(Object.hasOwn(known,'attachmentRef'))bad('Unexpected current normal attachment reference');return known;
+}
+// Private normal-table kernel. Public native-only and pair services supply fully protected plans.
 function createCloneNativeNormalRemovalStore(host,providedSides){
     const data=createDataTools(host.JSON),same=(a,b)=>data.stringify(a)===data.stringify(b),bad=(code,message)=>Object.assign(Error(message),{code});
     async function run(plan,budget,signal,check,verifyOnly,charge){
@@ -16,17 +23,13 @@ function createCloneNativeNormalRemovalStore(host,providedSides){
                     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}
                     const selected=new Map(plan.items.map(item=>[item.record.backupId,item])),observed=new Map(),outsiders=new Map();let uncertain=false,scanned=0;
                     const take=v=>{check();charge?.(v);},next=(q,f)=>{q.onsuccess=()=>{try{take(q.result??null);f(q.result);}catch(e){fail(e);}};};
-                    const key='clone-native-normal:'+plan.receipt.removalId,batch={requestId:key,format:'ab2-clone-native-normal-removal-v1',receipt:plan.receipt};
+                    const key='clone-native-normal:'+plan.receipt.removalId,batch={requestId:key,format:plan.receipt.format,receipt:plan.receipt};
                     next(tables.requests.get(key),prior=>{
                         if(prior&&!same(prior,batch))throw bad('REMOVAL_RECEIPT_INVALID','Stored batch receipt differs');if(!prior&&verifyOnly)throw bad('REMOVAL_RECEIPT_INVALID','Own atomic batch receipt required');
                         const cursor=tables.backups.openCursor();cursor.onsuccess=()=>{try{check();const c=cursor.result;if(!c){preflight(!!prior);return;}if(++scanned>budget.maxRecords)throw bad('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal reference scan exceeded');const row=c.value;take(row);
                             // New or changed outsiders are not covered by the original protection.
                             // Reject unknown fields instead of guessing their dependency semantics.
-                            const known=createArchiveImplicitRecord(host).freeze(row),ref=known.attachmentRef;
-                            if(c.key!==known.backupId||known.reason!=='manual'||typeof known.pinned!=='boolean'||!Number.isSafeInteger(known.revision)||known.revision<1||!(known.status==='ready'&&['absent','stored-verified'].includes(known.attachmentState)||known.status==='pending-attachment'&&known.attachmentState==='required-unavailable'))throw bad('SCHEMA_UNSUPPORTED','Unknown current normal publication/dependency state');
-                            if(known.attachmentState==='stored-verified'){
-                                const fields=['format','backupId','normalPayloadSha256','wireSha256','wireChars','attachmentRecordSha256'];if(!ref||Object.keys(ref).length!==fields.length||fields.some(k=>!Object.hasOwn(ref,k))||ref.format!=='ab2-normal-timeline-completion-v1'||ref.backupId!==known.backupId||ref.normalPayloadSha256!==known.payloadSha256||!['wireSha256','attachmentRecordSha256'].every(k=>typeof ref[k]==='string'&&/^[0-9a-f]{64}$/.test(ref[k]))||!Number.isSafeInteger(ref.wireChars)||ref.wireChars<1||ref.wireChars>134217728)throw bad('SCHEMA_UNSUPPORTED','Unknown current normal attachment dependency');
-                            }else if(Object.hasOwn(known,'attachmentRef'))throw bad('SCHEMA_UNSUPPORTED','Unexpected current normal attachment reference');
+                            checkCloneNormalDependencyMetadata(host,row,c.key);
                             if(selected.has(c.key)){if(c.key!==row?.backupId)throw bad('TARGET_CHANGED','Normal primary key differs');observed.set(c.key,row);}
                             else if(!row||typeof row.payloadId!=='string')uncertain=true;else outsiders.set(row.payloadId,(outsiders.get(row.payloadId)||0)+1);c.continue();}catch(e){fail(e);}};
                     });

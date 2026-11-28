@@ -107,6 +107,7 @@ function createBackupModule(adapter, services, host, options) {
         inspectCloneTargetExtras:(operationId,budgets,options)=>(cloneProtection||(cloneProtection=createCloneImportProtection(host||{},api,()=>disposed))).inventory(operationId,budgets,options),
         inspectCloneNormalExtras:(operationId,budgets,options)=>createCloneNormalExtraInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         removeCloneNativeOnlyNormalExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneNativeOnlyNormalExtras',()=>createCloneNativeNormalExtras(host||{},api,()=>disposed).run(operationId,selection,budgets,options)),
+        removeCloneNormalPairExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneNormalPairExtras',()=>createCloneNormalPairExtras(host||{},api,()=>disposed).run(operationId,selection,budgets,options)),
         inspectCloneTimelineExtras:(operationId,budgets,options)=>createCloneTimelineExtraInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         inspectCloneLoadedArchiveExtras:(operationId,budgets,options)=>createCloneLoadedArchiveInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         removeCloneLoadedArchiveExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneLoadedArchiveExtras',()=>createCloneLoadedArchiveExtras(host||{},api,()=>disposed).run(operationId,selection,budgets,options)),

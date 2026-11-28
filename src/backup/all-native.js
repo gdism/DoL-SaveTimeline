@@ -99,7 +99,7 @@ function createAllNativeCollector(host, api) {
                     if(!stored.storedPreparedChainVerified||!stored.immutable||typeof stored.wire!=='string'||!stored.wire.length)issue('ATTACHMENT_UNAVAILABLE','Verified immutable stored attachment required');
                     if((attachmentChars+=stored.wire.length)>96*1024*1024)issue('ARCHIVE_LIMIT','Frozen attachment text exceeds current archive capacity');
                     const storedRecord=createStoredAttachmentRecord(host).freeze({...stored.record,recordSha256:stored.recordSha256});
-                    timelineAttachments.push(freezeTree({backupId:item.backupId,wire:stored.wire,budgets:attachmentBudgets,storedRecord}));included=true;
+                    timelineAttachments.push(freezeTree({backupId:item.backupId,wire:stored.wire,budgets:data.nativeData(attachmentBudgets),storedRecord}));included=true;
                 }
                 retain({kind:'implicit',text:source.text,backupId:item.backupId,nativeOnly:!included,sourceRevision:item.payloadSha256,
                     profileRef:record.profileRef?{profileId:record.profileRef.profileId}:null});
