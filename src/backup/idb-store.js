@@ -10,6 +10,7 @@ function createBackupStore(host) {
             request.onblocked=()=>{blocked=true;reject(problem('WRITE_CONFLICT','Backup database upgrade blocked'));};
             request.onerror=()=>reject(request.error);
             request.onupgradeneeded=()=>{
+                if(blocked){request.transaction.abort();return;}
                 const db=request.result;
                 const backups=db.createObjectStore('backups',{keyPath:'backupId'});
                 backups.createIndex('createdAtId',['createdAt','backupId']);
@@ -24,7 +25,10 @@ function createBackupStore(host) {
             };
         });
     }
-    async function transaction(stores, mode, signal, action) {
+    async function transaction(stores,mode,signal,action){
+        return mode==='readwrite'?withNormalLibraryAccess(host,'shared',signal,null,()=>transactionUnlocked(stores,mode,signal,action)):transactionUnlocked(stores,mode,signal,action);
+    }
+    async function transactionUnlocked(stores, mode, signal, action) {
         if(signal?.aborted)throw problem('CANCELLED','Cancelled before database operation');
         const db=await open();
         return new Promise((resolve,reject)=>{
