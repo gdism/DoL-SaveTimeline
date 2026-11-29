@@ -25,3 +25,5 @@
 `build/p6-attachment-inventory-001` / `game-attachment-inventory-001` 实际通过：物理3行中bound1/orphan1/localReceipt1，进一步受控验证staged/unbound/declared-missing、未知字段整份拒绝和累计预算。盘点调用写入0、正常正文读取0；所有故障注入行按原值还原，当前会话、原生槽位及实时捕获/校验计数保持。`identity-attachment-inventory-20261129.json` 三包源码/ZIP/实际加载一致，全部browser/server关闭。
 
 实际场景为热进程，只读新接口没有在此新增新PID/其他设备矩阵。其正常C消费者完整流程也在同一构建中复核，但不把本次物理库存当附件内容可恢复或全量运输已完成。
+
+暂存接收接入后，本地 `stored-sidecar-import:` 回执同样按完整结构、自身SHA和来源条目绑定核验，另列 `localImportReceipts`；`counts.localReceipts` 是本地移除与导入回执合计。它们均从附件payload冻结行排除，不作为目标端执行权限。
