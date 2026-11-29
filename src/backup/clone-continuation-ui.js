@@ -78,6 +78,7 @@ function installCloneContinuationUI(host, api, parent) {
             s.phase === 'inspecting' ? '正在读取已有记录，尚未执行恢复。' : '正在核验或接续导入，请等待结果。';
         else if (localError) message.textContent = '未完成：' + localError + '。保留原数据、保护包和回执；检查原因后手动操作。';
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装；完整跨设备克隆验收仍未完成。' +
+            describeClonePhysicalAttachmentCoverage(facts.cloneCoverage?.physicalAttachmentCoverage) +
             (facts.needsFirstExportInquiry ? '来源缺首载询问记录，仍需按规则重新询问；本入口未自动导出。' : '') +
             (s.cancelRequested ? '取消请求到达时操作已完成，以此真实结果为准。' : '');
         else if (r?.ok && typeof facts.componentBudgetRevised==='boolean') message.textContent='本组预算已保存并核验，尚未继续恢复。请重新确认后手动继续。';

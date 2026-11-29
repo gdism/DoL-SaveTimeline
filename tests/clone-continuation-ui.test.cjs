@@ -10,7 +10,7 @@ class Node {
 function fixture(){
  const doc={createElement(tag){return new Node(tag,this);},getElementById(id){const find=n=>n.id===id?n:n.children.map(find).find(Boolean);return find(this.body);}};doc.body=new Node('body',doc);
  const control={},calls=[],host={document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},ctx=vm.createContext({host,control,calls});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/loaded-slots.js','src/backup/clone-admission-budget.js','src/backup/clone-transfer.js','src/backup/clone-target-inventory-ui.js','src/backup/clone-admission-budget-ui.js','src/backup/clone-continuation-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/loaded-slots.js','src/backup/clone-admission-budget.js','src/backup/clone-transfer.js','src/backup/clone-target-inventory-ui.js','src/backup/clone-admission-budget-ui.js','src/backup/clone-coverage.js','src/backup/clone-continuation-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`
  var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222';
  var api={createCloneTransfer:()=>createCloneTransferFlow(host,api,()=>false),

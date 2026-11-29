@@ -9,7 +9,7 @@ class Element {
 function fixture(){
  const doc={createElement(tag){return new Element(tag,this);},all(){const a=[];function walk(n){a.push(n);n.children.forEach(walk);}walk(this.body);return a;},getElementById(id){return this.all().find(n=>n.id===id);}};doc.body=new Element('body',doc);
  const calls=[],control={},ctx=vm.createContext({host:{document:doc,JSON,AbortController,crypto:webcrypto,TextEncoder,TextDecoder,setTimeout},calls,control});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/clone-transfer.js','src/backup/clone-target-inventory-ui.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/loaded-slots.js','src/shared/history-parameters.js','src/rewind/timeline-repository.js','src/shared/timeline-read-budgets.js','src/shared/live-timeline.js','src/backup/clone-transfer.js','src/backup/clone-target-inventory-ui.js','src/backup/clone-coverage.js','src/backup/clone-import-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222',liveFlow;
  var api={createCloneTransfer:()=>liveFlow=createCloneTransferFlow(host,api,()=>false),
  inspectCloneTargetExtras:async(id,b,o)=>{calls.push('inventory');control.inventorySignal=o.signal;if(control.inventoryWait)await control.inventoryWait;return failure('CLONE_INVENTORY_FAILED','fixture',{reason:'Owned inventory check'});},

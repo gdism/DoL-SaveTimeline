@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
 function fixture(){
  const calls=[],control={},ctx=vm.createContext({host:{JSON,AbortController,crypto:webcrypto},calls,control});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/backup/clone-export.js','src/backup/clone-full-export-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/backup/clone-coverage.js','src/backup/clone-export.js','src/backup/clone-full-export-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`var config={budgets:{attachmentBudgets:{explicit:true},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:20000,maxBytes:16777216}},loadedArchiveBudget:{maxDepth:8}};
  var api={prepareCloneContentExport:async(request,o)=>{calls.push('prepare');control.request=request;control.started?.();if(control.wait)await control.wait;if(control.fail)return failure('MISSING_ITEMS','fixture',{missingItems:[{name:'owned'}]});
  return ok({handle:'owned-handle',filename:'owned.zip',sha256:'a'.repeat(64),byteCount:100,completion:control.partial?'partial':'complete',manifest:{requestId:request.requestId},cloneContentExport:{selectionForced:true,pendingLogsIncluded:true,completion:'complete',missingItems:[]}});},
@@ -32,3 +32,5 @@ test('getters do not execute, duplicate prepare is refused and disposal releases
  let release,started;e.control.wait=new Promise(r=>release=r);const entered=new Promise(r=>started=r);e.control.started=started;
  const p=e.run('flow.prepare(config)');await entered;assert.equal((await e.run('flow.prepare(config)')).code,'OPERATION_BUSY');e.run('flow.dispose()');release();assert.equal((await p).code,'CANCELLED');assert.deepEqual(e.calls,['prepare','release:owned-handle']);
 });
+
+test('prepared and download inspection retain owned physical scope for truthful player summary',async()=>{const e=fixture(),r=await e.run(`(async()=>{const original=api.prepareCloneContentExport;api.prepareCloneContentExport=async(...args)=>{const r=await original(...args);r.value.cloneContentExport.physicalAttachmentCoverage={scope:'all-physical-sidecar-payload-rows',sidecarRows:1,localOperationReceiptsExcluded:0,counts:{bound:0,staged:0,unbound:0,orphan:1,pendingNormalRecords:0,pendingWithoutSidecar:0}};return r;};await flow.prepare(config);const first=flow.inspect();first.prepared.physicalAttachmentCoverage.counts.orphan=0;flow.download();return {current:flow.inspect()};})()`);assert.equal(r.current.prepared.physicalAttachmentCoverage.counts.orphan,1);assert.equal(r.current.phase,'download-requested');});

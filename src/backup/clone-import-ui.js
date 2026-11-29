@@ -152,7 +152,7 @@ function installCloneImportUI(host, api, parent) {
             '；日志 ' + coverage.counts.logEvents + ' 条；保留mod包 ' + coverage.counts.modPackagesRetained +
             ' 个；来源警告 ' + coverage.sourceWarningCount + ' 项、缺件 ' + coverage.sourceMissingItemCount +
             ' 项。导入阶段保留目标额外记录；后续分项操作结果见下方。只应用已实现模块参数；各参与者分别核验，不保证全局同一冻结时点。' +
-            coverage.sourceSessionLogRejectionCounters.map(v => ' ' + v.module + ' 来源未记录日志详情计数：' + (v.rejectedEvents === null ? '未提供' : v.rejectedEvents) + '。').join('') : '';
+            describeClonePhysicalAttachmentCoverage(coverage.physicalAttachmentCoverage) + coverage.sourceSessionLogRejectionCounters.map(v => ' ' + v.module + ' 来源未记录日志详情计数：' + (v.rejectedEvents === null ? '未提供' : v.rejectedEvents) + '。').join('') : '';
         file.disabled = active || !!s.operationId; extras.disabled = active || !!s.operationId; collision.disabled = active || !!s.operationId; parameters?.setDisabled(active || !!s.operationId);
         prepare.disabled = active || !!s.operationId || !s.selection || extras.value !== 'keep' || !collision.checked;
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked; cancel.disabled = !active && !!s.operationId;
