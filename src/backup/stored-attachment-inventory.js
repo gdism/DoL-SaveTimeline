@@ -27,7 +27,7 @@ function createStoredAttachmentInventory(host,isDisposed,provided){
     const issue=(code,message)=>{throw Object.assign(Error(message),{code});},sha=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v),uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
     const exact=(v,keys)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
     const base={persistentDataWritten:false,stateApplied:false,nativeSlotsWritten:false,removalAuthorized:false,protectionPrepared:false,chainContentVerified:false,normalBodiesVerified:false,sourceAuthenticated:false,crossDatabaseAtomic:false,fullClone:false};
-    async function inspect(input,options){
+    async function observe(input,options,captureRows=false){
         try{
             const budget=copyTimelineSnapshotBudget(copy(input??{maxRecords:20000,maxTableEncodedBytes:268435456,maxMs:120000})),started=clock(),document=host.document,env=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);let rowsRead=0,encodedBytesRead=0;
             const check=()=>{if(isDisposed())issue('MODULE_DISPOSED','Attachment inventory disposed');if(options?.signal?.aborted)issue('CANCELLED','Attachment inventory cancelled');if(document!==host.document||env!==data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]))issue('ENVIRONMENT_MISMATCH','Attachment inventory environment changed');if(clock()-started>budget.maxMs)issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Attachment inventory elapsed budget exceeded');const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known realtime priority required');if(!host.Engine?.isIdle?.()||p?.value.realtimeBusy)issue('OPERATION_BUSY','Game and realtime recording have priority');};
@@ -55,8 +55,8 @@ function createStoredAttachmentInventory(host,isDisposed,provided){
             }
             const missing=[];for(const n of normals.values())if(n.attachmentState==='stored-verified'&&!sideIds.has(n.backupId)){counts.missingDeclared++;missing.push({backupId:n.backupId,normalRecordSha256:n.recordSha256,expectedAttachmentRecordSha256:n.attachmentRef.attachmentRecordSha256});}
             const after=await normalStore.metadataSnapshot(budget,options?.signal,check,charge);check();if(after?.atomicSnapshot!==true||!same(before.rows,after.rows))issue('TARGET_CHANGED','Normal metadata changed during attachment observation');
-            return ok({...base,format:'ab2-stored-attachment-inventory-v1',scope:'all-physical-sidecar-rows',normalMetadataBookendChecked:true,attachmentSnapshotAtomic:true,attachmentDatabaseAbsent:snapshot.databaseAbsent,counts,entries,localRemovalReceipts:receipts,missingDeclaredAttachments:missing,physicalRowsObserved:snapshot.rows.length,normalRecordsObserved:normals.size,rowsRead,encodedBytesRead,budget});
+            return ok({...base,format:'ab2-stored-attachment-inventory-v1',scope:'all-physical-sidecar-rows',normalMetadataBookendChecked:true,attachmentSnapshotAtomic:true,attachmentDatabaseAbsent:snapshot.databaseAbsent,counts,entries,localRemovalReceipts:receipts,missingDeclaredAttachments:missing,physicalRowsObserved:snapshot.rows.length,normalRecordsObserved:normals.size,rowsRead,encodedBytesRead,budget,...(captureRows?{frozenRows:snapshot.rows.filter(v=>!v.primaryKey.startsWith('clone-side-removal:')).map(v=>copy(v.record))}:{})});
         }catch(e){return failure(typeof e.code==='string'?e.code:'ATTACHMENT_INVENTORY_FAILED','inspect-stored-attachment-inventory',{...base,reason:e.message,partialResultReturned:false});}
     }
-    return Object.freeze({inspect});
+    return Object.freeze({inspect:(input,options)=>observe(input,options,false),capture:(input,options)=>observe(input,options,true)});
 }
