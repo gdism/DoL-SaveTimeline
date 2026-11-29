@@ -1,13 +1,25 @@
+// The inspector reconstructs original rows and checks v5 collection bindings first.
+function readClonePhysicalAttachmentCoverage(source){
+    const p=source?.storedAttachmentSnapshot,c=p?.normalCoverage,declared=source?.confirmedCollection?.physicalAttachmentCoverage;
+    const issue=()=>{throw Object.assign(Error('Verified original physical snapshot and v5 collection coverage required'),{code:'CLONE_SOURCE_INCOMPLETE'});};
+    if(!p){if(source?.manifest?.packageVersion>=13||source?.confirmedCollection?.physicalAttachmentsIncluded)issue();return null;}
+    const sha=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v),keys=['bound','staged','unbound','orphan','pendingNormalRecords','pendingWithoutSidecar'],fields=['scope','recordSha256','wireSha256','sidecarRows','localOperationReceiptsExcluded'];
+    if(!sha(p.recordSha256)||!sha(p.wireSha256)||p.format!=='ab2-stored-attachment-snapshot-v1'||p.scope!=='all-physical-sidecar-payload-rows'||!p.snapshot?.environment||['namespace','gameVersion','engineVersion'].some(k=>typeof p.snapshot.environment[k]!=='string'||!p.snapshot.environment[k])||!source.manifest?.storedAttachmentSnapshot||fields.some(k=>source.manifest.storedAttachmentSnapshot[k]!==c?.[k])||source.manifest?.packageVersion!==13||source.confirmedCollection?.physicalAttachmentsIncluded!==true||p.originalSnapshotReconstructed!==true||p.storageIntegrityVerified!==true||!Array.isArray(p.snapshot?.rows)||p.snapshot.rows.length!==p.sidecarRows||p.snapshot.recordSha256!==p.recordSha256||!c||!declared||c.scope!=='all-physical-sidecar-payload-rows'||fields.some(k=>c[k]!==declared[k]||['recordSha256','wireSha256','sidecarRows','localOperationReceiptsExcluded'].includes(k)&&c[k]!==p[k])||!c.counts||!declared.counts||keys.some(k=>!Number.isSafeInteger(c.counts[k])||c.counts[k]<0||c.counts[k]!==declared.counts[k])||keys.slice(0,4).reduce((n,k)=>n+c.counts[k],0)!==p.sidecarRows||c.counts.pendingNormalRecords!==c.counts.staged+c.counts.pendingWithoutSidecar)issue();
+    return {...c,counts:{...c.counts}};
+}
 // Summarizes an already verified source; it is not an application receipt.
 function createCloneCoverageReport(source, policy) {
     if (source?.contentVerified !== true || source.confirmedCollection?.contentBindingsVerified !== true ||
             policy?.extraRecords !== 'keep' || policy?.collisionPolicy !== 'reject-different')
         throw Object.assign(Error('Verified source and explicit supported clone policy required'), { code: 'CLONE_SOURCE_INCOMPLETE' });
-    if(source.storedAttachmentSnapshot)throw Object.assign(Error('Physical attachment snapshot execution is not integrated yet'),{code:'CLONE_COMPONENT_UNSUPPORTED'});
+    const physical=readClonePhysicalAttachmentCoverage(source);
     const manifest = source.manifest, logs = source.runtimeLogs, entries = manifest.entries;
     const limitations = ['NATIVE_SAVES_USE_INDEPENDENT_LIBRARY', 'MOD_PACKAGES_RETAINED_NOT_INSTALLED',
         'IMPLEMENTED_MODULE_SETTINGS_ONLY', 'TARGET_EXTRA_RECORDS_KEPT', 'PER_PARTICIPANT_CONSISTENCY'];
     if (!source.loadedLibrary) limitations.push('SOURCE_LOADED_LIBRARY_NOT_DECLARED');
+    if(!physical)limitations.push('PHYSICAL_ATTACHMENT_SCOPE_NOT_DECLARED');
+    if(physical?.counts.pendingNormalRecords)limitations.push('ORIGINAL_PENDING_ATTACHMENTS_PRESERVED');
+    if(physical?.counts.orphan||physical?.counts.unbound)limitations.push('UNPUBLISHED_PHYSICAL_ATTACHMENTS_RETAINED');
     if (manifest.warnings.length) limitations.push('SOURCE_WARNINGS_RETAINED_IN_MANIFEST');
     const logRejections = logs.map(p => ({ module: p.scope.split('|')[0],
         rejectedEvents: p.pendingCutoff?.rejectedEvents ?? null,
@@ -21,11 +33,13 @@ function createCloneCoverageReport(source, policy) {
             current: entries.filter(e => e.kind === 'current-save').length,
             slots: entries.filter(e => e.kind === 'slot-save').length,
             implicitRecords: source.implicitRecords.length, storedAttachments: source.timelineAttachments.length,
+            ...(physical?{physicalAttachmentRows:physical.sidecarRows,pendingNormalRecords:physical.counts.pendingNormalRecords}:{}),
             sourceLoadedLibraryEntries: source.loadedLibrary?.entryCount ?? null,
             sourceEditableSlots: source.loadedLibrary?.slotCount ?? null,
             logEvents: logs.reduce((n, p) => n + p.entries, 0),
             modPackagesRetained: entries.filter(e => e.kind === 'mod-package').length },
         sourceLoadedLibrary: source.loadedLibrary ? 'included' : 'not-declared',
+        ...(physical?{physicalAttachmentCoverage:physical,physicalAttachmentDestination:'original-rows-with-local-atomic-import-receipt'}:{}),
         sourceWarningCount: manifest.warnings.length, sourceMissingItemCount: manifest.missingItems.length,
         sourceSessionLogRejectionCounters: logRejections,
         nativeSaveDestination: 'independent-loaded-save-library',
