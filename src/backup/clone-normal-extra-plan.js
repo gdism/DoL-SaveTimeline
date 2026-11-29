@@ -44,7 +44,7 @@ function createCloneNormalExtraPlan(host) {
 // No stage/publish/query call: a missing backup database is observed empty by aborting creation.
 function createCloneNormalReadStore(host) {
     const bytes=createByteTools(host),data=createDataTools(host.JSON),issue=(code,message)=>Object.assign(Error(message),{code});
-    async function snapshot(budget,signal,check){
+    async function snapshot(budget,signal,check,metadataOnly=false,charge){
         check();if(!host.indexedDB)throw issue('ENGINE_UNSUPPORTED','Normal IndexedDB unavailable');
         let absent=false;const db=await new Promise((resolve,reject)=>{const q=host.indexedDB.open('AutoBackup2.Backup',1);let explicit;
             q.onupgradeneeded=()=>{absent=true;explicit=issue('NORMAL_LIBRARY_ABSENT','No normal database');q.transaction.abort();};q.onblocked=()=>{explicit=issue('WRITE_CONFLICT','Normal readonly open blocked');reject(explicit);};q.onerror=()=>absent?resolve(null):reject(explicit||q.error);q.onsuccess=()=>{if(explicit){q.result.close();return;}q.result.onversionchange=()=>q.result.close();resolve(q.result);};});
@@ -57,11 +57,11 @@ function createCloneNormalReadStore(host) {
                 const backups=tx.objectStore('backups'),payloads=tx.objectStore('payloads');
                 if(backups.keyPath!=='backupId'||backups.autoIncrement||backups.indexNames.length!==1||!backups.indexNames.contains('createdAtId')||data.stringify(backups.index('createdAtId').keyPath)!==data.stringify(['createdAt','backupId'])||backups.index('createdAtId').unique||backups.index('createdAtId').multiEntry||payloads.keyPath!=='payloadId'||payloads.autoIncrement||payloads.indexNames.length)throw issue('SCHEMA_UNSUPPORTED','Unknown normal key/index layout');
                 signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}
-                const q=backups.openCursor();q.onsuccess=()=>{try{check();const c=q.result;if(!c)return;if(rows.length>=budget.maxRecords)throw issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal snapshot rows exceeded');const record=c.value;if(!record||typeof record.payloadId!=='string')throw issue('SCHEMA_UNSUPPORTED','Unknown normal payload identity');const p=payloads.get(record.payloadId);p.onsuccess=()=>{try{check();const row={primaryKey:c.key,record,payload:p.result};total+=bytes.bytes(data.stringify(row)).length;if(total>budget.maxTableEncodedBytes)throw issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal snapshot bytes exceeded');rows.push(row);c.continue();}catch(e){fail(e);}};}catch(e){fail(e);}};
+                const q=backups.openCursor();q.onsuccess=()=>{try{check();const c=q.result;if(!c)return;if(rows.length>=budget.maxRecords)throw issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal snapshot rows exceeded');const record=c.value;if(!record||typeof record.payloadId!=='string')throw issue('SCHEMA_UNSUPPORTED','Unknown normal payload identity');const take=row=>{check();total+=bytes.bytes(data.stringify(row)).length;if(total>budget.maxTableEncodedBytes)throw issue('CLONE_INVENTORY_BUDGET_EXCEEDED','Normal snapshot bytes exceeded');charge?.(row);rows.push(row);c.continue();};if(metadataOnly){take({primaryKey:c.key,record});return;}const p=payloads.get(record.payloadId);p.onsuccess=()=>{try{take({primaryKey:c.key,record,payload:p.result});}catch(e){fail(e);}};}catch(e){fail(e);}};
             }catch(e){if(tx)fail(e);else{finish();reject(e);}}
         });
     }
-    return Object.freeze({snapshot});
+    return Object.freeze({snapshot,metadataSnapshot:(budget,signal,check,charge)=>snapshot(budget,signal,check,true,charge)});
 }
 
 function createCloneNormalExtraInspection(host,api,isDisposed,providedStore,providedNormalStore) {
