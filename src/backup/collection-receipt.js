@@ -39,7 +39,7 @@ function createConfirmedCollectionReceipt(host) {
             issue('Confirmed collection scope differs from actual container content');
         if((m.packageVersion===10||m.packageVersion>=11&&Object.hasOwn(m.selection,'loadedLibrary'))&&(m.selection.loadedLibrary!==true||m.loadedLibrary?.state!=='included'||m.loadedLibrary.scope!=='all-retained-loaded-archives-and-entries'))issue('Confirmed collection omits loaded-library content');
         if(c.currentSessionIncluded&&(m.packageVersion<11||m.selection.currentSession!==true||m.currentSession?.state!=='included'||m.entries.filter(e=>e.kind==='current-session').length!==1))issue('Complete current scope differs from actual container');
-        if(c.persistentSettingsIncluded&&(m.packageVersion!==12||!modules(m.selection.persistentRuntimeConfigurations)||m.persistentRuntimeConfigurations?.state!=='included'||m.persistentRuntimeConfigurations.scope!=='stored-snapshot-and-activation'||m.entries.filter(e=>e.kind==='persistent-runtime-configuration').length!==2))issue('Persistent settings scope differs from actual container');
+        if(c.persistentSettingsIncluded&&(m.packageVersion<12||!modules(m.selection.persistentRuntimeConfigurations)||m.persistentRuntimeConfigurations?.state!=='included'||m.persistentRuntimeConfigurations.scope!=='stored-snapshot-and-activation'||m.entries.filter(e=>e.kind==='persistent-runtime-configuration').length!==2))issue('Persistent settings scope differs from actual container');
         if(!Array.isArray(originalRecords)||originalRecords.length!==normal.length)issue('Exact original normal metadata required for collection receipt');
         for(const {record:r} of originalRecords){
             const n=normal.find(e=>e.backupId===r.backupId),side=sides.find(a=>a.backupId===r.backupId);
@@ -47,7 +47,7 @@ function createConfirmedCollectionReceipt(host) {
                 issue('Incomplete or unsupported implicit attachment cannot claim confirmed collection');
         }
     }
-    function index(m) {return {requestId:m.requestId,environment:m.environment,selection:m.selection,entries:m.entries,continuity:m.continuity,...(m.packageVersion>=11?{currentSession:m.currentSession}:{}),...(m.packageVersion>=12?{persistentRuntimeConfigurations:m.persistentRuntimeConfigurations}:{})};}
+    function index(m) {return {requestId:m.requestId,environment:m.environment,selection:m.selection,entries:m.entries,continuity:m.continuity,...(m.packageVersion>=11?{currentSession:m.currentSession}:{}),...(m.packageVersion>=12?{persistentRuntimeConfigurations:m.persistentRuntimeConfigurations}:{}),...(m.packageVersion>=13?{storedAttachmentSnapshot:m.storedAttachmentSnapshot}:{})};}
     async function build(m,input,originalRecords,logPackets) {
         const collection=copy(input);checkContents(m,collection,originalRecords,logPackets);
         const body={collection,contentIndexSha256:await digest(index(m))};

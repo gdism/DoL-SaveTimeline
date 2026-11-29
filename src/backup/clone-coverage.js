@@ -3,6 +3,7 @@ function createCloneCoverageReport(source, policy) {
     if (source?.contentVerified !== true || source.confirmedCollection?.contentBindingsVerified !== true ||
             policy?.extraRecords !== 'keep' || policy?.collisionPolicy !== 'reject-different')
         throw Object.assign(Error('Verified source and explicit supported clone policy required'), { code: 'CLONE_SOURCE_INCOMPLETE' });
+    if(source.storedAttachmentSnapshot)throw Object.assign(Error('Physical attachment snapshot execution is not integrated yet'),{code:'CLONE_COMPONENT_UNSUPPORTED'});
     const manifest = source.manifest, logs = source.runtimeLogs, entries = manifest.entries;
     const limitations = ['NATIVE_SAVES_USE_INDEPENDENT_LIBRARY', 'MOD_PACKAGES_RETAINED_NOT_INSTALLED',
         'IMPLEMENTED_MODULE_SETTINGS_ONLY', 'TARGET_EXTRA_RECORDS_KEPT', 'PER_PARTICIPANT_CONSISTENCY'];

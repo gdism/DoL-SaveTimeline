@@ -24,3 +24,5 @@ test('coverage objects contain copied primitives and cannot mutate verified sour
 });
 
 test('editable slots including tombstones are reported separately from immutable imported mappings',()=>{const e=setup(),r=e.run('source.loadedLibrary.slotCount=3;createCloneCoverageReport(source,policy)');assert.equal(r.counts.sourceEditableSlots,3);assert.equal(r.counts.sourceLoadedLibraryEntries,13);});
+
+test('unintegrated physical snapshot cannot receive a complete clone coverage report',()=>{const e=setup();assert.throws(()=>e.run('source.storedAttachmentSnapshot={};createCloneCoverageReport(source,policy)'),{code:'CLONE_COMPONENT_UNSUPPORTED'});});
