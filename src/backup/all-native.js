@@ -13,9 +13,10 @@ function createAllNativeCollector(host, api) {
         let controller,forward;
         try{
             const input=data.parsePlain(data.stringify(data.nativeData(policy)),4096);
-            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeCurrentSession','includeImplicitRecords','includeStoredAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
-                    ['includeCurrentSession','includeImplicitRecords','includeStoredAttachments'].some(k=>Object.hasOwn(input,k)&&typeof input[k]!=='boolean')||
+            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeCurrentSession','includeImplicitRecords','includeStoredAttachments','includePhysicalAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
+                    ['includeCurrentSession','includeImplicitRecords','includeStoredAttachments','includePhysicalAttachments'].some(k=>Object.hasOwn(input,k)&&typeof input[k]!=='boolean')||
                     Object.hasOwn(input,'attachmentBudgets')&&!input.includeStoredAttachments)issue('REQUEST_INVALID','Explicit current/metadata/attachment selection required');
+            if(input.includePhysicalAttachments&&(!input.includeImplicitRecords||!input.includeStoredAttachments))issue('REQUEST_INVALID','Physical snapshot requires normal metadata and stored attachment selection');
             if(input.includeCurrentSession&&!input.includeCurrent)issue('REQUEST_INVALID','Complete current session requires current native body');let currentSession=null;
             let attachmentBudgets=null;
             if(input.includeStoredAttachments){const reader=createPortableTimelineVerifier(host);try{attachmentBudgets=reader.copyBudgets(input.attachmentBudgets);}finally{reader.dispose();}}
@@ -24,7 +25,7 @@ function createAllNativeCollector(host, api) {
             forward=()=>controller.abort();options?.signal?.addEventListener('abort',forward,{once:true});
             if(options?.signal?.aborted)controller.abort();const signal=controller.signal;
             check(signal);
-            const saves=[],warnings=[],implicitRecords=[],timelineAttachments=[];let chars=0,attachmentChars=0;
+            const saves=[],warnings=[],implicitRecords=[],timelineAttachments=[];let chars=0,attachmentChars=0,storedAttachmentSnapshot=null,physicalAttachmentCoverage=null;
             const recordCodec=input.includeImplicitRecords||input.includeStoredAttachments?createArchiveImplicitRecord(host):null;
             function freezeTree(value){if(value&&typeof value==='object'){Object.values(value).forEach(freezeTree);Object.freeze(value);}return value;}
             function retain(save){
@@ -93,7 +94,7 @@ function createAllNativeCollector(host, api) {
                 // that exact record, detached from the provider, rather than reconstructing metadata.
                 const originalRecord=recordCodec?recordCodec.freeze(record):null;
                 let included=false;
-                if(input.includeStoredAttachments&&record.attachmentState!=='absent'){
+                if(input.includeStoredAttachments&&record.attachmentState!=='absent'&&!(input.includePhysicalAttachments&&record.status==='pending-attachment')){
                     const selected=Object.fromEntries(['backupId','recordSha256','payloadSha256','revision'].map(k=>[k,originalRecord[k]]));
                     const stored=value(await api.readStoredTimelineAttachment(selected,attachmentBudgets,{signal:signal}));check(signal);
                     if(!stored.storedPreparedChainVerified||!stored.immutable||typeof stored.wire!=='string'||!stored.wire.length)issue('ATTACHMENT_UNAVAILABLE','Verified immutable stored attachment required');
@@ -104,13 +105,19 @@ function createAllNativeCollector(host, api) {
                 retain({kind:'implicit',text:source.text,backupId:item.backupId,nativeOnly:!included,sourceRevision:item.payloadSha256,
                     profileRef:record.profileRef?{profileId:record.profileRef.profileId}:null});
                 if(recordCodec)implicitRecords.push(freezeTree({backupId:item.backupId,record:originalRecord}));
-                if(!included&&(item.status==='pending-attachment'||record.attachmentState==='stored-verified'))warnings.push({code:'CHAIN_ATTACHMENT_NOT_INCLUDED',backupId:item.backupId});
+                if(!input.includePhysicalAttachments&&!included&&(item.status==='pending-attachment'||record.attachmentState==='stored-verified'))warnings.push({code:'CHAIN_ATTACHMENT_NOT_INCLUDED',backupId:item.backupId});
                 warnings.push(...(result.warnings||[]));options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
+            }
+            if(input.includePhysicalAttachments){
+                if(typeof api.prepareStoredTimelineAttachmentSnapshot!=='function')issue('ATTACHMENT_COVERAGE_UNAVAILABLE','Complete physical attachment snapshot unavailable');
+                const frozen=value(await api.prepareStoredTimelineAttachmentSnapshot(attachmentBudgets.snapshot,{signal}));check(signal);const verified=value(await createStoredAttachmentSnapshot(host,()=>disposed).verify(frozen.wire,attachmentBudgets.snapshot,{signal,expectedWireSha256:frozen.wireSha256}));check(signal);if(!verified.compatible)issue('ENVIRONMENT_MISMATCH','Physical snapshot production environment differs');
+                storedAttachmentSnapshot=freezeTree({wire:frozen.wire,budget:data.nativeData(attachmentBudgets.snapshot)});physicalAttachmentCoverage=freezeTree(createArchiveStoredAttachmentSnapshot(host).normalCoverage(verified,implicitRecords));
             }
             const final=await scan();check(signal);
             if(data.stringify(initial)!==data.stringify(final))issue('SOURCE_CHANGED','Normal-save source inventory changed; collect again explicitly');
             return ok({scope:'all-native-saves',saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
+                ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
                 counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
                 consistency:'bookend-checked',nativeOnly:timelineAttachments.length===0},warnings);
         }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message});}
