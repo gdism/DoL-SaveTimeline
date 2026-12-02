@@ -31,7 +31,50 @@ function createNativeSaveCodec(host) {
         }
         return { historyCount: frames.length, activeIndex: st.index, identity: envelope.id, representation: hasHistory ? 'history' : 'delta' };
     }
-    function decode(text, expectedId, domId) {
+    function compressed(envelope) {
+        const frames = envelope.state.history || envelope.state.delta;
+        return envelope.metadata?.jsoncompressed === 1 || frames.some(frame => frame?.compressed === 1);
+    }
+    // The game mutates its argument. Keep the original dictionary and wire frames for archival consumers.
+    function normalizeHistory(envelope) {
+        try {
+            if (typeof host.DoLSave?.decompressIfNeeded !== 'function')
+                throw Object.assign(new Error('DoLSave.decompressIfNeeded required for this native save'), {code:'DOL_DECOMPRESSION_UNAVAILABLE'});
+            const copy = data.parse(data.stringify(envelope));
+            const state = copy.state;
+            if (state.delta) {
+                const history = [state.delta[0]];
+                let size = data.stringify(history[0]).length;
+                for (let index = 1; index < state.delta.length; index++) {
+                    if (typeof host.State?.deltaDecode !== 'function')
+                        throw Object.assign(new Error('Native delta decoder unavailable'), {code:'ENGINE_UNSUPPORTED'});
+                    const next = host.State.deltaDecode([history[index - 1], state.delta[index]])?.[1];
+                    if (!next) throw new Error('Invalid reconstructed native moment');
+                    size += data.stringify(next).length;
+                    if (size > maxExpandedChars)
+                        throw Object.assign(new Error('Expanded native history limit exceeded'), {code:'SAVE_EXPANSION_LIMIT'});
+                    history.push(next);
+                }
+                state.history = history;
+                delete state.delta;
+            }
+            const count = state.history.length, activeIndex = state.index;
+            host.DoLSave.decompressIfNeeded(copy);
+            if (copy.state !== state || state.history?.length !== count || state.index !== activeIndex)
+                throw new Error('DoL decompression changed history length or active index');
+            if (state.history.some(frame => frame?.compressed === 1))
+                throw new Error('Native decompressor left compressed moments');
+            if (copy.metadata?.jsoncompressed === 1) copy.metadata.jsoncompressed = 0;
+            data.validateNativeTree(copy, {expandedLimit:maxExpandedChars});
+            const wire = data.stringify(copy);
+            if (wire.length > maxExpandedChars)
+                throw Object.assign(new Error('Expanded native history limit exceeded'), {code:'SAVE_EXPANSION_LIMIT'});
+            const normalized = data.parse(wire);
+            validate(normalized);
+            return ok({envelope:normalized});
+        } catch (error) { return fail(error, 'normalize-native-history'); }
+    }
+    function decode(text, expectedId, domId, options) {
         try {
             if (typeof text !== 'string' || text.length > maxCompressedChars) throw new Error('compressed save limit exceeded');
             const jsonText = decodeNativeBase64(text, maxExpandedChars);
@@ -47,15 +90,21 @@ function createNativeSaveCodec(host) {
             data.validateNativeTree(nativeEnvelope);
             const summary = validate(nativeEnvelope);
             if (expectedId && nativeEnvelope.id !== expectedId) throw new Error('save identity mismatch');
-            let envelope = null;
-            const warnings = [];
-            try { envelope = data.fromNativeData(nativeEnvelope); }
+            let envelope = null, normalizedNativeEnvelope = null;
+            const warnings = [], dolCompressed=compressed(nativeEnvelope);
+            if(dolCompressed){
+                const normalized=normalizeHistory(nativeEnvelope);
+                if(normalized.ok)normalizedNativeEnvelope=normalized.value.envelope;
+                else if (options?.requireExpanded) return normalized;
+                else warnings.push({code:normalized.code,path:normalized.details.path,reason:normalized.details.reason});
+            }
+            try { if(!dolCompressed||normalizedNativeEnvelope)envelope = data.fromNativeData(normalizedNativeEnvelope||nativeEnvelope); }
             catch (error) {
                 if (error.code !== 'CODEC_UNSUPPORTED_TYPE') throw error;
                 warnings.push({ code: 'NATIVE_REVIVAL_PRESERVED', path: error.path, reason: error.message });
             }
             return ok({ envelope: envelope, nativeEnvelope: nativeEnvelope,
-                typedSupported: envelope !== null, summary: summary }, warnings);
+                typedSupported: envelope !== null, summary: summary, dolCompressed, normalizedNativeEnvelope }, warnings);
         } catch (error) { return fail(error, 'decode'); }
     }
     function encode(envelope, domId) {

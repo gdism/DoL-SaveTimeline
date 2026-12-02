@@ -10,6 +10,7 @@ function resolveGameHost() {
         get Save() { return typeof Save === 'undefined' ? window.SugarCube && window.SugarCube.Save : Save; },
         get Story() { return typeof Story === 'undefined' ? window.SugarCube && window.SugarCube.Story : Story; },
         get idb() { return typeof idb === 'undefined' ? undefined : idb; },
+        get DoLSave() { return typeof DoLSave === 'undefined' ? window.DoLSave : DoLSave; },
         get LZString() { return typeof LZString === 'undefined' ? undefined : LZString; },
         get StartConfig() { return typeof StartConfig === 'undefined' ? undefined : StartConfig; },
         get JSON() { return JSON; },

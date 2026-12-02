@@ -172,9 +172,18 @@ function createDataTools(json, methods) {
         check(result, 0);
         return result;
     }
-    function validateNativeTree(value) {
+    function validateNativeTree(value, options) {
+        // A dictionary may share decoded values across paths. In that case count
+        // each occurrence before serializing it and still reject actual cycles.
         const seen = new WeakSet();
+        let remaining = options?.expandedLimit;
+        function charge(size) {
+            if (remaining === undefined) return;
+            remaining -= size;
+            if (remaining < 0) throw Object.assign(new Error('Expanded native history limit exceeded'), {code:'SAVE_EXPANSION_LIMIT'});
+        }
         function visit(v, path, depth) {
+            charge(typeof v === 'string' ? v.length + 2 : 1);
             if (depth > maxDepth) reject(path, 'maximum nesting exceeded');
             if (v === null || typeof v === 'string' || typeof v === 'boolean' ||
                     typeof v === 'number' && Number.isFinite(v)) return;
@@ -186,11 +195,13 @@ function createDataTools(json, methods) {
             if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) reject(path, 'non-JSON prototype');
             if (Array.isArray(v) && Object.keys(v).length !== v.length) reject(path, 'sparse/extended native array');
             for (const key of Object.keys(v)) {
+                if (!Array.isArray(v)) charge(key.length + 3);
                 checkKey(key, path + '.' + key);
                 const d = Object.getOwnPropertyDescriptor(v, key);
                 if (d.get || d.set) reject(path + '.' + key, 'accessor property');
                 visit(d.value, path + '.' + key, depth + 1);
             }
+            if (remaining !== undefined) seen.delete(v);
         }
         visit(value, '$', 0);
     }
