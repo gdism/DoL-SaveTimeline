@@ -53,11 +53,16 @@ function createSlotReader(host) {
             delete frame.baddies;
         }
     }
-    async function normalize(slotRef, source) {
-        if (source === null) return {slotRef:slotRef, status:'empty'};
+    async function snapshot(source) {
+        if (source === null) return {status:'empty'};
         if (source === undefined) error('SLOT_READ_FAILED', 'slot read returned undefined');
         const frozen = cloneValue(source);
         const revision = await bytes.sha256(bytes.bytes(data.stringify(data.nativeData(frozen))));
+        return {status:'readable', frozen, revision};
+    }
+    async function normalize(slotRef, selected) {
+        if (selected.status === 'empty') return {slotRef:slotRef, status:'empty'};
+        const {frozen, revision} = selected;
         const envelope = frozen.envelope;
         if (!envelope || typeof envelope !== 'object' || !envelope.state ||
             envelope.id !== host.Config?.saves?.id) error('SLOT_READ_FAILED', 'missing or incompatible save identity');
@@ -112,8 +117,11 @@ function createSlotReader(host) {
     async function read(slotRef, expectedRevision) {
         try {
             slotRef = checkRef(slotRef);
-            const first = await normalize(slotRef, await readSource(slotRef));
-            const second = await normalize(slotRef, await readSource(slotRef));
+            const namespace = host.Config?.saves?.id, domId = host.Story?.domId;
+            const first = await normalize(slotRef, await snapshot(await readSource(slotRef)));
+            const second = await snapshot(await readSource(slotRef));
+            if (host.Config?.saves?.id !== namespace || host.Story?.domId !== domId)
+                error('SOURCE_CHANGED', 'game identity changed during slot read');
             if (first.status !== second.status || first.revision !== second.revision ||
                 expectedRevision !== undefined && first.revision !== expectedRevision) error('SOURCE_CHANGED', 'slot changed since selection/during read');
             return ok(first, first.warnings);

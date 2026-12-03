@@ -178,3 +178,48 @@ test('slot codec failure retains its phase path and source reference',async()=>{
     assert.equal(r.details.cause.path,'$.state.history.0.variables.example');
     assert.equal(r.details.cause.slotRef.id,'1');
 });
+
+test('slot double read converts native body once and still rejects changed second source',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        const original=createNativeSaveCodec; let conversions=0;
+        createNativeSaveCodec=h=>{const c=original(h);return {...c,encodeNativeEnvelope(...args){conversions++;return c.encodeNativeEnvelope(...args);}};};
+        const same=await createSlotReader(host).read(ref);
+        let reads=0;
+        host.idb.getItem=async()=>{reads++;if(reads===2)stored.data.history[0].variables.value++;return stored;};
+        const changed=await createSlotReader(host).read(ref);
+        return {same,changed,conversions,reads};
+    });
+    assert.equal(r.same.ok,true);
+    assert.equal(r.changed.code,'SOURCE_CHANGED');
+    assert.equal(r.conversions,2);
+    assert.equal(r.reads,2);
+});
+
+test('identity changed between raw reads refuses a stale slot conversion',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        let reads=0;
+        host.idb.getItem=async()=>{if(++reads===2)Config.saves.id='different-game';return stored;};
+        return createSlotReader(host).read(ref);
+    });
+    assert.equal(r.code,'SOURCE_CHANGED');
+    assert.match(r.details.reason,/identity changed/);
+});
+
+test('raw slot presence changes and structural changes refuse the selected revision',async()=>{
+    for(const mode of ['removed','added','structure']){
+        const e=setup();e.context.mode=mode;
+        const r=await run(e,async function(){
+            let reads=0;
+            host.Save={slots:{length:1,get:()=>{
+                reads++;
+                if(mode==='removed'&&reads===2||mode==='added'&&reads===1)return null;
+                if(mode==='structure'&&reads===2)base.state={index:0};
+                return base;
+            }}};
+            return reader.read({backend:'legacy',kind:'manual',id:'0'});
+        });
+        assert.equal(r.code,'SOURCE_CHANGED',mode);
+    }
+});
