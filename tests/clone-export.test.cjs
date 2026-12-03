@@ -9,3 +9,62 @@ test('an existing independent library without explicit budgets refuses rather th
 test('explicit loaded snapshot selection and recursive budgets freeze with the common content request',async()=>{const e=setup(),r=await e.run(async function(){plan.loadedLibraryBudgets={marker:'original'};plan.loadedArchiveBudget={maxDepth:8,maxBytes:1000000,maxMs:1000};let observed,builtRequest;api.prepareLoadedLibrarySnapshot=async(b,o)=>{observed={b,o};return ok({wire:'owned-wire',recordSha256:'a'.repeat(64),wireSha256:'b'.repeat(64),archiveCount:1,entryCount:7});};api.prepareFullExport=async request=>{builtRequest=request;return ok({handle:'owned',manifest:{completion:'complete',missingItems:[],continuity:{state:'not-provided'}}});};const pending=exporter.prepare(plan);plan.loadedLibraryBudgets.marker='changed';plan.loadedArchiveBudget.maxDepth=1;const result=await pending;return {result,observed,builtRequest};});assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.observed.b.marker,'original');assert.equal(r.observed.o.loadedArchiveBudget.maxDepth,8);assert.equal(r.builtRequest.loadedLibrary.wire,'owned-wire');assert.equal(r.result.value.cloneContentExport.loadedLibraryCoverage.entryCount,7);});
 
 test('forced full export refuses uncarried physical rows before ZIP preparation with explicit counts',async()=>{const e=setup(),r=await e.run(async function(){api.inspectStoredTimelineAttachmentInventory=async()=>{const v=emptyStoredAttachmentInventory();v.entries=[{classification:'orphan'}];v.counts.orphan=1;v.physicalRowsObserved=1;return ok(v);};return {result:await exporter.prepare(plan),builds};});assert.equal(r.result.code,'ATTACHMENT_COVERAGE_CHANGED');assert.equal(r.result.details.cloneExportStage,'check-physical-attachment-coverage');assert.equal(r.result.details.storedAttachmentCoverage.counts.orphan,1);assert.equal(r.result.details.partialFallbackUsed,false);assert.equal(r.builds,0);});
+
+function absentPresence(namespace){
+ return {namespace,scope:'rewind|'+namespace,state:'verified-absent',
+  ranges:['AutoBackup2.Timeline','AutoBackup2.RuntimeLog','AutoBackup2.RuntimeSettings','AutoBackup2.ActiveRuntimeSettings']
+   .map(database=>({database,state:'verified-absent',reason:'database-not-present'})),
+  consistency:'per-database-readonly-transactions',inspectedAt:'2026-12-04T00:00:00.000Z',persistentDataWritten:false,
+  sourceAuthenticated:false,timelineScope:'all-rows-conservative',logAndSettingsScope:'current-namespace-rewind'};
+}
+test('provider absent and persistence verified empty selects backup-only v6 and checks both bookends',async()=>{
+ const e=setup();e.evaluate(absentPresence.toString());
+ const r=await e.run(async function(){
+  let inspections=0;api.inspectConnectedRewindExport=()=>failure('REWIND_EXPORT_UNAVAILABLE','inspect');
+  api.inspectRewindPersistentPresence=async()=>{inspections++;return ok(absentPresence(host.Config.saves.id));};
+  const original=api.collectExportContent;
+  api.collectExportContent=async request=>{const r=await original(request);Object.assign(r.value.coverage,{
+   configurationModules:['backup'],persistentConfigurationModules:['backup'],logModules:['backup'],
+   persistentSettingsIncluded:false,historicalSettings:null,latestLiveTimelineIncluded:false});return r;};
+  let builtCollection;
+  api.prepareFullExport=async request=>{builds++;builtCollection=request.confirmedCollection;return ok({handle:'h',manifest:{completion:'complete',missingItems:[],continuity:{state:'not-provided'}}});};
+  return {result:await exporter.prepare(plan),chosen,inspections,get collection(){return builtCollection;}};
+ });
+ assert.equal(r.result.ok,true,JSON.stringify(r.result));
+ assert.equal(r.collection.format,'ab2-confirmed-content-collection-v6');
+ assert.equal(r.inspections,3);
+ assert.deepEqual(Array.from(r.chosen.configurationModules),['backup']);
+ assert.equal(r.chosen.historicalSettings,false);
+ assert.equal(Object.hasOwn(r.chosen,'liveTimelineBudgets'),false);
+});
+test('missing provider never turns retained data read errors or changing absence into partial success',async()=>{
+ for(const fault of ['present','error','changed','provider']){
+  const e=setup();e.evaluate(absentPresence.toString());e.context.probeFault=fault;
+  const r=await e.run(async function(){
+   let calls=0;api.inspectConnectedRewindExport=()=>probeFault==='provider'&&calls>0?ok({available:true}):failure('REWIND_EXPORT_UNAVAILABLE','inspect');
+   api.inspectRewindPersistentPresence=async()=>{calls++;if(probeFault==='error')return failure('PRESENCE_BLOCKED','probe');
+    const p=absentPresence(host.Config.saves.id);if(probeFault==='present'||probeFault==='changed'&&calls>1)p.state='present';return ok(p);};
+   const original=api.collectExportContent;api.collectExportContent=async request=>{const r=await original(request);
+    Object.assign(r.value.coverage,{configurationModules:['backup'],persistentConfigurationModules:['backup'],logModules:['backup'],
+    historicalSettings:null,latestLiveTimelineIncluded:false});return r;};
+   return {result:await exporter.prepare(plan),builds};
+  });
+  assert.equal(r.result.ok,false,fault);assert.equal(r.builds,0,fault);
+ }
+});
+
+test('provider appearing inside the final probe rejects and releases the prepared handle once',async()=>{
+ const e=setup();e.evaluate(absentPresence.toString());
+ const r=await e.run(async function(){
+  let probes=0,available=false;
+  api.inspectConnectedRewindExport=()=>available?ok({available:true}):failure('REWIND_EXPORT_UNAVAILABLE','inspect');
+  api.inspectRewindPersistentPresence=async()=>{if(++probes===3)available=true;return ok(absentPresence(host.Config.saves.id));};
+  const original=api.collectExportContent;api.collectExportContent=async request=>{const r=await original(request);
+   Object.assign(r.value.coverage,{configurationModules:['backup'],persistentConfigurationModules:['backup'],logModules:['backup'],
+   historicalSettings:null,latestLiveTimelineIncluded:false});return r;};
+  return {result:await exporter.prepare(plan),builds,released};
+ });
+ assert.equal(r.result.code,'SOURCE_CHANGED');
+ assert.equal(r.builds,1);
+ assert.deepEqual(Array.from(r.released),['export-handle']);
+});

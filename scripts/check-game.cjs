@@ -216,7 +216,7 @@ async function check(profile, html) {
     record.profiles.push(report); save();
     const folder = path.join(out, profile);
     fs.mkdirSync(folder);
-    const poolLabel=profile==='combined'&&process.argv.includes('--independent-clone-profile')&&!process.argv.includes('--reverse-clone-profile')?'backup-only':profile,lease=reuseTestProfiles?require('./owned-browser-profile.cjs').leaseProfile(workspace,poolLabel):null;
+    const poolLabel=profile==='backup-only'&&process.argv.includes('--single-module-target-profile')?'combined':profile==='combined'&&process.argv.includes('--independent-clone-profile')&&!process.argv.includes('--reverse-clone-profile')?'backup-only':profile,lease=reuseTestProfiles?require('./owned-browser-profile.cjs').leaseProfile(workspace,poolLabel):null;
     const browserProfile=lease?lease.folder:path.join(folder,'browser-profile');
     if(!lease)fs.mkdirSync(browserProfile);
     report.browserProfile={path:browserProfile,reusedPool:!!lease};
@@ -338,6 +338,29 @@ async function check(profile, html) {
         if(exerciseAtomicCutoff){report.stage='atomic-cutoff';save();const probe=require('../tests/browser-atomic-cutoff.cjs');report.atomicCutoff=await observedProbe(client,'('+probe.toString()+')()',report,'atomicCutoff');if(report.atomicCutoff?.status!=='passed')throw Error('Atomic cutoff check failed');save();}
         if(exerciseRecordingFrontier){report.stage='recording-frontier';save();const probe=require('../tests/browser-recording-frontier.cjs');report.recordingFrontier=await observedProbe(client,'('+probe.toString()+')()',report,'recordingFrontier');if(report.recordingFrontier?.status!=='passed')throw Error('Recording frontier check failed');save();}
         if(process.argv.includes('--rewind-persistence')){report.stage='rewind-persistence';save();const probe=require('../tests/browser-rewind-persistence.cjs'),source=fs.readFileSync(path.join(__dirname,'../src/shared/result.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../src/backup/rewind-persistence.js'),'utf8');report.rewindPersistence=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(source)+')',report,'rewindPersistence');if(report.rewindPersistence?.status!=='passed')throw Error('Rewind persistence check failed');save();}
+        if(process.argv.includes('--backup-only-full-export')){
+            report.stage='backup-only-full-export';save();
+            const probe=require('../tests/browser-backup-only-full-export.cjs'),sourceArg=process.argv.find(v=>v.startsWith('--backup-only-source='));
+            let sourceInput=null;
+            if(sourceArg&&profile==='backup-only'){
+                const sourceFolder=path.resolve(sourceArg.slice('--backup-only-source='.length)),allowed=path.join(workspace,'test-runs')+path.sep;
+                if(!sourceFolder.startsWith(allowed))throw Error('Independent source must remain inside task evidence');
+                const old=JSON.parse(fs.readFileSync(path.join(sourceFolder,'game-check.json'),'utf8')),producer=old.profiles.find(p=>p.profile==='backup-only');
+                const disk=fs.readFileSync(path.join(sourceFolder,'backup-only/backup-only-source.zip'));
+                if(old.status!=='passed'||digest(disk)!==producer?.backupOnlyFullExport?.sourceSha256)throw Error('Verified independent source required');
+                sourceInput={base64:disk.toString('base64'),sha256:digest(disk)};
+            }
+            const args=[process.argv.includes('--backup-only-protection'),process.argv.includes('--backup-only-apply'),sourceInput,process.argv.includes('--save-backup-only-source')];
+            report.backupOnlyFullExport=await observedProbe(client,'('+probe.toString()+')(...'+JSON.stringify(args)+')',report,'backupOnlyFullExport');
+            if(report.backupOnlyFullExport?.status!=='passed')throw Error('Backup-only full export failed');
+            if(report.backupOnlyFullExport.sourceBase64){
+                const disk=Buffer.from(report.backupOnlyFullExport.sourceBase64,'base64');
+                if(digest(disk)!==report.backupOnlyFullExport.sourceSha256)throw Error('Source bytes differ');
+                fs.writeFileSync(path.join(folder,'backup-only-source.zip'),disk,{flag:'wx'});
+                delete report.backupOnlyFullExport.sourceBase64;
+            }
+            save();
+        }
         if(exerciseHealthyNativeSave){report.stage='healthy-native-save';save();const probe=require('../tests/browser-healthy-native-save.cjs');report.healthyNativeSave=await observedProbe(client,'('+probe.toString()+')()',report,'healthyNativeSave');if(report.healthyNativeSave?.status!=='passed')throw Error('Healthy native save check failed');save();}
         if(exerciseCaptureVersion){report.stage='capture-version';save();const probe=require('../tests/browser-capture-version.cjs');report.captureVersion=await observedProbe(client,'('+probe.toString()+')()',report,'captureVersion');if(report.captureVersion?.status!=='passed')throw Error('Native capture version check failed');save();}
         if(exerciseEntryRestore){

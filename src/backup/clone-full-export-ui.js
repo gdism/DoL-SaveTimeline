@@ -3,7 +3,7 @@ function createCloneFullExportFlow(host, api, ownerDisposed) {
     let phase = 'idle', prepared = null, result = null, controller = null, disposed = false;
     const gone = () => disposed || ownerDisposed?.(), listeners = new Set();
     function inspect() { return { phase: gone() ? 'disposed' : phase, active: !!controller, canDownload: !gone() && !controller && !!prepared,
-        prepared: prepared ? { filename: prepared.filename, byteCount: prepared.byteCount, sha256: prepared.sha256, completion: prepared.completion,...(prepared.cloneContentExport?.physicalAttachmentCoverage?{physicalAttachmentCoverage:data.nativeData(prepared.cloneContentExport.physicalAttachmentCoverage)}:{}) } : null,
+        prepared: prepared ? { filename: prepared.filename, byteCount: prepared.byteCount, sha256: prepared.sha256, completion: prepared.completion,...(prepared.cloneContentExport?.rewindPresence?{rewindPresence:data.nativeData(prepared.cloneContentExport.rewindPresence)}:{}),...(prepared.cloneContentExport?.physicalAttachmentCoverage?{physicalAttachmentCoverage:data.nativeData(prepared.cloneContentExport.physicalAttachmentCoverage)}:{}) } : null,
         result: result ? data.nativeData(result) : null }; }
     function notify() { for (const f of listeners) try { f(inspect()); } catch (_) {} }
     function release() { if (prepared) api.releaseExport(prepared.handle); prepared = null; }
@@ -73,11 +73,12 @@ function installCloneFullExportUI(host, api, parent) {
     function render() {
         if (disposed) return;
         const s = flow.inspect(), r = s.result; panel.dataset.phase = s.phase; panel.dataset.active = String(s.active); panel.dataset.resultCode = r?.code || ''; panel.dataset.diskConfirmed = 'false';
+        const moduleScope=s.prepared?.rewindPresence?.state==='verified-absent'?' 回溯模块当前未加载；已核验的相关持久数据为空，本包包含备份模块内容。':'';
         prepare.disabled = s.active; download.disabled = !s.canDownload; parameters?.setDisabled(s.active);
         if (localError) message.textContent = '尚未准备：' + localError + '。补齐后手动重试。';
         else if (s.active) message.textContent = '正在收集并核验完整清单，尚未请求下载。';
-        else if (s.phase === 'download-requested') message.textContent = '已向浏览器请求下载，请在下载列表确认文件落盘；模组不能确认磁盘已保存。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage);
-        else if (s.phase === 'ready') message.textContent = '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage);
+        else if (s.phase === 'download-requested') message.textContent = '已向浏览器请求下载，请在下载列表确认文件落盘；模组不能确认磁盘已保存。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
+        else if (s.phase === 'ready') message.textContent = '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
         else if (r && !r.ok) message.textContent = '未完成：' + r.code + (r.details?.reason ? '：' + r.details.reason : '') +
             (r.details?.missingItems?.length ? '；缺件：' + r.details.missingItems.map(v => v.name || v.ref || v.kind || v.code).join('；') : '') + '。未自动缩减或重试；请处理原因后手动重试。';
         else if (s.phase === 'cancelled') message.textContent = '已取消准备，未请求下载；持久数据未删除。';
