@@ -223,3 +223,29 @@ test('raw slot presence changes and structural changes refuse the selected revis
         assert.equal(r.code,'SOURCE_CHANGED',mode);
     }
 });
+
+test('whole native collection converts each slot once while checking raw revisions at both bookends',async()=>{
+ for(const changed of [false,true]){
+  const e=setup();e.context.changed=changed;e.context.TestAbortController=AbortController;e.run('host.AbortController=TestAbortController;');
+  for(const f of ['src/backup/record-content.js','src/backup/all-native.js'])e.run(fs.readFileSync(path.join(root,f),'utf8'));
+  const r=await run(e,async function(){
+   const original=createNativeSaveCodec;let conversions=0,inventoryCalls=0;
+   createNativeSaveCodec=h=>{const c=original(h);return {...c,encodeNativeEnvelope(...args){conversions++;return c.encodeNativeEnvelope(...args);}};};
+   const selected=createSlotReader(host);
+   host.Save={slots:{length:1,get:()=>null}};
+   const api={
+    enumerateSlotRevisions:async backends=>{inventoryCalls++;return selected.enumerateRevisions(backends);},
+    enumerateSlots:()=>{throw Error('Full conversion inventory used');},
+    readSlot:async(ref,revision)=>{const r=await selected.read(ref,revision);if(changed)stored.data.history[0].variables.value++;return r;},
+    queryImplicit:async()=>ok({entries:[],exhausted:true,nextCursor:null})
+   };
+   const r=await createAllNativeCollector(host,api).collect({includeCurrent:false});
+   return {r,conversions,inventoryCalls,calls};
+  });
+  assert.equal(r.conversions,1);
+  assert.equal(r.inventoryCalls,2);
+  assert.equal(r.calls.writes+r.calls.loads,0);
+  if(changed)assert.equal(r.r.code,'SOURCE_CHANGED');
+  else{assert.equal(r.r.ok,true,JSON.stringify(r.r));assert.equal(r.r.value.counts.slots,1);}
+ }
+});

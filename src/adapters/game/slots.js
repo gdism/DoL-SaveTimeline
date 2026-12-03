@@ -114,20 +114,22 @@ function createSlotReader(host) {
     function asFailure(e, phase, slotRef) {
         return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null, ...(e.cause ? {cause:{...sourceFailureDetails({details:{cause:e.cause}}), slotRef:slotRef || null}} : {})});
     }
-    async function read(slotRef, expectedRevision) {
+    async function read(slotRef, expectedRevision, revisionOnly) {
         try {
             slotRef = checkRef(slotRef);
             const namespace = host.Config?.saves?.id, domId = host.Story?.domId;
-            const first = await normalize(slotRef, await snapshot(await readSource(slotRef)));
+            const observed = await snapshot(await readSource(slotRef));
+            const first = revisionOnly ? {slotRef, status:observed.status, revision:observed.revision} : await normalize(slotRef, observed);
             const second = await snapshot(await readSource(slotRef));
             if (host.Config?.saves?.id !== namespace || host.Story?.domId !== domId)
                 error('SOURCE_CHANGED', 'game identity changed during slot read');
             if (first.status !== second.status || first.revision !== second.revision ||
                 expectedRevision !== undefined && first.revision !== expectedRevision) error('SOURCE_CHANGED', 'slot changed since selection/during read');
+            if(revisionOnly)return ok(first.status==='empty'?{slotRef,status:'empty'}:{slotRef,status:'observed',revision:first.revision,nativeBodyVerified:false});
             return ok(first, first.warnings);
         } catch (e) { return asFailure(e, 'read-slot', slotRef); }
     }
-    async function enumerate(backends) {
+    async function enumerate(backends, revisionOnly) {
         try {
             if (!Array.isArray(backends) || !backends.length || new Set(backends).size !== backends.length ||
                 backends.some(b => !['idb','legacy'].includes(b))) error('SLOT_READ_FAILED', 'explicit backend list required');
@@ -157,7 +159,7 @@ function createSlotReader(host) {
                     }
                     result.backends.push({backend:backend, status:'available', enabled:backend==='idb'?!!host.idb.active:!!host.Save?.slots?.ok});
                     for (const slotRef of references) {
-                        const entry = await read(slotRef);
+                        const entry = await read(slotRef,undefined,revisionOnly);
                         if (!entry.ok) result.slots.push({slotRef:slotRef,status:'failed',error:entry});
                         else {
                             const {text, warnings, ...summary} = entry.value;
@@ -194,5 +196,5 @@ function createSlotReader(host) {
             }return ok(result);
         }catch(e){return asFailure(e,'slot-references');}
     }
-    return Object.freeze({enumerate:enumerate, read:read,references:references});
+    return Object.freeze({enumerate:backends=>enumerate(backends,false),enumerateRevisions:backends=>enumerate(backends,true), read:(slotRef,expectedRevision)=>read(slotRef,expectedRevision,false),references:references});
 }

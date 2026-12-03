@@ -45,7 +45,7 @@ function createAllNativeCollector(host, api) {
                 if(session)currentSession={wire:session.wire,capturedAt,nativeSha256:await createByteTools(host).sha256(createByteTools(host).bytes(value(result).text))};
             }
             async function scan(){
-                check(signal);const slots=value(await api.enumerateSlots(['idb','legacy']));check(signal);
+                check(signal);const revisions=typeof api.enumerateSlotRevisions==='function';const slots=value(await (revisions?api.enumerateSlotRevisions(['idb','legacy']):api.enumerateSlots(['idb','legacy'])));check(signal);
                 if(!Array.isArray(slots.backends)||!Array.isArray(slots.slots))issue('MISSING_CONTENT','Invalid native backend inventory');
                 for (const backend of ['idb','legacy']) {
                     const rows=slots.backends.filter(item=>item.backend===backend);
@@ -55,7 +55,7 @@ function createAllNativeCollector(host, api) {
                 const native=[],implicit=[],known=new Set(),cursors=new Set();let cursor=null;
                 for(const item of slots.slots){
                     if(item.status==='empty')continue;
-                    if(item.status!=='readable'){ const cause=sourceFailureDetails(item.error); cause.slotRef={...item.slotRef}; issue('MISSING_CONTENT','Unreadable native slot '+item.slotRef.backend+'/'+item.slotRef.id+' at '+(cause.phase||'read-slot')+(cause.path?' '+cause.path:'')+': '+(cause.reason||cause.code||'Read failed'),cause); }
+                    if(item.status!==(revisions?'observed':'readable')){ const cause=sourceFailureDetails(item.error); cause.slotRef={...item.slotRef}; issue('MISSING_CONTENT','Unreadable native slot '+item.slotRef.backend+'/'+item.slotRef.id+' at '+(cause.phase||'read-slot')+(cause.path?' '+cause.path:'')+': '+(cause.reason||cause.code||'Read failed'),cause); }
                     const ref=item.slotRef;
                     if(!ref||!['idb','legacy'].includes(ref.backend)||!['manual','auto'].includes(ref.kind)||typeof ref.id!=='string'||!sha.test(item.revision))issue('SOURCE_READ_FAILED','Invalid native slot inventory');
                     const key=slotKey(ref);if(known.has(key))issue('SOURCE_READ_FAILED','Duplicate native slot source');known.add(key);

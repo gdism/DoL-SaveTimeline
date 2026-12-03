@@ -130,6 +130,8 @@ function createBackupModule(adapter, services, host, options) {
         captureNativeSave: function (policy, options) {
             return disposed ? failure('MODULE_DISPOSED', 'capture') : current ? current.capture(policy, options) : adapter.createSaveCodec().captureCurrent(policy);
         },
+        enumerateSlotRevisions: backends => disposed ? Promise.resolve(failure('MODULE_DISPOSED','enumerate-slot-revisions')) :
+            adapter.createSlotReader().enumerateRevisions(backends),
         enumerateSlots: function (backends) {
             return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : adapter.createSlotReader().enumerate(backends);
         },
