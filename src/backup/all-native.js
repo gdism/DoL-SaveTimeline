@@ -2,9 +2,9 @@
 function createAllNativeCollector(host, api) {
     const data=createDataTools(host.JSON), sha=/^[0-9a-f]{64}$/, uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     let active=null,disposed=false;
-    function issue(code,reason){const error=new Error(reason);error.code=code;throw error;}
+    function issue(code,reason,cause){const error=new Error(reason);error.code=code;error.cause=cause;throw error;}
     function check(signal){if(signal.aborted)issue('CANCELLED','Normal-save collection cancelled');}
-    function value(result){if(!result?.ok)issue(typeof result?.code==='string'?result.code:'SOURCE_READ_FAILED',result?.details?.reason||'Normal-save source unavailable');return result.value;}
+    function value(result){if(!result?.ok)issue(typeof result?.code==='string'?result.code:'SOURCE_READ_FAILED',result?.details?.reason||'Normal-save source unavailable',sourceFailureDetails(result));return result.value;}
     const slotKey=ref=>ref.backend+':'+ref.kind+':'+ref.id;
     function compare(a,b){return a<b?-1:a>b?1:0;}
     async function collect(policy,options){
@@ -46,12 +46,16 @@ function createAllNativeCollector(host, api) {
             }
             async function scan(){
                 check(signal);const slots=value(await api.enumerateSlots(['idb','legacy']));check(signal);
-                if(!Array.isArray(slots.backends)||!Array.isArray(slots.slots)||['idb','legacy'].some(backend=>
-                        slots.backends.filter(item=>item.backend===backend&&item.status==='available').length!==1))issue('MISSING_CONTENT','A native slot backend could not be enumerated');
+                if(!Array.isArray(slots.backends)||!Array.isArray(slots.slots))issue('MISSING_CONTENT','Invalid native backend inventory');
+                for (const backend of ['idb','legacy']) {
+                    const rows=slots.backends.filter(item=>item.backend===backend);
+                    if (rows.length!==1 || rows[0].status!=='available')
+                        issue('MISSING_CONTENT','Native backend '+backend+' could not be enumerated',sourceFailureDetails(rows[0]?.error));
+                }
                 const native=[],implicit=[],known=new Set(),cursors=new Set();let cursor=null;
                 for(const item of slots.slots){
                     if(item.status==='empty')continue;
-                    if(item.status!=='readable')issue('MISSING_CONTENT','Unreadable native slot in complete source collection');
+                    if(item.status!=='readable'){ const cause=sourceFailureDetails(item.error); cause.slotRef={...item.slotRef}; issue('MISSING_CONTENT','Unreadable native slot '+item.slotRef.backend+'/'+item.slotRef.id+' at '+(cause.phase||'read-slot')+(cause.path?' '+cause.path:'')+': '+(cause.reason||cause.code||'Read failed'),cause); }
                     const ref=item.slotRef;
                     if(!ref||!['idb','legacy'].includes(ref.backend)||!['manual','auto'].includes(ref.kind)||typeof ref.id!=='string'||!sha.test(item.revision))issue('SOURCE_READ_FAILED','Invalid native slot inventory');
                     const key=slotKey(ref);if(known.has(key))issue('SOURCE_READ_FAILED','Duplicate native slot source');known.add(key);
@@ -120,7 +124,7 @@ function createAllNativeCollector(host, api) {
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
                 counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
                 consistency:'bookend-checked',nativeOnly:timelineAttachments.length===0},warnings);
-        }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message});}
+        }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message,...(error.cause?{cause:error.cause}:{})});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}
     }
     return Object.freeze({collect:collect,dispose:function(){disposed=true;active?.abort();}});

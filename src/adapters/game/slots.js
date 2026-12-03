@@ -74,9 +74,9 @@ function createSlotReader(host) {
         const wire = data.nativeData(envelope);
         if (slotRef.backend === 'idb') restoreBaddies(wire);
         const encoded = codec.encodeNativeEnvelope(wire, host.Story.domId);
-        if (!encoded.ok) error(encoded.code, encoded.details.reason);
+        if (!encoded.ok) throw Object.assign(new Error(encoded.details.reason), {code:encoded.code, path:encoded.details.path, cause:sourceFailureDetails(encoded)});
         const checked = codec.decode(encoded.value.text, host.Config.saves.id, host.Story.domId);
-        if (!checked.ok) error(checked.code, checked.details.reason);
+        if (!checked.ok) throw Object.assign(new Error(checked.details.reason), {code:checked.code, path:checked.details.path, cause:sourceFailureDetails(checked)});
         const encodedBytes = bytes.bytes(encoded.value.text);
         return {slotRef:slotRef, status:'readable', revision:revision,
             text:encoded.value.text, byteCount:encodedBytes.length, sha256:await bytes.sha256(encodedBytes),
@@ -107,7 +107,7 @@ function createSlotReader(host) {
         return value === null ? null : {envelope:value};
     }
     function asFailure(e, phase, slotRef) {
-        return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null});
+        return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null, ...(e.cause ? {cause:{...sourceFailureDetails({details:{cause:e.cause}}), slotRef:slotRef || null}} : {})});
     }
     async function read(slotRef, expectedRevision) {
         try {

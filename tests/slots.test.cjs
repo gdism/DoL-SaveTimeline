@@ -165,3 +165,16 @@ test('invalid references, unsupported values and missing SHA fail visibly',async
 test('reviewed iMod methods in native legacy slot preserve native wrappers without executing source or adding internal prototype wrappers',async()=>{
  const e=setup(),r=await run(e,async function(){base.state.history[0].variables.iModVar={get:function(prop,prop2){if(!this[prop]&&prop2){this[prop]={};}return prop2?this[prop][prop2]:this[prop];}};host.Save={slots:{length:1,get:()=>base}};const result=await reader.read({backend:'legacy',kind:'manual',id:'0'});return {result,wire:result.ok?codec.decode(result.value.text,Config.saves.id,Story.domId).value.nativeEnvelope:null,calls};});assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.wire.state.history[0].variables.iModVar.get[0],'(revive:eval)');assert.equal(r.result.value.text.includes('revive:ab2'),false);assert.equal(r.calls.writes+r.calls.loads,0);
 });
+
+test('slot codec failure retains its phase path and source reference',async()=>{
+    const e=setup();
+    const r=await run(e,async function(){
+        createNativeSaveCodec=()=>({encodeNativeEnvelope:()=>failure('CODEC_UNSUPPORTED_TYPE','encode',
+            {reason:'Unsupported native variable',path:'$.state.history.0.variables.example'})});
+        return createSlotReader(host).read(ref);
+    });
+    assert.equal(r.ok,false);
+    assert.equal(r.details.cause.phase,'encode');
+    assert.equal(r.details.cause.path,'$.state.history.0.variables.example');
+    assert.equal(r.details.cause.slotRef.id,'1');
+});

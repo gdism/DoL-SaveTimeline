@@ -130,3 +130,47 @@ test('multiple stored attachments carry detached budget trees accepted by the st
     const e=setup(2);attachmentSetup(e);const r=await e.run(`(async()=>{library[1].attachmentState='stored-verified';const result=await collector.collect({includeCurrent:false,includeStoredAttachments:true,attachmentBudgets:{envelope:{maxChars:100}}});if(!result.ok)return {result};let boundaryCode=null;try{createDataTools(JSON).nativeData(result.value);}catch(e){boundaryCode=e.code;}const [a,b]=result.value.timelineAttachments;return {result,boundaryCode,detached:a.budgets!==b.budgets&&a.budgets.envelope!==b.budgets.envelope,allFrozen:Object.isFrozen(a.budgets.envelope)&&Object.isFrozen(b.budgets.envelope),storedReads};})()`);
     assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.storedReads,2);assert.equal(r.boundaryCode,null);assert.equal(r.detached,true);assert.equal(r.allFrozen,true);assert.equal(r.result.value.timelineAttachments.length,2);
 });
+
+test('slot failure keeps original metadata through whole native and selected-content collection',async()=>{
+    const e=setup(0);
+    e.run(fs.readFileSync(path.join(__dirname,'../src/backup/content-collection.js'),'utf8'));
+    const r=await e.run(`(async()=>{
+        slots[0].status='failed';
+        slots[0].error=failure('CODEC_UNSUPPORTED_TYPE','decode',{
+            reason:'Unsupported value',path:'$.state.history.0.variables.example',
+            slotRef:slots[0].slotRef,saveBody:'private-body-must-not-propagate'});
+        function createFullArchive(){return {freeze:v=>v};}
+        globalThis.createFullArchive=createFullArchive;
+        const collected=await collector.collect({includeCurrent:false});
+        const outer=createExportContentCollector(host,{collectAllNativeSaves:p=>collector.collect(p)});
+        const selected=await outer.collect({requestId:'fixture',native:{includeCurrent:false},mods:null,
+            logModules:[],historicalSettings:false,missingPolicy:'stop'});
+        return {collected,selected};
+    })()`);
+    for(const result of [r.collected,r.selected]){
+        assert.equal(result.ok,false);
+        assert.equal(result.code,'MISSING_CONTENT');
+        assert.equal(result.details.cause.code,'CODEC_UNSUPPORTED_TYPE');
+        assert.equal(result.details.cause.phase,'decode');
+        assert.equal(result.details.cause.path,'$.state.history.0.variables.example');
+        assert.equal(result.details.cause.slotRef.id,'1');
+        assert.match(result.details.reason,/idb\/1/);
+        assert.equal(JSON.stringify(result).includes('private-body'),false);
+    }
+});
+
+test('backend and selected slot read failures retain diagnostics',async()=>{
+    const backend=setup(0);
+    backend.run(`api.enumerateSlots=async()=>ok({backends:[{backend:'idb',status:'failed',
+        error:failure('ENGINE_UNSUPPORTED','enumerate-slots',{reason:'Reader unavailable'})},
+        {backend:'legacy',status:'available'}],slots:[]});`);
+    const a=await backend.run('collector.collect({includeCurrent:false})');
+    assert.equal(a.details.cause.phase,'enumerate-slots');
+    assert.match(a.details.reason,/idb/);
+    const slot=setup(0);
+    slot.run(`api.readSlot=async ref=>failure('SOURCE_CHANGED','read-slot',{reason:'Changed after scan',slotRef:ref});`);
+    const b=await slot.run('collector.collect({includeCurrent:false})');
+    assert.equal(b.code,'SOURCE_CHANGED');
+    assert.equal(b.details.cause.phase,'read-slot');
+    assert.equal(b.details.cause.slotRef.id,'1');
+});

@@ -1,7 +1,7 @@
 // Shared selected-content collection, not a full-game clone admission.
 function createExportContentCollector(host,api){
     const data=createDataTools(host.JSON);let active=null,disposed=false;
-    const issue=(code,reason)=>{throw Object.assign(Error(reason),{code});},value=r=>{if(!r?.ok)issue(r?.code||'CONTENT_UNAVAILABLE',r?.details?.reason||'Selected content unavailable');return r.value;};
+    const issue=(code,reason,cause)=>{throw Object.assign(Error(reason),{code,cause});},value=r=>{if(!r?.ok)issue(r?.code||'CONTENT_UNAVAILABLE',r?.details?.reason||'Selected content unavailable',sourceFailureDetails(r));return r.value;};
     const env=()=>data.stringify({namespace:host.Config?.saves?.id,gameVersion:host.StartConfig?.version||null,engineVersion:host.engineVersion||null});
     function freezeTree(v){if(v&&typeof v==='object'){Object.values(v).forEach(freezeTree);Object.freeze(v);}return v;}
     async function collect(request,options){
@@ -35,7 +35,7 @@ function createExportContentCollector(host,api){
             let live=null;if(liveBudget){check();const selected=value(await api.prepareConnectedLiveTimelineArchive(liveBudget,{signal:controller.signal}));check();if(typeof selected?.wire!=='string')issue('LIVE_TIMELINE_FORMAT_INVALID','Selected latest library bytes required');live=value(await api.verifyLiveTimelineArchive(selected.wire,liveBudget,{signal:controller.signal}));check();if(live.preparedLibraryVerified!==true||live.scope!=='all-persisted-timelines-all-branches')issue('LIVE_TIMELINE_FORMAT_INVALID','Whole latest library proof required');output.liveTimeline={wire:selected.wire,budgets:liveBudget};}
             check();const result=archive.freeze(output);check();if(!result.saves.length&&result.mods===null&&!result.runtimeLogs&&!result.historicalSettings&&!result.runtimeConfigurations&&!result.persistentRuntimeConfigurations&&!result.liveTimeline)issue('EMPTY_SELECTION','No selected exportable content');
             return ok(freezeTree({request:result,coverage:{scope:'selected-content',fullClone:false,currentSessionIncluded:!!native?.currentSession,persistentConfigurationModules:persistentModules,persistentSettingsIncluded:persistentModules.length===2,...(native?.physicalAttachmentCoverage?{physicalAttachmentCoverage:native.physicalAttachmentCoverage}:{}),native:native?{scope:native.scope,consistency:native.consistency,counts:native.counts,attachmentCoverage:native.attachmentCoverage||null}:null,historicalSettings:settings?.coverage||null,logModules:input.logModules,configurationModules,configurationConsistency:'per-module-snapshot-at-start',pendingLogsIncluded:packets.length>0&&packets.every(p=>p.pendingIncluded),modsCollectedDuringPreparation:input.mods!==null,latestLiveTimelineIncluded:!!live,liveTimeline:live?{scope:live.scope,chainCutoffAt:live.chainCutoffAt,snapshotFrozenAt:live.snapshotFrozenAt,counts:live.counts}:null},logTotals:{entries,byteCount:encodedBytes}}),warnings);
-        }catch(e){return failure(e.code||'CONTENT_COLLECTION_FAILED','collect-export-content',{reason:e.message});}
+        }catch(e){return failure(e.code||'CONTENT_COLLECTION_FAILED','collect-export-content',{reason:e.message,...(e.cause?{cause:e.cause}:{})});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}
     }
     return Object.freeze({collect,dispose:()=>{disposed=true;active?.abort();}});
