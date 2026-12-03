@@ -46,7 +46,7 @@ function installBackupUI(host, api) {
         const currentGroup = element('div', undefined, list);
         if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
-        element('p', '首载全量导出采用首次询问流程，入口尚未接通；不作为本次可选内容。', list);
+        element('p', '首载全量导出由首次询问入口发起，采用强制全量清单。', list);
         groups.info = list;
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
         for (const item of model.items()) {
@@ -60,7 +60,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'slots')) element('p', '尚无已枚举的可用槽位。点击刷新读取来源。', groups.slots);
         if (!inventory.some(item => item.group === 'implicit')) element('p', '尚无已枚举的隐式备份。', groups.implicit);
         element('p', '本体在准备时逐项核验；可能已被加载器释放。可取得内容会重新打包，并非原 ZIP 字节。', groups.mods);
-        for (const text of ['本 mod 设置（内容导出尚未实现）', '操作记录（内容导出尚未实现）']) checkbox(text, list).disabled = true;
+        element('p', '设置与操作记录请使用下方全量导出入口；此处的按项选择暂未接入这两项。', list);
         element('p', '环境版本信息随包包含，属于必要清单。', list);
         for (const note of notices) element('p', note, list);
         applyState(all, model.state());
