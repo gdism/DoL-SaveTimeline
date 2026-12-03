@@ -44,6 +44,8 @@ function createBackupModule(adapter, services, host, options) {
         flushRuntimeDiagnostics:options=>services.flushRuntimeDiagnostics(options),
         prepareRuntimeLogJSONL:(budget,options)=>services.prepareRuntimeLogJSONL(budget,options),
         readRuntimeLogPage:query=>services.readRuntimeLogPage(query),
+        inspectRewindPersistentPresence: options => disposed ? Promise.resolve(failure('MODULE_DISPOSED','inspect-rewind-persistence')) :
+            host ? createRewindPersistenceProbe(host).inspect(options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','inspect-rewind-persistence')),
         inspectGame: function () {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
