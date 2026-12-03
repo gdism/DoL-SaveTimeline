@@ -15,3 +15,35 @@ test('verified exact source activation after cold startup is an allowed continua
 test('unverified startup phase, wrong activation digest/revision, changed original row or manual settings cannot use cold allowance',async()=>{for(const mode of ['phase','hash','revision','row','manual']){const e=startupEffectiveSetup();e.context.mode=mode;const r=await e.run(async function(){if(mode==='phase')r.inspectRuntimeConfigurationStartup=()=>ok({phase:'waiting-idle'});if(mode==='hash')r.inspectRuntimeConfigurationStartup=()=>ok({phase:'applied',activationRevision:7,activationSha256:'f'.repeat(64)});if(mode==='revision')r.inspectRuntimeConfigurationStartup=()=>ok({phase:'applied',activationRevision:8,activationSha256:'e'.repeat(64)});if(mode==='row')current.rewind.active.storageSha256='f'.repeat(64);if(mode==='manual')effective.rewind.logging.intervalMs=6111;return {result:await runEffective(),applyCalls};});assert.equal(r.result.code,'CONFIGURATION_CHANGED',mode+JSON.stringify(r));assert.equal(r.applyCalls,0);}});
 
 test('a verified protected-target activation adopted before interrupted clone remains recognizable after source rows are received',async()=>{const e=startupEffectiveSetup(),r=await e.run(async function(){for(const [module,p]of [['backup',a],['rewind',r]]){const active={revision:9,storageSha256:'f'.repeat(64),record:{settings:{logging:{intervalMs:7600,sharedLimits:{maxEvents:1100,maxBytes:8388608}}}}};target.persistentRuntimeConfigurations.find(v=>v.module===module).active=copy(active);effective[module]=copy(active.record.settings);p.inspectRuntimeConfigurationStartup=()=>ok({phase:'applied',inFlight:false,activationRevision:9,activationSha256:'f'.repeat(64)});}const result=await runEffective();return {result,effective};});assert.equal(r.result.ok,true,JSON.stringify(r));assert.equal(r.result.value.startupConfigurationRevalidated,true);assert.equal(r.effective.rewind.logging.intervalMs,6200);});
+
+test('v6 imports only source backup rows while retaining target rewind rows',async()=>{
+ const e=setup();const r=await e.run(async function(){
+  source.confirmedCollection.collection={format:'ab2-confirmed-content-collection-v6'};
+  source.confirmedCollection.rewindPresence={state:'verified-absent'};
+  source.persistentRuntimeConfigurations=source.persistentRuntimeConfigurations.slice(0,1);
+  const before=copy(current.rewind);r=null;
+  return {result:await runImport(),rewindRetained:dataTools.stringify(before)===dataTools.stringify(current.rewind),writes};
+ });
+ assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.rewindRetained,true);assert.equal(r.writes,1);
+ assert.deepEqual(Array.from(r.result.value.modulesVerified),['backup']);
+});
+test('v6 applies only source backup effective settings with a backup-only target',async()=>{
+ const e=effectiveSetup();const r=await e.run(async function(){
+  for(const archive of [source,target]){
+   archive.confirmedCollection={...archive.confirmedCollection,collection:{format:'ab2-confirmed-content-collection-v6'},rewindPresence:{state:'verified-absent'}};
+   archive.runtimeConfigurations=archive.runtimeConfigurations.slice(0,1);
+   archive.persistentRuntimeConfigurations=archive.persistentRuntimeConfigurations.slice(0,1);
+  }
+  r=null;return {result:await runEffective(),applyCalls};
+ });
+ assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.applyCalls,1);
+ assert.deepEqual(Array.from(r.result.value.modulesVerified),['backup']);
+});
+test('v6 backup effective settings reject conflicting retained rewind shared limits before applying',async()=>{
+ const e=effectiveSetup();const r=await e.run(async function(){
+  source.confirmedCollection.collection={format:'ab2-confirmed-content-collection-v6'};source.confirmedCollection.rewindPresence={state:'verified-absent'};
+  source.runtimeConfigurations=source.runtimeConfigurations.slice(0,1);source.persistentRuntimeConfigurations=source.persistentRuntimeConfigurations.slice(0,1);
+  return {result:await runEffective(),applyCalls};
+ });
+ assert.equal(r.result.code,'SHARED_SETTINGS_CONFLICT');assert.equal(r.applyCalls,0);
+});

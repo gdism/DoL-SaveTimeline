@@ -22,6 +22,7 @@ function createCloneCoverageReport(source, policy) {
     const manifest = source.manifest, logs = source.runtimeLogs, entries = manifest.entries;
     const limitations = ['NATIVE_SAVES_USE_INDEPENDENT_LIBRARY', 'MOD_PACKAGES_RETAINED_NOT_INSTALLED',
         'IMPLEMENTED_MODULE_SETTINGS_ONLY', 'TARGET_EXTRA_RECORDS_KEPT', 'PER_PARTICIPANT_CONSISTENCY'];
+    if(source.confirmedCollection.rewindPresence)limitations.push('REWIND_PERSISTENCE_VERIFIED_ABSENT');
     if (!source.loadedLibrary) limitations.push('SOURCE_LOADED_LIBRARY_NOT_DECLARED');
     if(!physical)limitations.push('PHYSICAL_ATTACHMENT_SCOPE_NOT_DECLARED');
     if(physical?.counts.pendingNormalRecords)limitations.push('ORIGINAL_PENDING_ATTACHMENTS_PRESERVED');
@@ -50,6 +51,7 @@ function createCloneCoverageReport(source, policy) {
         sourceSessionLogRejectionCounters: logRejections,
         nativeSaveDestination: 'independent-loaded-save-library',
         settingsScope: 'implemented-runtime-parameters',
+        ...(source.confirmedCollection.rewindPresence?{rewindPresence:source.confirmedCollection.rewindPresence}:{}),
         sourceContinuity: source.continuity === null ? 'record-absent' : 'record-present',
         inquiryRequiredAfterSuccessfulPublication: source.continuity === null,
         targetExtraRecords: 'kept', modsInstalled: false, nativeSlotsWritten: false,

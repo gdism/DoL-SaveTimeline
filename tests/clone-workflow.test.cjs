@@ -66,3 +66,56 @@ function chainRevisionBudget(binding){const b={snapshot:{maxRecords:100000,maxTa
 
 test('complete attachment and live budgets can be explicitly revised without replay and preserve bindings',async()=>{for(const group of ['attachmentBudgets','liveTimelineBudgets']){const e=setup();e.context.group=group;e.context.newChainBudget=JSON.stringify(chainRevisionBudget(group==='attachmentBudgets'));const r=await e.run(async function(){newChainBudget=JSON.parse(newChainBudget);const p=await prepare(),old=copy(head),prefix=copy(history),patch={[group]:newChainBudget},pending=workflow.reviseAdmission(p.value.operationId,patch);newChainBudget.frontier.maxPendingNodes=1;const revised=await pending,after=copy(head),receipt=copy(event.receipt),again=await workflow.reviseAdmission(p.value.operationId,{[group]:after.request.budgets[group]});return {revised,old,after,receipt,again,applications,calls,prefixPreserved:same(prefix,history.slice(0,prefix.length))};});assert.equal(r.revised.ok,true,group+JSON.stringify(r));assert.equal(r.after.request.budgets[group].frontier.maxPendingNodes,10000);assert.equal(r.after.sourceArchiveSha256,r.old.sourceArchiveSha256);assert.equal(r.after.childOperationId,r.old.childOperationId);assert.equal(r.after.parentHeaderSha256,r.old.parentHeaderSha256);assert.equal(r.receipt.previousBudget,null);assert.equal(r.again.value.componentBudgetRevised,false);assert.equal(r.prefixPreserved,true);assert.equal(r.applications,0);assert.equal(r.calls.length,0);}});
 test('chain budget revision rejects missing extra or unsafe nested values before journal mutation',async()=>{for(const mode of ['missing','extra','array','zero','bytes','time','getter','two']){const e=setup();e.context.mode=mode;e.context.newChainBudget=JSON.stringify(chainRevisionBudget(true));const r=await e.run(async function(){newChainBudget=JSON.parse(newChainBudget);const p=await prepare(),before=copy(head),b=newChainBudget;let effects=0;if(mode==='missing')delete b.binding;if(mode==='extra')b.snapshot.unknown=1;if(mode==='array')b.frontier=[];if(mode==='zero')b.audit.maxReads=0;if(mode==='bytes')b.compression.maxExpandedBytes=1073741825;if(mode==='time')b.envelope.maxMs=600001;if(mode==='getter')Object.defineProperty(b.frontier,'maxQueues',{get(){effects++;return 1;},enumerable:true});const patch={attachmentBudgets:b};if(mode==='two')patch.liveTimelineBudgets=b;return {result:await workflow.reviseAdmission(p.value.operationId,patch),effects,unchanged:same(before,head),applications};});assert.equal(r.result.ok,false,mode);assert.equal(r.effects,0);assert.equal(r.unchanged,true);assert.equal(r.applications,0);}});
+
+test('v6 workflow accepts exactly one source configuration participant and preserves protected stages',async()=>{
+ const e=setup();const r=await e.run(async function(){
+  source.confirmedCollection.collection={format:'ab2-confirmed-content-collection-v6'};
+  source.confirmedCollection.rewindPresence={state:'verified-absent'};
+  source.runtimeConfigurations=source.runtimeConfigurations.slice(0,1);
+  source.persistentRuntimeConfigurations=source.persistentRuntimeConfigurations.slice(0,1);
+  api.importPersistentRuntimeConfigurationsFromCloneProtection=async()=>ok({operationId:parent,restoreOperationId:child,sourceArchiveSha256:sourceSha,originalRowsVerified:true,modulesVerified:['backup']});
+  api.applyRuntimeConfigurationsFromCloneProtection=async()=>ok({operationId:parent,restoreOperationId:child,sourceArchiveSha256:sourceSha,effectiveSettingsVerified:true,modulesVerified:['backup']});
+  const p=await prepare();return {result:await workflow.run(p.value.operationId),applications};
+ });
+ assert.equal(r.result.ok,true,JSON.stringify(r.result));assert.equal(r.applications,1);
+ assert.equal(r.result.value.cloneCoverage.rewindPresence.state,'verified-absent');
+});
+test('v6 wrong module and wrong source receipts remain pending instead of completing clone',async()=>{
+ for(const fault of ['module','binding']){
+  const e=setup();e.context.receiptFault=fault;
+  const r=await e.run(async function(){
+   source.confirmedCollection.collection={format:'ab2-confirmed-content-collection-v6'};
+   source.confirmedCollection.rewindPresence={state:'verified-absent'};
+   source.runtimeConfigurations=source.runtimeConfigurations.slice(0,1);source.persistentRuntimeConfigurations=source.persistentRuntimeConfigurations.slice(0,1);
+   api.importPersistentRuntimeConfigurationsFromCloneProtection=async()=>ok({operationId:parent,restoreOperationId:child,
+    sourceArchiveSha256:receiptFault==='binding'?'f'.repeat(64):sourceSha,originalRowsVerified:true,
+    modulesVerified:receiptFault==='module'?['rewind']:['backup']});
+   const p=await prepare();return workflow.run(p.value.operationId);
+  });
+  assert.equal(r.code,'RECOVERY_PENDING',fault);assert.equal(r.details.cause,'CLONE_PARTICIPANT_UNVERIFIED',fault);
+ }
+});
+test('v6 mixed target shared settings conflict refuses workflow before current application',async()=>{
+ const e=setup();const r=await e.run(async function(){
+  source.confirmedCollection.collection={format:'ab2-confirmed-content-collection-v6'};source.confirmedCollection.rewindPresence={state:'verified-absent'};
+  source.runtimeConfigurations=[{compatible:true,record:{module:'backup',settings:{logging:{sharedLimits:{maxEvents:1000,maxBytes:8388608}}}}}];
+  source.persistentRuntimeConfigurations=source.persistentRuntimeConfigurations.slice(0,1);
+  const original=api.inspectFullArchive;api.inspectFullArchive=async bytes=>{const r=await original(bytes);
+   if(bytes[0]===2)r.value.runtimeConfigurations=[{record:{module:'rewind',settings:{logging:{sharedLimits:{maxEvents:1100,maxBytes:8388608}}}}}];
+   return r;};
+  control.continuity=true;workflow=make();
+  return {result:await workflow.prepare(request),applications,head};
+ });
+ assert.equal(r.result.code,'SHARED_SETTINGS_CONFLICT');assert.equal(r.applications,0);assert.equal(r.head,null);
+});
+
+test('two-module source cannot pass admission with backup-only target protection',async()=>{
+ const e=setup();const r=await e.run(async function(){
+  const original=api.inspectFullArchive;api.inspectFullArchive=async bytes=>{const r=await original(bytes);
+   if(bytes[0]===2)r.value.confirmedCollection={contentBindingsVerified:true,collection:{format:'ab2-confirmed-content-collection-v6'},rewindPresence:{state:'verified-absent'}};
+   return r;};
+  control.continuity=true;workflow=make();
+  return {result:await workflow.prepare(request),applications,head};
+ });
+ assert.equal(r.result.code,'CLONE_PROTECTION_INCOMPLETE');assert.equal(r.applications,0);assert.equal(r.head,null);
+});
