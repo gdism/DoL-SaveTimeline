@@ -16,3 +16,42 @@ test('read verifies all hashes and format, refuses tampered phase/header/body, a
 test('target independent library requires budgets and its verified snapshot is bound into protected header coverage',async()=>{const e=setup(),r=await e.run(async function(){api.inspectLoadedLibraryPresence=async()=>ok({exists:true});const refused=await prepare();budgets.loadedLibraryBudgets={marker:'loaded'};budgets.loadedArchiveBudget={maxDepth:8,maxBytes:1000000,maxMs:1000};const loaded={recordSha256:'a'.repeat(64),wireSha256:'b'.repeat(64),archiveCount:1,entryCount:7};api.prepareLoadedLibrarySnapshot=async()=>ok({wire:'owned',...loaded});const old=api.inspectFullArchive;api.inspectFullArchive=async(...a)=>{const result=await old(...a);if(a[0][0]===7)result.value.loadedLibrary=copyData(loaded);return result;};const prepared=await prepare();const read=await service.read(prepared.value.operationId,budgets);return {refused,prepared,read};});assert.equal(r.refused.code,'LOADED_LIBRARY_BUDGET_REQUIRED');assert.equal(r.refused.details.committed,false);assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.prepared.value.loadedLibraryProtected,true);assert.equal(r.prepared.value.loadedEntriesProtected,7);assert.equal(r.read.ok,true,JSON.stringify(r.read));assert.equal(r.read.value.header.coverage.loadedLibrary.entryCount,7);});
 
 test('new target protection refuses unsupported physical attachments before target build or persistent staging, old ready material stays readable',async()=>{const e=setup(),r=await e.run(async function(){const ready=await prepare(),id=ready.value.operationId,before=dataTools.stringify(stored);let built=0;protectionFault.build=()=>built++;api.inspectStoredTimelineAttachmentInventory=async()=>{const v=emptyStoredAttachmentInventory();v.entries=[{classification:'unbound'}];v.counts.unbound=1;v.physicalRowsObserved=1;return ok(v);};const result=await prepare(),read=await service.read(id,budgets);return {result,read,built,stages,unchanged:before===dataTools.stringify(stored)};});assert.equal(r.result.code,'ATTACHMENT_COVERAGE_CHANGED');assert.equal(r.result.details.cloneProtectionStage,'check-target-physical-attachment-coverage');assert.equal(r.result.details.storedAttachmentCoverage.counts.unbound,1);assert.equal(r.result.details.persistentDataWritten,false);assert.equal(r.built,0);assert.equal(r.stages,1);assert.equal(r.unchanged,true);assert.equal(r.read.ok,true);});
+
+test('backup-only target protection uses the inspected v6 scope and preserves complete safety copies',async()=>{
+ const e=setup();e.evaluate(fs.readFileSync('src/backup/collection-receipt.js','utf8'));
+ const r=await e.run(async function(){
+  const namespace=host.Config.saves.id,presence={namespace,scope:'rewind|'+namespace,state:'verified-absent',
+   ranges:['AutoBackup2.Timeline','AutoBackup2.RuntimeLog','AutoBackup2.RuntimeSettings','AutoBackup2.ActiveRuntimeSettings'].map(database=>({database,state:'verified-absent',reason:'database-not-present'})),
+   consistency:'per-database-readonly-transactions',inspectedAt:'2026-12-04T00:00:00.000Z',persistentDataWritten:false,
+   sourceAuthenticated:false,timelineScope:'all-rows-conservative',logAndSettingsScope:'current-namespace-rewind'};
+  api.inspectConnectedRewindExport=()=>failure('REWIND_EXPORT_UNAVAILABLE','inspect');
+  let probes=0;api.inspectRewindPersistentPresence=async()=>{probes++;return ok(copyData(presence));};
+  Object.assign(coverage,{persistentConfigurationModules:['backup'],configurationModules:['backup'],logModules:['backup'],
+   historicalSettings:null,latestLiveTimelineIncluded:false,modsCollectedDuringPreparation:true});coverage.native.attachmentCoverage='stored-implicit-attachments';
+  const old=api.inspectFullArchive;
+  api.inspectFullArchive=async bytes=>{
+   const r=await old(bytes);if(bytes[0]===7){
+    const v=r.value;v.runtimeConfigurations=[{record:{module:'backup'}}];v.persistentRuntimeConfigurations=[{module:'backup'}];
+    v.runtimeLogs=[{pendingIncluded:true}];v.historicalSettings=null;v.liveTimeline=null;
+    v.confirmedCollection={contentBindingsVerified:true,collection:{format:'ab2-confirmed-content-collection-v6'},rewindPresence:copyData(presence)};
+   }return r;
+  };
+  const p=await prepare();if(!p.ok)return {p};
+  const read=await service.read(p.value.operationId,budgets);
+  return {p,read,stages,promotions,probes};
+ });
+ assert.equal(r.p.ok,true,JSON.stringify(r.p));
+ assert.equal(r.read.ok,true,JSON.stringify(r.read));
+ assert.equal(r.read.value.header.coverage.rewindPresence.state,'verified-absent');
+ assert.equal(r.stages,1);assert.equal(r.promotions,1);assert.equal(r.probes,5);
+ assert.equal(r.p.value.stateApplied,false);
+});
+test('retained rewind data prevents smaller target protection before staging',async()=>{
+ const e=setup();
+ const r=await e.run(async function(){
+  api.inspectConnectedRewindExport=()=>failure('REWIND_EXPORT_UNAVAILABLE','inspect');
+  api.inspectRewindPersistentPresence=async()=>ok({state:'present'});
+  return {result:await prepare(),stages,promotions};
+ });
+ assert.equal(r.result.code,'REWIND_DATA_UNAVAILABLE');assert.equal(r.stages,0);assert.equal(r.promotions,0);
+});
