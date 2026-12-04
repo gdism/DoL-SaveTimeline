@@ -54,3 +54,52 @@ test('application request binding, corrupt receipts and an unverified arm cannot
   const pending=await repo.pending(request.source.namespace),foreign=await repo.settle(request.operationId,'c'.repeat(64),'applied');jobs.get(request.operationId).application.targetSha256='d'.repeat(64);const corrupt=await repo.pending(request.source.namespace);return {armed,pending,foreign,corrupt};});
  assert.equal(r.armed.code,'RECOVERY_PENDING');assert.equal(r.armed.details.committed,true);assert.equal(r.pending.value.pending.length,1);assert.equal(r.foreign.code,'WRITE_CONFLICT');assert.equal(r.corrupt.code,'HASH_MISMATCH');
 });
+
+test('backup native-save job binds raw file SHA and a distinct actual session result',async()=>{
+ const e=setup(),r=await run(e,async function(){
+  repo=createRecoveryRepository(host,driver,snapshots,'backup');
+  const saved=await repo.save(request),target='a'.repeat(64),actual='b'.repeat(64);
+  const armed=await repo.arm(request.operationId,target,{targetKind:'native-save',nativeSha256:target});
+  const applied=await repo.settle(request.operationId,target,'applied',null,actual);
+  const inspected=await repo.inspect(request.operationId),read=await repo.read(request.operationId);
+  return {saved,armed,applied,inspected,read};
+ });
+ assert.equal(r.armed.ok,true,JSON.stringify(r.armed));assert.equal(r.armed.value.job.schemaVersion,3);
+ assert.equal(r.applied.ok,true,JSON.stringify(r.applied));
+ assert.equal(r.inspected.value.job.application.targetSha256,'a'.repeat(64));
+ assert.equal(r.inspected.value.job.application.resultSha256,'b'.repeat(64));
+ assert.equal(r.read.value.usable,true);
+});
+test('native-save arming rejects foreign module and mismatched native file binding',async()=>{
+ for(const mode of ['rewind','mismatch']){
+  const e=setup();e.context.mode=mode;
+  const r=await run(e,async function(){
+   if(mode!=='rewind')repo=createRecoveryRepository(host,driver,snapshots,'backup');
+   await repo.save(request);
+   return repo.arm(request.operationId,'a'.repeat(64),{targetKind:'native-save',nativeSha256:(mode==='mismatch'?'b':'a').repeat(64)});
+  });
+  assert.equal(r.code,'SCHEMA_UNSUPPORTED',mode);
+ }
+});
+test('native-save result requires its own verified checksum and rehashed target swaps are rejected',async()=>{
+ const e=setup(),r=await run(e,async function(){
+  repo=createRecoveryRepository(host,driver,snapshots,'backup');await repo.save(request);
+  await repo.arm(request.operationId,'a'.repeat(64),{targetKind:'native-save',nativeSha256:'a'.repeat(64)});
+  const missing=await repo.settle(request.operationId,'a'.repeat(64),'applied');
+  const row=jobs.get(request.operationId);row.application.nativeSha256='b'.repeat(64);
+  const {jobSha256,...body}=row;row.jobSha256=await createByteTools(host).sha256(new host.TextEncoder().encode(dataTools.stringify(body)));
+  const forged=await repo.inspect(request.operationId);
+  return {missing,forged};
+ });
+ assert.equal(r.missing.code,'REQUEST_INVALID');assert.equal(r.forged.code,'SCHEMA_UNSUPPORTED');
+});
+
+test('native-save job cannot publish a fully compensated outcome while external effects are unknown',async()=>{
+ const e=setup(),r=await run(e,async function(){
+  repo=createRecoveryRepository(host,driver,snapshots,'backup');await repo.save(request);
+  await repo.arm(request.operationId,'a'.repeat(64),{targetKind:'native-save',nativeSha256:'a'.repeat(64)});
+  const refused=await repo.settle(request.operationId,'a'.repeat(64),'compensated',{code:'FAILED',reason:'State restored'});
+  return {refused,pending:await repo.pending(host.Config.saves.id)};
+ });
+ assert.equal(r.refused.code,'REQUEST_INVALID');assert.equal(r.pending.value.pending.length,1);
+});
