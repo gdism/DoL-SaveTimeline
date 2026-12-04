@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
 function fixture(){
  const calls=[],control={},ctx=vm.createContext({host:{JSON,AbortController,crypto:webcrypto},calls,control});
- for(const p of ['src/shared/result.js','src/shared/data.js','src/backup/clone-coverage.js','src/backup/clone-export.js','src/backup/clone-full-export-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
+ for(const p of ['src/shared/result.js','src/shared/data.js','src/backup/clone-coverage.js','src/backup/content-catalog.js','src/backup/clone-export.js','src/backup/clone-full-export-ui.js'])vm.runInContext(fs.readFileSync(p,'utf8'),ctx);
  vm.runInContext(`var config={budgets:{attachmentBudgets:{explicit:true},liveTimelineBudgets:{explicit:true},runtimeLogBudget:{maxEntries:20000,maxBytes:16777216}},loadedArchiveBudget:{maxDepth:8}};
  var api={prepareCloneContentExport:async(request,o)=>{calls.push('prepare');control.request=request;control.started?.();if(control.wait)await control.wait;if(control.fail)return failure('MISSING_ITEMS','fixture',{missingItems:[{name:'owned'}]});
  return ok({handle:'owned-handle',filename:'owned.zip',sha256:'a'.repeat(64),byteCount:100,completion:control.partial?'partial':'complete',manifest:{requestId:request.requestId},cloneContentExport:{selectionForced:true,pendingLogsIncluded:true,completion:'complete',missingItems:[]}});},

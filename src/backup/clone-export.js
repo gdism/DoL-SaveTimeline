@@ -4,7 +4,7 @@ function copyCloneContentRequest(host,request){
  if(!v||keys.some(k=>!Object.hasOwn(v,k))||Object.keys(v).some(k=>!keys.includes(k)&&!extra.includes(k))||Object.hasOwn(v,extra[0])!==Object.hasOwn(v,extra[1]))throw Object.assign(Error('Explicit clone export ID and paired component/nested loaded-library budgets required'),{code:'REQUEST_INVALID'});return v;
 }
 function copyCloneContentSelection(host,request,rewindPresence){const v=copyCloneContentRequest(host,request);
- const selection={requestId:v.requestId,native:{includeCurrent:true,includeCurrentSession:true,includeImplicitRecords:true,includeStoredAttachments:true,includePhysicalAttachments:true,attachmentBudgets:v.attachmentBudgets},mods:{packages:true,names:'all'},logModules:['backup','rewind'],historicalSettings:true,configurationModules:['backup','rewind'],persistentConfigurationModules:['backup','rewind'],liveTimelineBudgets:v.liveTimelineBudgets,runtimeLogBudget:v.runtimeLogBudget,missingPolicy:'stop'};
+ const selection=backupFullContentSelection(v);
  if(rewindPresence){
   selection.logModules=['backup'];selection.configurationModules=['backup'];selection.persistentConfigurationModules=['backup'];
   selection.historicalSettings=false;delete selection.liveTimelineBudgets;
@@ -82,7 +82,7 @@ async function checkCloneStoredAttachmentCoverage(host,api,request,budget,option
 // One forced shared-content selection. This does not grant complete clone/import authority.
 function createCloneContentExport(host,api,isDisposed){
  let busy=false;
- const required=Object.freeze(['environment','current-progress','all-game-slots','all-implicit-backups-and-stored-attachments','all-mod-metadata-and-available-packages','whole-live-timeline','module-settings','durable-and-frozen-pending-operation-logs','independent-loaded-save-library']);
+ const required=Object.freeze(backupContentCatalog().filter(item=>item.requiredForFullExport).map(item=>item.id));
  async function prepare(request,options){
   if(busy)return failure('OPERATION_BUSY','prepare-clone-content-export',{fullClone:false});busy=true;let stage='request',prepared=null;
   function check(){if(isDisposed())throw Object.assign(Error('Clone export disposed'),{code:'MODULE_DISPOSED'});if(options?.signal?.aborted)throw Object.assign(Error('Clone export cancelled'),{code:'CANCELLED'});}

@@ -46,7 +46,7 @@ function installBackupUI(host, api) {
         const currentGroup = element('div', undefined, list);
         if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
-        element('p', '首载全量导出由首次询问入口发起，采用强制全量清单。', list);
+        element('p', '全量共用清单：' + backupContentDescription('full') + '。首载由首次询问发起，强制全量；上方按项选择只导出勾选范围。', list);
         groups.info = list;
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
         for (const item of model.items()) {
@@ -61,7 +61,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'implicit')) element('p', '尚无已枚举的隐式备份。', groups.implicit);
         element('p', '本体在准备时逐项核验；可能已被加载器释放。可取得内容会重新打包，并非原 ZIP 字节。', groups.mods);
         element('p', '设置与操作记录请使用下方全量导出入口；此处的按项选择暂未接入这两项。', list);
-        element('p', '环境版本信息随包包含，属于必要清单。', list);
+        element('p', '环境版本信息随包包含，属于必要清单。' + backupContentDescription('selected'), list);
         for (const note of notices) element('p', note, list);
         applyState(all, model.state());
         const selected = model.snapshot();
@@ -234,7 +234,7 @@ function installBackupUI(host, api) {
         all = checkbox('全选可用内容', panel); all.id = 'ab2-backup-all'; all.onchange = () => { model.chooseAll(all.checked); changed(); };
         refresh = button('刷新来源', panel, 'ab2-backup-refresh', () => { void refreshSources(false); });
         allNative = button('备份全部正常存档', panel, 'ab2-backup-all-native', () => { void prepare(false, true); });
-        element('p', '此入口收集当前进度、全部游戏槽位和全部隐式正常主体，完成后仍需点击下载；不含 mod、设置、日志及回溯链。按项选择仍使用上方“备份”。', panel);
+        element('p', '此入口收集' + backupContentDescription('native-bodies') + '。完成后仍需点击下载；按项选择仍使用上方“备份”。', panel);
         more = button('更多隐式备份', panel, 'ab2-backup-more', () => { void refreshSources(true); });
         list = element('div', undefined, panel); summary = element('p', undefined, root); summary.id = 'ab2-backup-summary';
         message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
