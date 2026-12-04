@@ -1,0 +1,94 @@
+// Ordinary .save application. Preview preserves wire data and never invokes native load hooks.
+function createNativeFileApplication(host, snapshotCodec) {
+    const validator = createNativeSaveValidator(host), raw = createDataTools(host.JSON);
+    const compensation = createNativeSessionApplication(host, snapshotCodec);
+    const issue = (code, reason) => { throw Object.assign(new Error(reason), {code}); };
+    function prepare(text) {
+        try {
+            if (host.engineVersion !== '2.36.1+34' || host.StartConfig?.version !== '0.5.12.13')
+                issue('ENGINE_UNSUPPORTED','Native file loading requires the reviewed game and engine');
+            const checked = validator.verify(text);
+            if (!checked.ok) return checked;
+            const envelope = checked.value.normalizedNativeEnvelope || checked.value.nativeEnvelope;
+            const state = envelope.state;
+            if (state.loadedVersion !== host.StartConfig.version)
+                issue('ENVIRONMENT_MISMATCH','Native file version is missing or differs');
+            const frames = state.history || host.State.deltaDecode(state.delta);
+            raw.validateNativeTree(frames);
+            if (!frames[state.index] || typeof frames[state.index].title !== 'string')
+                issue('SAVE_FORMAT_INVALID','Native active frame is invalid');
+            if (typeof host.Story?.has !== 'function' || !host.Story.has(frames[state.index].title))
+                issue('TARGET_PASSAGE_MISSING','Native active passage is unavailable');
+            if (envelope.idx !== 1) issue('SESSION_QC_UNSUPPORTED','Native file QC requires the reviewed path');
+            const loader = host.Save?.deserialize, onLoad = host.Save?.onLoad;
+            if (typeof loader !== 'function' || typeof onLoad?.add !== 'function' ||
+                    typeof onLoad?.delete !== 'function' || !(onLoad.handlers instanceof Set))
+                issue('ENGINE_UNSUPPORTED','Reviewed native deserialize and onLoad registry required');
+            return ok({text,loader,onLoad,historyCount:frames.length,
+                environment:{namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion},
+                active:{random:{enabled:Object.hasOwn(state,'seed')}}});
+        } catch (error) { return failure(typeof error.code==='string'?error.code:'SAVE_FORMAT_INVALID','prepare-native-file',{reason:error.message}); }
+    }
+    function apply(decoded) {
+        const registry = decoded.onLoad, handlers = registry.handlers;
+        if (host.Save?.deserialize !== decoded.loader || host.Save?.onLoad !== registry)
+            issue('SOURCE_CHANGED','Native loader changed after preparation');
+        let observed = null, expected, original, markerOwner = null, markerInstalled = false, moves = 0;
+        const sentinel = Object.freeze({});
+        function observe(save) {
+            if (Array.from(handlers).at(-1) !== observe) {
+                if (++moves > 100) issue('NATIVE_LOAD_UNVERIFIED','Load observer could not reach a stable end');
+                registry.delete(observe); registry.add(observe);
+                return;
+            }
+            if (observed) issue('NATIVE_LOAD_UNVERIFIED','Native load observer ran twice');
+            const descriptor = Object.getOwnPropertyDescriptor(save,'metadata');
+            if (descriptor && !Object.hasOwn(descriptor,'value'))
+                issue('NATIVE_LOAD_UNVERIFIED','Native metadata accessor cannot be observed safely');
+            expected = descriptor?.value;
+            if (expected === null) {
+                original = descriptor;
+                Object.defineProperty(save,'metadata',{...descriptor,value:sentinel});
+                markerOwner = save; markerInstalled = true; expected = sentinel;
+            }
+            observed = save;
+        }
+        let result, problem, cleanupProblem;
+        try {
+            registry.add(observe);
+            if (!handlers.has(observe)) issue('NATIVE_LOAD_UNVERIFIED','Native load observer was not installed');
+            result = decoded.loader.call(host.Save, decoded.text);
+            if (!observed || !handlers.has(observe) || !Object.is(result,expected) || result === null)
+                issue('NATIVE_LOAD_UNVERIFIED','Native loader did not confirm a completed load');
+            if(host.Config?.saves?.id!==decoded.environment.namespace || host.StartConfig?.version!==decoded.environment.gameVersion ||
+                    host.engineVersion!==decoded.environment.engineVersion || observed.id!==decoded.environment.namespace || host.State.qc!==1)
+                issue('ENVIRONMENT_MISMATCH','Native load changed the reviewed environment or QC');
+            const state = observed.state, frame = state?.history?.[state.index];
+            if (!frame || host.State.passage !== frame.title || host.State.activeIndex !== state.index ||
+                    host.State.history.length !== state.history.length || !host.Engine.isIdle() ||
+                    host.document?.querySelectorAll?.('#passages .error').length)
+                issue('RESTORE_RENDER_FAILED','Native loaded state or rendering differs from the completed load');
+        } catch (error) { problem = error; }
+        finally {
+            try {
+                registry.delete(observe);
+                if (handlers.has(observe)) issue('NATIVE_LOAD_UNVERIFIED','Native load observer cleanup failed');
+            } catch (error) { cleanupProblem = error; }
+            try {
+                if (markerInstalled) {
+                    const current = Object.getOwnPropertyDescriptor(markerOwner,'metadata');
+                    if (current && Object.hasOwn(current,'value') && current.value === sentinel &&
+                            current.writable===original.writable && current.enumerable===original.enumerable && current.configurable===original.configurable)
+                        Object.defineProperty(markerOwner,'metadata',original);
+                    else if (Object.is(result,sentinel))
+                        issue('NATIVE_LOAD_UNVERIFIED','Native metadata marker cleanup could not be confirmed');
+                }
+            } catch (error) { cleanupProblem = cleanupProblem || error; }
+        }
+        if (cleanupProblem) issue('NATIVE_LOAD_UNVERIFIED',cleanupProblem.message);
+        if (problem) throw problem;
+        return {nativeLoadCompleted:true,nativeLoadHooksExecuted:true};
+    }
+    return Object.freeze({kind:'native-save',prepare,apply,
+        compensate:decoded=>compensation.apply(decoded,true)});
+}

@@ -98,7 +98,7 @@ function nativeSetup(){
   repository=createRecoveryRepository(host,driver,codec,'backup');
   var externalEffects=0,nativeCalls=0,compensations=0;
   application={kind:'native-save',prepare:()=>codec.decode(target),
-   apply:()=>{nativeCalls++;externalEffects++;host.State.variables={value:99};if(fault.nativeFailure)throw Error('Native hook failed');},
+   apply:()=>{nativeCalls++;externalEffects++;host.State.variables={value:99};if(fault.nativeFailure)throw Error('Native hook failed');return {nativeLoadCompleted:true,nativeLoadHooksExecuted:true};},
    compensate:decoded=>{compensations++;host.State.history=clone(decoded.nativeState.history);host.State.activeIndex=decoded.nativeState.index;host.State.variables=clone(decoded.active.variables);}
   };
   service=createRecoveryService(host,'backup',codec,()=>actor,repository,application);

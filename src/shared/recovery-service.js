@@ -59,7 +59,7 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         const inspected=session.inspect();if(!inspected.ok){session.cancel(plan.value.ticket);return inspected;}
         const request={operationId:plan.value.ticket.operationId,source:Object.assign({ownerId:inspected.value.ownerId},plan.value.source),capturedAt:capturedAt,wire:capture.value.wire};
         const entry={request:request,ticket:plan.value.ticket,session:session,busy:false,saved:null,target:target||null};prepared.set(request.operationId,entry);
-        const result=await save(entry,signal);if(result.ok&&target)Object.assign(result.value,{kind:nativeEntry?'timeline-entry-restore':nativeSave?'native-save-restore':'session-restore',targetSha256:target.sha256,...(nativeEntry?{targetNodeId:target.decoded.reference.nodeId}:{})});return result;
+        const result=await save(entry,signal);if(result.ok&&target)Object.assign(result.value,{kind:nativeEntry?'timeline-entry-restore':nativeSave?'native-save-restore':'session-restore',targetSha256:target.sha256,...(nativeSave?{targetNativeSha256:target.sha256,nativeHistoryCount:target.decoded.historyCount,nativeLoadHooksExecuted:false,migrationsExecuted:false}:{}),...(nativeEntry?{targetNodeId:target.decoded.reference.nodeId}:{})});return result;
     }
     function prepare(options){return controlled(options,signal=>begin(signal,null));}
     async function pending(){
@@ -102,10 +102,10 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
             const readFinal=()=>{if(hooks?.beforeFinalCheck){const ready=hooks.beforeFinalCheck();if(!ready.ok){readinessFailure=ready;throw Object.assign(Error(ready.details?.reason||ready.code),{code:ready.code});}}return source();};
             const applied=await entry.session.apply(entry.ticket,entry.request.wire,readFinal,()=>{
                 try{
-                    const mutation=application.apply(entry.target.decoded);if(nativeSave&&mutation&&typeof mutation.then==='function'){mutation.catch?.(()=>{});throw Error('Native save application must be synchronous');}const resultWire=source();if(!separateResult&&resultWire!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});
+                    const mutation=application.apply(entry.target.decoded);if(nativeSave&&mutation&&typeof mutation.then==='function'){mutation.catch?.(()=>{});throw Error('Native save application must be synchronous');}if(nativeSave&&mutation?.nativeLoadCompleted!==true)throw Error('Native load completion was not verified');const resultWire=source();if(!separateResult&&resultWire!==entry.target.wire)throw Object.assign(Error('Applied complete session differs from the verified target'),{code:'RESTORE_VERIFY_FAILED'});
                     let observation=null;
                     if(nativeEntry&&hooks?.afterVerifiedApply){try{observation=hooks.afterVerifiedApply({operationId:operationId,reference:entry.target.decoded.reference,resultWire:resultWire});if(observation&&typeof observation.then==='function'){observation.catch?.(()=>{});throw Error('Restore observation must be synchronous');}}catch(e){observation={ok:false,code:e.code||'RESTORE_OBSERVATION_FAILED',details:{reason:e.message}};}}
-                    return separateResult?{outcome:'applied',resultWire:resultWire,observation:observation}:{outcome:'applied'};
+                    return separateResult?{outcome:'applied',resultWire:resultWire,observation:observation,...(nativeSave?{nativeLoadFacts:mutation}:{})}:{outcome:'applied'};
                 }
                 catch(error){
                     // No await/user input gap: compensate this same synchronous application attempt only.
@@ -118,6 +118,7 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
             const outcome=applied.ok?applied.value.value.outcome:applied.details?.applicationAttempted?'pending':'refused';
             const problem=applied.ok?applied.value.value.problem:{code:readinessFailure?.code||applied.code,reason:readinessFailure?.details?.reason||applied.details?.reason||'Application refused before mutation'};
             const facts={operationId:operationId,safetyReady:true,applicationAttempted:applied.ok||!!applied.details?.applicationAttempted,stateApplied:outcome==='applied'?true:outcome==='pending'?null:false,compensationVerified:outcome==='compensated',targetSha256:entry.target.sha256,...(nativeSave?{targetKind:'native-save',nativeSha256:entry.target.sha256,currentSessionCompensationVerified:currentSessionCompensated,externalEffectsVerified:false}:{}),...(nativeEntry?{targetKind:'native-entry',targetNodeId:entry.target.decoded.reference.nodeId,targetEntrySha256:entry.target.decoded.reference.resultSha256,recordingContinuationReady:false,branchCreated:false}:{})};
+            if(nativeSave&&outcome==='applied'){facts.nativeLoadCompleted=true;facts.nativeLoadHooksExecuted=applied.value.value.nativeLoadFacts?.nativeLoadHooksExecuted===true;}
             const observation=applied.ok?applied.value.value.observation:null;
             if(nativeEntry&&observation&&!observation.ok)facts.recordingError={code:observation.code,reason:observation.details?.reason||'Post-restore recording observer unavailable'};
             let resultSha256;
@@ -155,6 +156,6 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         return signal.aborted?failure('CANCELLED','read-safety-copy'):disposed?unavailable('read-safety-copy'):result;
     });}
     function inspect(operationId){return disposed?Promise.resolve(unavailable('inspect-recovery-job')):repo().inspect(operationId);}
-    return Object.freeze({prepare:prepare,retry:retry,release:release,read:read,inspect:inspect,prepareRestore:prepareRestore,applyRestore:applyRestore,pending:()=>disposed?Promise.resolve(unavailable('inspect-pending-recovery')):pending(),
+    return Object.freeze({ownsPrepared:operationId=>prepared.has(operationId),prepare:prepare,retry:retry,release:release,read:read,inspect:inspect,prepareRestore:prepareRestore,applyRestore:applyRestore,pending:()=>disposed?Promise.resolve(unavailable('inspect-pending-recovery')):pending(),
         dispose:function(){disposed=true;for(const c of controllers)c.abort();for(const entry of prepared.values())entry.session.cancel(entry.ticket);prepared.clear();}});
 }

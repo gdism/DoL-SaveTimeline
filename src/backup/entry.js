@@ -3,10 +3,15 @@ function createBackupModule(adapter, services, host, options) {
     let persistentRuntimeReplacement,persistentRuntimeCapture,runtimeConfigurationStartup,runtimeActivation,runtimeApplication,ui,nativeCollection,contentCollection,cloneExport,cloneProtection,cloneLoadedExtras,loadedSaves,cloneDataImport,clonePersistentImport,cloneEffectiveImport,cloneSessionPlan,cloneWorkflow,editableSlots;
     const cloneRewindProvider=options?.cloneRewind||(()=>null);
     const rewindExports=host?createRewindExportBridge(host).client:null;
-    let operations,recoveryService;
+    let operations,recoveryService,nativeRecoveryService;
     const snapshotCodec=host?createSessionSnapshotCodec(host):null;
     function session(){if(disposed)return failure('MODULE_DISPOSED','operation-session');if(!operations?.ok)operations=acquireOperationSession(host||{},'backup');return operations;}
     function recovery(){if(!recoveryService)recoveryService=createRecoveryService(host,'backup',snapshotCodec,session);return recoveryService;}
+    function nativeRecovery(){
+        if(!nativeRecoveryService)nativeRecoveryService=createRecoveryService(host,'backup',snapshotCodec,session,undefined,createNativeFileApplication(host,snapshotCodec));
+        return nativeRecoveryService;
+    }
+    function recoveryFor(operationId){return nativeRecoveryService?.ownsPrepared(operationId)?nativeRecoveryService:recovery();}
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -56,17 +61,17 @@ function createBackupModule(adapter, services, host, options) {
         decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
         prepareNativeSaveRestore: async function(text,options){
             if(disposed)return failure('MODULE_DISPOSED','prepare-native-save-restore');
-            const converted=await createNativeSaveSession(host||{}).convert(text,{signal:options?.signal,check:()=>{if(disposed)throw Object.assign(Error('Native restore disposed'),{code:'MODULE_DISPOSED'});}});if(!converted.ok)return converted;
-            const prepared=await recovery().prepareRestore(converted.value.wire,options);return prepared.ok?ok({...prepared.value,targetNativeSha256:converted.value.nativeSha256,nativeHistoryCount:converted.value.historyCount,nativeLoadHooksExecuted:false,migrationsExecuted:false},prepared.warnings):prepared;
+            if(!host||!snapshotCodec)return failure('ENGINE_UNSUPPORTED','prepare-native-save-restore');
+            return nativeRecovery().prepareRestore(text,options);
         },
         prepareSessionRestore: function(wire,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','prepare-session-restore')):recovery().prepareRestore(wire,options);},
-        applySessionRestore: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-session-restore')):recovery().applyRestore(operationId,options);},
+        applySessionRestore: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','apply-session-restore')):recoveryFor(operationId).applyRestore(operationId,options);},
         inspectPendingRecovery: function(){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-pending-recovery')):recovery().pending();},
         prepareSafetyCopy: function(options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','prepare-safety-copy')):recovery().prepare(options);},
-        retrySafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','retry-safety-copy')):recovery().retry(operationId,options);},
+        retrySafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','retry-safety-copy')):recoveryFor(operationId).retry(operationId,options);},
         readSafetyCopy: function(operationId,options){return disposed?Promise.resolve(failure('MODULE_DISPOSED','read-safety-copy')):recovery().read(operationId,options);},
         inspectRecoveryJob: function(operationId){return disposed?Promise.resolve(failure('MODULE_DISPOSED','inspect-recovery-job')):recovery().inspect(operationId);},
-        releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recovery().release(operationId);},
+        releaseSafetyPreparation: function(operationId){return disposed?failure('MODULE_DISPOSED','release-safety-preparation'):recoveryFor(operationId).release(operationId);},
         inspectFirstExportUpgrade: function (context) {
             return disposed ? failure('MODULE_DISPOSED', 'first-export-upgrade') : upgradePolicy ? upgradePolicy.inspect(context) : failure('ENGINE_UNSUPPORTED', 'first-export-upgrade');
         },
@@ -165,7 +170,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); nativeRecoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;

@@ -9,7 +9,7 @@ function between(start, end) {
     if (a < 0 || b <= a) throw new Error('Missing reviewed source boundary: ' + start);
     return source.slice(a, b);
 }
-function engine() {
+function engine(options) {
     const effects = { onSave: 0, onLoad: 0, show: 0, alerts: 0, history: 0 };
     const context = vm.createContext({
         console,
@@ -30,7 +30,7 @@ function engine() {
         between('Object.defineProperty(Date.prototype,"toJSON"', ',Object.defineProperty(Array.prototype,"contains"') + ';',
     ].join('\n'), context, {timeout: 5000});
     vm.runInContext(fs.readFileSync(path.join(privateRoot, 'lz.cjs'), 'utf8').replace('module.exports = LZString;', ''), context);
-    vm.runInContext('var _meta; const _onLoadHandlers = [markLoad];' +
+    vm.runInContext('var _meta; const _onLoadHandlers = '+(options?.nativeLoadHandlers?'new Set([markLoad]);':'[markLoad];') +
         between('function _unmarshal(saveObj)', 'return Object.freeze(Object.defineProperties({},{init:') + ';' +
         between('function deserialize(base64Str)', 'function _appendSlots(') + ';' +
         'var Save = {serialize: markSave, slots: {save: markSave}};', context);
