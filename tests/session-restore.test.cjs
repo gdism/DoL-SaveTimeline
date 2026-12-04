@@ -90,3 +90,78 @@ test('the native entry refuses unreviewed QC, missing passages, random modes and
 });
 
 test('complete restore readiness requires the original observer to acknowledge after receipt IO, not merely before it',async()=>{for(const mode of ['present','removed','rejected']){const e=setup();e.context.mode=mode;const r=await e.run(async function(){const observer=acquireOperationSession(host,'backup'),seen=[];const off=observer.value.onFullRestore(event=>{seen.push(event.phase);return mode==='rejected'?failure('OWNED_OBSERVER_FAILED','fixture'):ok({ready:true});});if(mode==='removed')fault.afterReceipt=off;const p=await service.prepareRestore(target),result=await service.applyRestore(p.value.operationId);return {result,seen,value:host.State.variables.value};});assert.equal(r.result.ok,true);assert.equal(r.value,1);assert.equal(r.result.value.recordingContinuationReady,mode==='present');assert.equal(r.result.value.recordingCaptureReady,mode!=='rejected');if(mode!=='present')assert.equal(r.result.value.recordingError.code,'COMPLETE_RESTORE_RECORDING_PENDING');assert.equal(r.seen[0],'applied');}});
+
+function nativeSetup(){
+ const e=setup();
+ vm.runInContext(`
+  host.State.qc=1;actor=acquireOperationSession(host,'backup');
+  repository=createRecoveryRepository(host,driver,codec,'backup');
+  var externalEffects=0,nativeCalls=0,compensations=0;
+  application={kind:'native-save',prepare:()=>codec.decode(target),
+   apply:()=>{nativeCalls++;externalEffects++;host.State.variables={value:99};if(fault.nativeFailure)throw Error('Native hook failed');},
+   compensate:decoded=>{compensations++;host.State.history=clone(decoded.nativeState.history);host.State.activeIndex=decoded.nativeState.index;host.State.variables=clone(decoded.active.variables);}
+  };
+  service=createRecoveryService(host,'backup',codec,()=>actor,repository,application);
+ `,e.context);
+ return e;
+}
+test('native-save coordination binds the file and actual post-hook session separately without replacing the loaded variables',async()=>{
+ const e=nativeSetup(),r=await e.run(async function(){
+  const p=await service.prepareRestore('owned-native-save-text');
+  const untouched=host.State.variables.value,applied=await service.applyRestore(p.value.operationId);
+  const job=await service.inspect(p.value.operationId);
+  return {p,untouched,applied,job,current:host.State.variables.value,nativeCalls,compensations};
+ });
+ assert.equal(r.untouched,2);assert.equal(r.nativeCalls,1);assert.equal(r.compensations,0);
+ assert.equal(r.current,99);assert.equal(r.applied.ok,true,JSON.stringify(r.applied));
+ assert.equal(r.job.value.job.schemaVersion,3);
+ assert.notEqual(r.applied.value.resultSha256,r.applied.value.targetSha256);
+ assert.equal(r.applied.value.appliedSnapshotSha256,r.job.value.job.application.resultSha256);
+});
+test('failed native load restores only the protected session and remains pending for unknown external effects',async()=>{
+ const e=nativeSetup(),r=await e.run(async function(){
+  fault.nativeFailure=true;
+  const p=await service.prepareRestore('owned-native-save-text');
+  const applied=await service.applyRestore(p.value.operationId),pending=await service.pending();
+  const repeated=await service.applyRestore(p.value.operationId);
+  return {applied,pending,repeated,current:host.State.variables.value,nativeCalls,externalEffects,compensations};
+ });
+ assert.equal(r.applied.code,'RECOVERY_PENDING');assert.equal(r.applied.value,undefined);
+ assert.equal(r.applied.details.currentSessionCompensationVerified,true);
+ assert.equal(r.applied.details.compensationVerified,false);
+ assert.equal(r.current,2);assert.equal(r.externalEffects,1);assert.equal(r.nativeCalls,1);assert.equal(r.compensations,1);
+ assert.equal(r.pending.value.pending.length,1);assert.equal(r.repeated.code,'OPERATION_INVALID');
+});
+test('native result receipt failure retains the applied result and prevents automatic replay',async()=>{
+ const e=nativeSetup(),r=await e.run(async function(){
+  const p=await service.prepareRestore('owned-native-save-text');fault.failPhase='application-applied';
+  const applied=await service.applyRestore(p.value.operationId),repeat=await service.applyRestore(p.value.operationId);
+  return {applied,repeat,current:host.State.variables.value,nativeCalls,compensations};
+ });
+ assert.equal(r.applied.code,'RECOVERY_PENDING');assert.equal(r.applied.details.stateApplied,true);
+ assert.equal(r.current,99);assert.equal(r.nativeCalls,1);assert.equal(r.compensations,0);
+ assert.equal(r.repeat.code,'OPERATION_INVALID');
+});
+
+test('native-save preparation refuses an adapter without independent session compensation',async()=>{
+ const e=nativeSetup(),r=await e.run(async function(){
+  delete application.compensate;const result=await service.prepareRestore('owned-native-save-text');
+  return {result,nativeCalls,copies:copies.size};
+ });
+ assert.equal(r.result.code,'ENGINE_UNSUPPORTED');assert.equal(r.nativeCalls,0);assert.equal(r.copies,0);
+});
+
+test('native-save asynchronous adapter results cannot claim synchronous application or compensation',async()=>{
+ for(const which of ['apply','compensate']){
+  const e=nativeSetup();e.context.which=which;
+  const r=await e.run(async function(){
+   if(which==='apply')application.apply=async()=>{nativeCalls++;host.State.variables={value:99};};
+   else{fault.nativeFailure=true;application.compensate=async()=>{compensations++;host.State.variables={value:2};};}
+   const p=await service.prepareRestore('owned-native-save-text'),result=await service.applyRestore(p.value.operationId);
+   return {result,nativeCalls,compensations};
+  });
+  assert.equal(r.result.code,'RECOVERY_PENDING',which);
+  assert.equal(r.result.details.stateApplied,null,which);
+  if(which==='compensate')assert.equal(r.result.details.currentSessionCompensationVerified,false);
+ }
+});
