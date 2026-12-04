@@ -337,6 +337,11 @@ async function check(profile, html) {
         if(exerciseNativeSlotDeferred&&profile!=='rewind-only'){report.stage='native-slot-deferred';save();const probe=require('../tests/browser-native-slot-deferred.cjs');report.nativeSlotDeferred=await observedProbe(client,'('+probe.toString()+')()',report,'nativeSlotDeferred');if(report.nativeSlotDeferred?.status!=='passed')throw Error('Native slot deferral failed');save();}
         if(exerciseAtomicCutoff){report.stage='atomic-cutoff';save();const probe=require('../tests/browser-atomic-cutoff.cjs');report.atomicCutoff=await observedProbe(client,'('+probe.toString()+')()',report,'atomicCutoff');if(report.atomicCutoff?.status!=='passed')throw Error('Atomic cutoff check failed');save();}
         if(exerciseRecordingFrontier){report.stage='recording-frontier';save();const probe=require('../tests/browser-recording-frontier.cjs');report.recordingFrontier=await observedProbe(client,'('+probe.toString()+')()',report,'recordingFrontier');if(report.recordingFrontier?.status!=='passed')throw Error('Recording frontier check failed');save();}
+        if(process.argv.includes('--legacy-store-reader')){
+            report.stage='legacy-store-reader';save();const probe=require('../tests/browser-legacy-store-reader.cjs');
+            report.legacyStoreReader=await observedProbe(client,'('+probe.toString()+')()',report,'legacyStoreReader');
+            if(report.legacyStoreReader?.status!=='passed')throw Error('Legacy readonly source check failed');save();
+        }
         if(process.argv.includes('--rewind-persistence')){report.stage='rewind-persistence';save();const probe=require('../tests/browser-rewind-persistence.cjs'),source=fs.readFileSync(path.join(__dirname,'../src/shared/result.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../src/backup/rewind-persistence.js'),'utf8');report.rewindPersistence=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(source)+')',report,'rewindPersistence');if(report.rewindPersistence?.status!=='passed')throw Error('Rewind persistence check failed');save();}
         if(process.argv.includes('--backup-only-full-export')){
             report.stage='backup-only-full-export';save();

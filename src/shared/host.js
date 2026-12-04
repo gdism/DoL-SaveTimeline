@@ -19,6 +19,7 @@ function resolveGameHost() {
         get performance() { return window.performance; },
         get TextEncoder() { return window.TextEncoder; },
         get indexedDB() { return window.indexedDB; },
+        get localStorage() { return window.localStorage; },
         get IDBKeyRange() { return window.IDBKeyRange; },
         get Blob() { return window.Blob; },
         get URL() { return window.URL; },

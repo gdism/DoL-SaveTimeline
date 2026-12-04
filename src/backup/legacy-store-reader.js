@@ -1,0 +1,125 @@
+// Source contract: AutoBackup 1.0.0. Never invokes the old mod's storage or pruning code.
+function createLegacyBackupReader(host,isDisposed) {
+    const data=createDataTools(host.JSON),bytes=createByteTools(host),
+        issue=(code,reason)=>Object.assign(new Error(reason),{code});
+    function limits(input) {
+        const q=data.parsePlain(data.stringify(data.nativeData(input)),4096),allowed=['backend','after','limit','maxBytes','maxMs'];
+        if(!q||Object.keys(q).some(k=>!allowed.includes(k))||!['idb','localStorage'].includes(q.backend))
+            throw issue('REQUEST_INVALID','Explicit legacy backend required');
+        const v={after:null,limit:10,maxBytes:16*1024*1024,maxMs:120000,...q};
+        if(v.after!==null&&(!Number.isSafeInteger(v.after)||v.after<1)||
+            !Number.isSafeInteger(v.limit)||v.limit<1||v.limit>100||
+            !Number.isSafeInteger(v.maxBytes)||v.maxBytes<1||v.maxBytes>64*1024*1024||
+            !Number.isSafeInteger(v.maxMs)||v.maxMs<1||v.maxMs>600000)
+            throw issue('REQUEST_INVALID','Finite legacy page, encoded bytes and time budgets required');
+        return v;
+    }
+    async function page(input,options) {
+        let q,used=0;
+        const started=Date.now(),environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);
+        function check() {
+            if(isDisposed())throw issue('MODULE_DISPOSED','Legacy reader disposed');
+            if(options?.signal?.aborted)throw issue('CANCELLED','Legacy read cancelled');
+            if(Date.now()-started>=q.maxMs)throw issue('LEGACY_READ_BUDGET_EXCEEDED','Legacy read timed out');
+            if(data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion])!==environment)
+                throw issue('SOURCE_CHANGED','Legacy inspection environment changed');
+            if(!host.Engine?.isIdle?.())throw issue('OPERATION_BUSY','Game has priority');
+            const p=host.rewindReadPriority;
+            if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))
+                throw issue('PRIORITY_UNAVAILABLE','Known realtime priority required');
+            if(p?.value.realtimeBusy)throw issue('OPERATION_BUSY','Realtime recording has priority');
+        }
+        function classify(key,value) {
+            if(!Number.isSafeInteger(key)||key<1)throw issue('LEGACY_RECORD_INVALID','Legacy primary key is not a positive timestamp');
+            const bad=reason=>{
+                const result={id:key,status:'invalid',code:'LEGACY_RECORD_INVALID',reason,nativeBodyVerified:false},size=bytes.bytes(data.stringify(result)).length;
+                if(size>q.maxBytes-used)throw issue('LEGACY_READ_BUDGET_EXCEEDED','Legacy page diagnostics exceed byte budget');
+                used+=size;return result;
+            };
+            const keys=['id','ts','days','passage','saveName','size','app','mode','text'],d=Object.getOwnPropertyDescriptors(value||{});
+            if(Reflect.ownKeys(d).length!==keys.length||keys.some(k=>!d[k]||!Object.hasOwn(d[k],'value')))
+                return bad('Unknown legacy record fields');
+            const r=Object.fromEntries(keys.map(k=>[k,d[k].value]));
+            if(r.id!==key||!Number.isSafeInteger(r.ts)||r.ts<1||r.app!=='1.0.0'||r.mode!=='implicit'||
+                r.days!==null&&!Number.isSafeInteger(r.days)||typeof r.passage!=='string'||r.passage.length>4096||
+                typeof r.saveName!=='string'||r.saveName.length>4096||typeof r.text!=='string'||!r.text.length||
+                r.size!==r.text.length)return bad('Unknown legacy record values');
+            if(r.text.length>q.maxBytes-used)throw issue('LEGACY_READ_BUDGET_EXCEEDED','Legacy page text exceeds byte budget');
+            const encoded=bytes.bytes(data.stringify(r)).length;
+            if(encoded>q.maxBytes-used)throw issue('LEGACY_READ_BUDGET_EXCEEDED','Legacy page encoded bytes exceeded');
+            used+=encoded;
+            return {id:key,status:'observed',record:r,nativeBodyVerified:false};
+        }
+        function database() { return new Promise((resolve,reject)=>{
+            let request,db,tx,settled=false,missing=false,problem,rows=[],hasMore=false;
+            const finish=(error,value)=>{
+                if(settled)return;settled=true;host.clearTimeout(timer);options?.signal?.removeEventListener('abort',cancel);
+                if(error&&tx)try{tx.abort();}catch(_){}db?.close();error?reject(error):resolve(value);
+            };
+            const cancel=()=>finish(issue('CANCELLED','Legacy read cancelled'));
+            const timer=host.setTimeout(()=>finish(issue('LEGACY_READ_BUDGET_EXCEEDED','Legacy database timed out')),Math.max(1,q.maxMs-(Date.now()-started)));
+            options?.signal?.addEventListener('abort',cancel,{once:true});
+            try {
+                check();if(!host.indexedDB?.open)throw issue('ENGINE_UNSUPPORTED','Legacy IndexedDB unavailable');
+                request=host.indexedDB.open('DoLAutoBackup');
+                request.onupgradeneeded=event=>{missing=event.oldVersion===0;request.transaction.abort();};
+                request.onerror=()=>{
+                    if(missing&&request.error?.name==='AbortError'){try{check();finish(null,{rows:[],hasMore:false,sourcePresent:false});}catch(e){finish(e);}}
+                    else finish(problem||request.error||issue('LEGACY_READ_FAILED','Legacy open failed'));
+                };
+                request.onblocked=()=>finish(issue('LEGACY_READ_BLOCKED','Legacy database blocked'));
+                request.onsuccess=()=>{
+                    db=request.result;if(settled){db.close();return;}db.onversionchange=()=>db.close();
+                    try{
+                        check();if(db.version!==1||db.objectStoreNames.length!==1||!db.objectStoreNames.contains('backups'))
+                            throw issue('SCHEMA_UNSUPPORTED','Unknown legacy database layout');
+                        tx=db.transaction(['backups'],'readonly');const store=tx.objectStore('backups');
+                        if(store.keyPath!=='id'||store.autoIncrement||store.indexNames.length)
+                            throw issue('SCHEMA_UNSUPPORTED','Unknown legacy backup store');
+                        tx.oncomplete=()=>finish(null,{rows,hasMore,sourcePresent:true});
+                        tx.onabort=()=>finish(problem||tx.error||issue('LEGACY_READ_FAILED','Legacy transaction aborted'));tx.onerror=()=>{};
+                        const range=q.after===null?undefined:host.IDBKeyRange.lowerBound(q.after,true),cursor=store.openCursor(range);
+                        cursor.onerror=()=>{problem=cursor.error||issue('LEGACY_READ_FAILED','Legacy cursor failed');finish(problem);};
+                        cursor.onsuccess=()=>{
+                            try{check();const c=cursor.result;if(!c)return;if(rows.length===q.limit){hasMore=true;return;}
+                                rows.push(classify(c.primaryKey,c.value));c.continue();
+                            }catch(e){problem=e;finish(e);}
+                        };
+                    }catch(e){finish(e);}
+                };
+            }catch(e){finish(e);}
+        });}
+        function local() {
+            if(typeof host.localStorage?.getItem!=='function')throw issue('ENGINE_UNSUPPORTED','Legacy localStorage unavailable');
+            const raw=host.localStorage.getItem('dolAutoBackup.backups.v1');check();
+            if(raw===null)return {rows:[],hasMore:false,sourcePresent:false};
+            if(typeof raw!=='string'||raw.length>q.maxBytes||bytes.bytes(raw).length>q.maxBytes)
+                throw issue('LEGACY_READ_BUDGET_EXCEEDED','Whole legacy localStorage document exceeds byte budget');
+            // Raw parser never revives code; .save text is opaque data, including literal markers.
+            const all=data.parse(raw);
+            if(!Array.isArray(all))throw issue('LEGACY_RECORD_INVALID','Legacy localStorage is not an array');
+            const ids=new Set(),ordered=all.map(row=>{
+                check();
+                const id=Object.getOwnPropertyDescriptor(row||{},'id')?.value;
+                if(!Number.isSafeInteger(id)||id<1||ids.has(id))throw issue('LEGACY_RECORD_INVALID','Unknown or duplicate legacy localStorage identity');
+                ids.add(id);return {id,row};
+            }).sort((a,b)=>a.id-b.id).filter(row=>q.after===null||row.id>q.after);
+            const rows=ordered.slice(0,q.limit).map(({id,row})=>{check();return classify(id,row);});
+            return {rows,hasMore:ordered.length>q.limit,sourcePresent:true};
+        }
+        try {
+            q=limits(input);check();const result=q.backend==='idb'?await database():local();check();
+            for(const row of result.rows)if(row.status==='observed'){
+                row.recordSha256=await bytes.sha256(bytes.bytes(data.stringify(row.record)));check();
+                row.nativeSha256=await bytes.sha256(bytes.bytes(row.record.text));check();
+            }
+            return ok({format:'ab1-readonly-page-v1',sourceVersion:'1.0.0',backend:q.backend,sourcePresent:result.sourcePresent,
+                entries:result.rows,hasMore:result.hasMore,after:result.rows.at(-1)?.id??q.after,pageEncodedBytes:used,
+                byteAccounting:'raw-observed-records-and-invalid-diagnostics-before-digest-envelope',
+                sourceNamespace:null,nativeBodiesVerified:false,sourceDeleted:false,persistentDataWritten:false,stateApplied:false,
+                consistency:'one-backend-page-observation',migrationCompleted:false});
+        }catch(error){return failure(typeof error.code==='string'?error.code:'LEGACY_READ_FAILED','read-legacy-backups',
+            {reason:error.message,causeName:error.name||null,backend:q?.backend||null,persistentDataWritten:false,stateApplied:false,migrationCompleted:false});}
+    }
+    return Object.freeze({page});
+}
