@@ -2,7 +2,7 @@ function installBackupUI(host, api) {
     const doc = host.document;
     if (!doc?.createElement) return { dispose: function () {} };
     const model = createBackupSelection(), cleanup = [];
-    let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative;
+    let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative, componentBudget, logEntryLimit, logByteLimit;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI;
     let inventory = [], notices = [];
     function element(tag, text, parent) {
@@ -48,6 +48,7 @@ function installBackupUI(host, api) {
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
         element('p', '全量共用清单：' + backupContentDescription('full') + '。首载由首次询问发起，强制全量；上方按项选择只导出勾选范围。', list);
         groups.info = list;
+        groups.components = group('AutoBackup配置与操作日志 · 按模块选择', 'components');
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
         for (const item of model.items()) {
             const row = checkbox(item.label + (item.available ? '' : ' · 不可用：' + item.reason), groups[item.group]);
@@ -60,7 +61,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'slots')) element('p', '尚无已枚举的可用槽位。点击刷新读取来源。', groups.slots);
         if (!inventory.some(item => item.group === 'implicit')) element('p', '尚无已枚举的隐式备份。', groups.implicit);
         element('p', '本体在准备时逐项核验；可能已被加载器释放。可取得内容会重新打包，并非原 ZIP 字节。', groups.mods);
-        element('p', '设置与操作记录请使用下方全量导出入口；此处的按项选择暂未接入这两项。', list);
+        element('p', '当前运行配置与已保存配置/激活记录分别选择，仅支持已实现的AutoBackup参数。回溯库与完整附件仍请使用全量入口；按项选择不代表完整克隆。日志预算在下方可修改。', list);
         element('p', '环境版本信息随包包含，属于必要清单。' + backupContentDescription('selected'), list);
         for (const note of notices) element('p', note, list);
         applyState(all, model.state());
@@ -76,6 +77,7 @@ function installBackupUI(host, api) {
         refresh.disabled = busy; more.disabled = busy || !cursor; cancel.hidden = !busy;
         advanced.disabled = false; partial.disabled = busy;
         allNative.disabled = busy;
+        if(logEntryLimit){logEntryLimit.disabled=busy;logByteLimit.disabled=busy;}
         for (const details of list.querySelectorAll('details')) details.open = expanded.has(details.dataset.group);
         const restoreFocus = Array.from(list.querySelectorAll('input')).find(node =>
             focusKey ? node.dataset.key === focusKey : focusGroup ? node.dataset.group === focusGroup : false);
@@ -119,6 +121,11 @@ function installBackupUI(host, api) {
                         label: (item.order + 1) + '. ' + item.name + ' / ' + (item.version || '版本未知') + ' / ' + item.source + ' · 本体待读取',
                         available: item.metadataStatus === 'available', reason: 'MOD_METADATA_UNAVAILABLE', revision: mods.value.revision });
                 } else notices.push('mod 信息读取失败：' + describe(mods));
+            }
+            if(!append) {
+                const connected=api.inspectConnectedRewindExport(), revision='selected-components-v1';
+                for(const row of backupSelectableComponents())inventory.push({...row,group:'components',
+                    available:row.module==='backup'||connected.ok,reason:row.module==='backup'?'':connected.code,revision});
             }
             const before = model.snapshot().length; model.replace(inventory);
             say('来源已刷新，未自动勾选新增项。' + (model.snapshot().length < before ? '已取消不可用或 revision 改变的选择，请核对。' : ''));
@@ -187,6 +194,14 @@ function installBackupUI(host, api) {
                 const info = selected.find(item => item.key === 'mod-info');
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                const componentKeys=selected.filter(item=>item.group==='components').map(item=>item.key);
+                if(componentKeys.length) {
+                    const components=await collectSelectedBackupComponents(host,api,request.requestId,componentKeys,
+                        {maxEntries:Number(logEntryLimit.value),maxBytes:Number(logByteLimit.value)},{signal});
+                    if(signal.aborted||disposed||token!==generation)return;
+                    if(!components.ok){say('所选配置或日志收集失败，未缩减范围：'+describe(components));return;}
+                    Object.assign(request,components.value.components);
+                }
                 if (missingItems.length) {
                     retryRequest = request; partial.hidden = false;
                     say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(item => item.ref + ' [' + item.code + ']').join('；')); return;
@@ -236,6 +251,17 @@ function installBackupUI(host, api) {
         allNative = button('备份全部正常存档', panel, 'ab2-backup-all-native', () => { void prepare(false, true); });
         element('p', '此入口收集' + backupContentDescription('native-bodies') + '。完成后仍需点击下载；按项选择仍使用上方“备份”。', panel);
         more = button('更多隐式备份', panel, 'ab2-backup-more', () => { void refreshSources(true); });
+        componentBudget=element('details',undefined,panel);element('summary','本次所选日志合计预算（可修改）',componentBudget);
+        const defaults=defaultRuntimeLogExportBudget();
+        function logLimit(title,id,value,max){
+            const label=element('label',title,componentBudget),input=element('input',undefined,label);
+            label.style.flexWrap='wrap';input.style.width='8em';input.style.maxWidth='100%';
+            input.id='ab2-backup-'+id;input.type='number';input.min='1';input.max=String(max);input.step='1';input.value=String(value);
+            listen(input,'input',()=>{invalidate();render();});return input;
+        }
+        logEntryLimit=logLimit('日志条数上限','log-max-entries',defaults.maxEntries,20000);
+        logByteLimit=logLimit('日志UTF-8编码字节上限','log-max-bytes',defaults.maxBytes,16777216);
+        element('p','两个模块合计；超限不截断，不删除日志。仅影响本次准备，不修改持久设置。',componentBudget);
         list = element('div', undefined, panel); summary = element('p', undefined, root); summary.id = 'ab2-backup-summary';
         message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
         cancel = button('取消准备', root, 'ab2-backup-cancel', stop);

@@ -59,6 +59,14 @@ module.exports = async function exerciseBackupUI(stage) {
         window.__ab2UIHiddenId = hidden.value.backupId;
         byId('refresh').click(); await settled();
         ensure(rows().length > 5 && rows().every(input => !input.checked), 'Refresh auto-selected content');
+        if(window.__ab2SelectComponentsUI) {
+            ensure(Number(byId('log-max-entries').value)===20000&&Number(byId('log-max-bytes').value)===16777216,'Confirmed editable log budgets differ');
+            for(const key of ['component:logs:backup','component:runtime:backup','component:persistent:backup'])choose(key,true);
+            byId('main').click();await settled();
+            ensure(byId('main').textContent==='下载 ZIP','Pure component selection failed '+byId('message').textContent);
+            for(const input of rows())if(input.checked)choose(input.dataset.key,false);
+            window.__ab2PureComponentsPrepared=true;
+        }
         choose('slot:idb:manual:1', true);
         ensure(byId('all').indeterminate && !byId('all').checked, 'Partial state missing');
         byId('all').click(); ensure(byId('all').checked && !byId('all').indeterminate, 'Select all missing');
@@ -98,11 +106,19 @@ module.exports = async function exerciseBackupUI(stage) {
         for (const input of rows()) if (input.checked) choose(input.dataset.key, false);
         choose('slot:idb:manual:1', true); choose('implicit:' + hidden.value.backupId, true);
         if(window.__ab2CurrentUI)choose('current',true);
+        let frozenLogIntervalMs=null;
+        if(window.__ab2SelectComponentsUI) {
+            frozenLogIntervalMs=api.inspectAutomaticRuntimeLogging().value.intervalMs;
+            for(const key of ['component:logs:backup','component:runtime:backup','component:persistent:backup'])choose(key,true);
+        }
+
         choose('mod:AutoBackup2-Owned-Fixture-Z', true); choose('mod:AutoBackup2-Owned-Fixture-A', true);
         window.__ab2UIBefore = { game: signature(), slots: await slotSignature() };
         byId('main').click(); await settled();
         ensure(!byId('partial').hidden && byId('message').textContent.includes('AutoBackup2-Owned-Fixture-Z'), 'Missing body not named or no explicit decision');
         ensure(byId('main').textContent === '备份', 'Missing body silently published complete ZIP');
+        if(window.__ab2SelectComponentsUI)ensure(api.configureAutomaticRuntimeLogging({intervalMs:frozenLogIntervalMs+1000}).ok,'Owned runtime parameter change failed');
+
         if(window.__ab2CurrentUI){
             ensure(window.__ab2UIBefore.game===signature(),'Current freeze changed source');
             sc.State.history[124].variables.value=999;sc.State.variables.value=999;
@@ -112,7 +128,7 @@ module.exports = async function exerciseBackupUI(stage) {
         ensure(byId('main').textContent === '下载 ZIP' && byId('message').textContent.includes('缺件包已准备'), 'Explicit partial not prepared');
         ensure(window.__ab2UIBefore.game === signature() && window.__ab2UIBefore.slots === await slotSignature(), 'UI changed game or native slots');
         return { status: 'passed', triState: true, dependencyLinked: true, focusAndExpansionRetained: true, staleSourceRejected: true,
-            refreshDroppedChangedSelection: true, cancellationPublishedNothing: true, missingSlotExplicitPartial: true, explicitPartial: true, gameAndSlotsUnchanged: true };
+            refreshDroppedChangedSelection: true, cancellationPublishedNothing: true, frozenLogIntervalMs,pureComponentsPrepared:!!window.__ab2PureComponentsPrepared, missingSlotExplicitPartial: true, explicitPartial: true, gameAndSlotsUnchanged: true };
     }
     if (stage === 'downloaded') {
         ensure(byId('message').textContent.includes('已向浏览器请求下载'), 'Product did not report download request');

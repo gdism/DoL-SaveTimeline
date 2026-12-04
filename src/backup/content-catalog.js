@@ -21,6 +21,20 @@ function backupFullContentSelection(v) {
 function backupContentDescription(scope) {
     if (scope === 'full') return backupContentCatalog().map(item=>item.label).join('、');
     if (scope === 'native-bodies') return '当前进度、全部游戏槽位和全部隐式正常存档主体；不含独立完整会话、mod、设置、日志或回溯链';
-    if (scope === 'selected') return '仅勾选的正常存档主体与mod；不是全量克隆';
+    if (scope === 'selected') return '仅勾选的正常存档主体、mod与已实现模块组件；不是全量克隆';
     throw new Error('Unknown backup content scope');
+}
+
+// Component choices describe implemented AutoBackup settings, not arbitrary installed mods.
+function backupSelectableComponents() {
+    const rows = [];
+    for (const module of ['backup','rewind']) {
+        const name = module === 'backup' ? '备份模块' : '回溯模块';
+        for (const [kind,label,category] of [
+            ['logs','操作日志（含冻结待写内容）','durable-and-frozen-pending-operation-logs'],
+            ['runtime','当前运行配置','module-settings'],
+            ['persistent','已保存配置快照与激活记录','module-settings']
+        ]) rows.push(Object.freeze({key:'component:'+kind+':'+module,kind,module,category,label:name+' · '+label+'（准备时核验）'}));
+    }
+    return Object.freeze(rows);
 }

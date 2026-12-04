@@ -902,6 +902,7 @@ async function check(profile, html) {
         }
         if(exerciseUI && profile !== 'rewind-only') {
             report.stage='owned-selection-ui';save();
+            await client.evaluate('window.__ab2SelectComponentsUI='+JSON.stringify(process.argv.includes('--selected-components-ui')));
             const exercise=require('../tests/browser-ui.cjs');
             report.uiInitial=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('initial')+')');save();
             // Task-owned fixture scene: retain the real sidebar/engine/slots; no gameplay or age attestation.
@@ -958,6 +959,20 @@ async function check(profile, html) {
             if(manifest.completion!=='partial'||manifest.entries.filter(entry=>entry.path.endsWith('.save')).length!==(exerciseCurrent?3:2)||manifest.entries.filter(entry=>entry.kind==='mod-package').length!==1||
                 !manifest.missingItems.some(item=>item.ref==='AutoBackup2-Owned-Fixture-Z'))throw new Error('UI selection differs from downloaded scope');
             for(const entry of manifest.entries){const bytes=await parsed.file(entry.path).async('uint8array');if(bytes.length!==entry.bytes||digest(bytes)!==entry.sha256)throw new Error('UI entry hash mismatch');}
+            if(process.argv.includes('--selected-components-ui')){
+                if(manifest.confirmedCollection||manifest.coverage.fullClone!==false||
+                    manifest.selection.runtimeLogs?.join()!=='backup'||manifest.selection.runtimeConfigurations?.join()!=='backup'||
+                    manifest.selection.persistentRuntimeConfigurations?.join()!=='backup')throw Error('Selected components scope or false full receipt');
+                const entry=manifest.entries.find(e=>e.kind==='runtime-configuration'&&e.module==='backup');
+                const record=JSON.parse(await parsed.file(entry.path).async('string'));
+                if(record.settings.logging.intervalMs!==report.uiChecks.frozenLogIntervalMs)throw Error('Partial retry recaptured runtime configuration');
+                report.uiComponents={frozenPartialRetryVerified:true,selectedBackupComponents:true,noExpandedNativeSelection:true,noFullCloneReceipt:true,pureComponentsPrepared:report.uiChecks.pureComponentsPrepared};
+                const check=await client.evaluate('(async()=>{const raw=atob('+JSON.stringify(disk.toString('base64'))+'),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),r=await AutoBackup2Backup.inspectFullArchive(bytes,{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:120000});return r.ok?{ok:true,contentVerified:r.value.contentVerified,fullGameClone:r.value.fullGameClone,saves:r.value.saves.length,modules:r.value.runtimeConfigurations.map(c=>c.record.module),persistentModules:r.value.persistentRuntimeConfigurations.map(c=>c.module)}:r;})()');
+                if(!check.ok||check.contentVerified!==true||check.fullGameClone!==false||check.saves!==(exerciseCurrent?3:2)||check.modules.join()!=='backup'||check.persistentModules.join()!=='backup')throw Error('Selected component archive did not round-trip inspect: '+JSON.stringify(check));
+                report.uiComponents.productArchiveInspection=check;
+
+            }
+
             if(exerciseCurrent){
                 const entry=manifest.entries.find(entry=>entry.kind==='current-save');if(!entry)throw new Error('Current progress missing from UI ZIP');
                 const body=await parsed.file(entry.path).async('string'),lz=require('../tests/private/lz.cjs');
