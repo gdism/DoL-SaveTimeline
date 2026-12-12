@@ -141,7 +141,7 @@ function installBackupUI(host, api) {
                 available: available, reason: item.status, revision: item.backupId + ':' + item.status, byteCount: item.payloadBytes });
         }
     }
-    async function prepare(usePartial, collectAll) {
+    async function prepare(usePartial, collectAll, savedOnly = false) {
         if (busy || disposed) return;
         const selected = model.snapshot(); if (!collectAll && !selected.length) return;
         if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
@@ -153,13 +153,18 @@ function installBackupUI(host, api) {
         try {
             let request, collected;
             if (collectAll) {
-                const result = await api.collectAllNativeSaves({ includeCurrent: true }, { signal: signal, onProgress: progress => {
+                const result = await api.collectAllNativeSaves({ includeCurrent: !savedOnly }, { signal: signal, onProgress: progress => {
                     if (!signal.aborted && token === generation) say('正在收集全部正常存档：' + progress.completed + ' / ' + progress.total + '；完成后会复核来源变化。');
                 } });
                 if (signal.aborted || disposed || token !== generation) return;
                 if (!result.ok) { say('全部正常存档收集失败，未准备截断包：' + describe(result)); return; }
+                if (savedOnly && !result.value.saves.length) { say('当前没有可独立导出的槽位或隐式存档。'); return; }
                 collected = result;
                 request = { requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
+                if (savedOnly) {
+                    request.missingPolicy = 'explicit-partial';
+                    request.missingItems = [{ kind: 'current', ref: 'current', code: 'CAPTURE_RESTRICTED' }];
+                }
             } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
             else {
                 const saves = [], missingItems = []; let textChars = 0;
@@ -220,9 +225,20 @@ function installBackupUI(host, api) {
                 return;
             }
             const counts = collected?.value.counts;
+            if (savedOnly) {
+                const manifest = result.value.manifest, gap = manifest?.missingItems;
+                if (manifest?.completion !== 'partial' || gap?.length !== 1 || gap[0]?.kind !== 'current' ||
+                    gap[0].code !== 'CAPTURE_RESTRICTED' || !Array.isArray(manifest.entries) ||
+                    manifest.entries.filter(e => e.kind === 'slot-save').length !== counts.slots ||
+                    manifest.entries.filter(e => e.kind === 'implicit-save').length !== counts.implicit) {
+                    api.releaseExport(result.value.handle);
+                    say('已有存档未全部通过核验，未提供下载。请在高级备份中逐项检查。');
+                    return;
+                }
+            }
             prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
             const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
-            say((counts ? '全部正常存档已准备：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :
+            say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
                 (warningCodes.length ? '警告：' + warningCodes.join('；') : ''));
@@ -272,9 +288,26 @@ function installBackupUI(host, api) {
         nativeRestore = installNativeRestoreUI(host, api, root);
         cloneContinuation = installCloneContinuationUI(host, api, root);
         cloneImport = installCloneImportUI(host, api, root);
-        cloneFullExport = installCloneFullExportUI(host, api, root);
+        cloneFullExport = installCloneFullExportUI(host, api, root, () => {
+            if (busy) { message.focus(); return; }
+            void prepare(false, true, true);
+            message.tabIndex = -1;
+            message.focus();
+            message.scrollIntoView?.({ block: 'center' });
+        });
         loadedSlotsUI = installLoadedSlotsUI(host, api, root);
-        firstExportInquiry = installFirstExportUI(host, api, doc.body, { export: () => cloneFullExport.open(true), import: () => cloneImport.open() });
+        function openFromInquiry(exporting) {
+            const bar = doc.getElementById('ui-bar');
+            if (bar?.classList?.contains('stowed')) doc.getElementById('ui-bar-toggle')?.click();
+            if (exporting) cloneFullExport.open(true);
+            else cloneImport.open();
+            const target = doc.getElementById(exporting ? 'ab2-full-export-message' : 'ab2-import-file');
+            if (!target) return;
+            if (exporting) target.tabIndex = -1;
+            target.focus();
+            target.scrollIntoView?.({ block: 'center' });
+        }
+        firstExportInquiry = installFirstExportUI(host, api, doc.body, { export: () => openFromInquiry(true), import: () => openFromInquiry(false) });
     }
     mount();
     if (host.jQuery) { const target = host.jQuery(doc), event = ':storyready.ab2BackupUI'; target.on(event, mount); cleanup.push(() => target.off(event, mount)); }

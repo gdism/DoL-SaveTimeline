@@ -52,7 +52,7 @@ function createCloneFullExportFlow(host, api, ownerDisposed) {
     return { prepare, download, cancel, inspect, subscribe(f) { listeners.add(f); return () => listeners.delete(f); },
         dispose() { if (disposed) return; disposed = true; controller?.abort(); release(); listeners.clear(); } };
 }
-function installCloneFullExportUI(host, api, parent) {
+function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
     const doc = host.document;
     if (!doc?.createElement || !parent) return { dispose() {} };
     const cleanup = [], flow = createCloneFullExportFlow(host, api);
@@ -68,6 +68,9 @@ function installCloneFullExportUI(host, api, parent) {
     button('取消准备', panel, 'cancel', () => flow.cancel());
     button('关闭', panel, 'close', () => { if (flow.inspect().active) { flow.cancel(); return; } panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); });
     const message = el('p', undefined, panel); message.id = 'ab2-full-export-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+    const savedOnly = button('另行准备缺件 ZIP（仅槽位和隐式存档正文）', panel, 'saved-only', () => {
+        if (!savedOnly.hidden && !disposed) prepareSavedOnly();
+    });
     function open(begin) { if (disposed) return; panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent, true); render(); if (begin) start(); }
     function start() { if (disposed || flow.inspect().active) return; const c = parameters?.read(); if (!c?.ok) { localError = c?.details?.reason || '请先填写本次处理预算'; render(); return; } localError = null; void flow.prepare(c.value.configuration); }
     function render() {
@@ -75,7 +78,9 @@ function installCloneFullExportUI(host, api, parent) {
         const s = flow.inspect(), r = s.result; panel.dataset.phase = s.phase; panel.dataset.active = String(s.active); panel.dataset.resultCode = r?.code || ''; panel.dataset.diskConfirmed = 'false';
         const moduleScope=s.prepared?.rewindPresence?.state==='verified-absent'?' 回溯模块当前未加载；已核验的相关持久数据为空，本包包含备份模块内容。':'';
         prepare.disabled = s.active; download.disabled = !s.canDownload; parameters?.setDisabled(s.active);
-        if (localError) message.textContent = '尚未准备：' + localError + '。补齐后手动重试。';
+        savedOnly.hidden = !prepareSavedOnly || !!localError || s.active || r?.code !== 'CAPTURE_RESTRICTED';
+        if (!savedOnly.hidden) message.textContent = '全量导出未完成（CAPTURE_RESTRICTED）。当前页面或模式禁止采集进度，请在允许保存时手动重试。也可另行导出已有存档，不含当前会话、附件、配置或日志，不能用于完整克隆。';
+        else if (localError) message.textContent = '尚未准备：' + localError + '。补齐后手动重试。';
         else if (s.active) message.textContent = '正在收集并核验完整清单，尚未请求下载。';
         else if (s.phase === 'download-requested') message.textContent = '已向浏览器请求下载，请在下载列表确认文件落盘；模组不能确认磁盘已保存。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
         else if (s.phase === 'ready') message.textContent = '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;

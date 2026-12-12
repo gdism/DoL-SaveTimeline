@@ -324,9 +324,37 @@ async function check(profile, html) {
         if(process.argv.includes('--clone-defaults-smoke')&&profile!=='rewind-only'){const probe=require('../tests/browser-clone-defaults-smoke.cjs');report.cloneDefaultsSmoke=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(profile)+')',report,'cloneDefaultsSmoke',300);if(report.cloneDefaultsSmoke.status!=='passed')throw Error('Clone default smoke failed');save();}
         if(process.argv.includes('--first-export-ui')&&profile!=='rewind-only'){
             const probe=require('../tests/browser-first-export-ui.cjs');report.playerFirstExport={};
-            for(const phase of ['start','answer','resume']){
-                if(phase!=='start'){const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});await waitForNewDocument(client,previous,45);await waitFor(client,'!!window.AutoBackup2Backup?.readFirstExportRecord && !!document.getElementById("ab2-first-export-panel") && typeof JSON._real_stringify==="function"',45);}
+            for(const phase of ['seed','start','answer','resume']){
+                if(phase!=='seed'){const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});await waitForNewDocument(client,previous,45);await waitFor(client,'!!window.AutoBackup2Backup?.readFirstExportRecord && !!document.getElementById("ab2-first-export-panel") && typeof JSON._real_stringify==="function"',45);}
                 const q=report.playerFirstExport[phase]=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(phase)+','+JSON.stringify(profile)+')',report,'firstExport'+phase,60);if(q.status!=='passed')throw Error('Player first export '+phase+' failed');save();
+                if (q.proof?.savedOnly) {
+                    const target=path.join(folder,'downloads-first');
+                    fs.mkdirSync(target);
+                    await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:target,eventsEnabled:true});
+                    const point=await client.evaluate(`(()=>{
+                        const button=document.getElementById('ab2-backup-main');
+                        button.scrollIntoView({block:'center'});
+                        const r=button.getBoundingClientRect();
+                        return {x:r.x+r.width/2,y:r.y+r.height/2};
+                    })()`);
+                    for(const type of ['mousePressed','mouseReleased'])
+                        await client.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+                    for(let i=0;i<100&&!fs.readdirSync(target).some(f=>f.endsWith('.zip'));i++)await new Promise(resolve=>setTimeout(resolve,100));
+                    const files=fs.readdirSync(target);
+                    if(files.length!==1||!files[0].endsWith('.zip'))throw Error('Expected one saved-only ZIP');
+                    const bytes=fs.readFileSync(path.join(target,files[0]));
+                    const zip=await require('../tests/jszip-fixture.cjs').loadAsync(bytes,{checkCRC32:true});
+                    const manifest=JSON.parse(await zip.file('manifest.json').async('string'));
+                    const entry=manifest.entries.find(e=>e.kind==='slot-save');
+                    for(const item of manifest.entries){
+                        const raw=await zip.file(item.path).async('nodebuffer');
+                        if(raw.length!==item.bytes||digest(raw)!==item.sha256)throw Error('First download entry digest mismatch');
+                    }
+                    if(manifest.completion!=='partial'||manifest.missingItems.length!==1||manifest.missingItems[0].kind!=='current'||
+                       manifest.entries.length!==2||!manifest.entries.some(e=>e.kind==='continuity')||entry?.slotRef?.id!=='2')throw Error('Saved-only ZIP failed independent inspection');
+                    q.proof.disk={sha256:digest(bytes),bytes:bytes.length,slot:entry.slotRef.id,completion:manifest.completion};
+                    save();
+                }
             }
         }
 

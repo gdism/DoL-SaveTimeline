@@ -1,10 +1,35 @@
 module.exports=async function firstExportUI(phase,profile){
  const a=AutoBackup2Backup,by=id=>document.getElementById('ab2-first-export-'+id),ensure=(v,m)=>{if(!v)throw Error(m);},pause=ms=>new Promise(f=>setTimeout(f,ms));
  for(let n=0;n<1000;n++){if(by('panel')&&by('panel').dataset.active==='false')break;await pause(10);}ensure(by('panel'),'first UI missing');const before=a.captureSessionSnapshot().value.wire;
- if(phase==='start'){ensure(!by('panel').hidden&&by('panel').querySelector('p').textContent==='是否先进行一次全量备份以保证存档安全？','first question missing or counts added');by('import').click();ensure(!document.getElementById('ab2-import-panel').hidden,'same-page import did not open');const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.state==='unrecorded','import click forged answer');document.getElementById('ab2-import-close').click();ensure(a.captureSessionSnapshot().value.wire===before,'import changed current');return {status:'passed',samePageImport:true,noAnswerForged:true,currentUnchanged:true};}
+ const sc=SugarCube,bar=document.getElementById('ui-bar'), stowed=()=>bar.classList.contains('stowed');
+ if(phase==='seed'){
+  await idb.setItem(2,sc.State.marshalForSave(),{id:sc.Config.saves.id,idx:1,title:'Owned Start slot',date:Date.now(),metadata:{saveId:54321}});
+  return {status:'passed',seeded:2};
+ }
+ const title=sc.State.passage,allowed=sc.Config.saves.isAllowed();
+ ensure(title==='Start'&&(await idb.getAllSaves()).length>0,'expected Start with existing saves: '+title);
+ if(phase!=='resume'){
+  sc.Dialog.close();
+  if(!stowed())document.getElementById('ui-bar-toggle').click();
+  await pause(500);ensure(stowed(),'cannot stow');
+ }
+ if(phase==='start'){ensure(!by('panel').hidden&&by('panel').querySelector('p').textContent==='是否先进行一次全量备份以保证存档安全？','first question missing or counts added');by('import').click();ensure(!document.getElementById('ab2-import-panel').hidden,'same-page import did not open');await pause(500);const expanded=!stowed(),focused=document.activeElement.id;ensure(expanded&&focused==='ab2-import-file','import visibility '+focused);const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.state==='unrecorded','import click forged answer');document.getElementById('ab2-import-close').click();ensure(a.captureSessionSnapshot().value.wire===before,'import changed current');return {status:'passed',title,allowed,expanded,focused,samePageImport:true,noAnswerForged:true,currentUnchanged:true};}
  const expected=profile==='backup-only'?'accepted':'dismissed';
  if(phase==='answer'){ensure(!by('panel').hidden,'no answer before reload suppressed prompt');by(profile==='backup-only'?'yes':'close').click();for(let n=0;n<1000;n++){if(by('panel').hidden)break;await pause(10);}const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.record.firstExport.answer===expected&&by('panel').hidden,'real answer not recorded');
- if(expected==='accepted'){const full=id=>document.getElementById('ab2-full-export-'+id);ensure(!full('panel').hidden&&full('download').disabled&&full('message').textContent.includes('手动重试'),'accepted did not use forced export or missing budget silently defaulted');full('prepare').click();ensure((await a.readFirstExportRecord()).value.record.firstExport.answer==='accepted'&&by('panel').hidden,'preparation failure lost asked record');full('close').click();}
- ensure(a.captureSessionSnapshot().value.wire===before,'answer changed current');return {status:'passed',actualAnswer:expected,forcedExportOnAccept:expected==='accepted',missingBudgetManualRetry:expected==='accepted',currentUnchanged:true};}
+ let proof=null;
+ if(expected==='accepted'){
+  const full=id=>document.getElementById('ab2-full-export-'+id);
+  await pause(500);
+  for(let n=0;n<4000&&full('panel').dataset.active==='true';n++)await pause(10);
+  proof={title,allowed,expanded:!stowed(),focused:document.activeElement.id,...full('panel').dataset,message:full('message').textContent.slice(0,240)};
+  ensure(proof.expanded&&proof.focused==='ab2-full-export-message'&&proof.resultCode==='CAPTURE_RESTRICTED'&&full('download').disabled&&!full('saved-only').hidden,'Start export '+JSON._real_stringify(proof));
+  full('saved-only').click();
+  const main=document.getElementById('ab2-backup-main'),msg=document.getElementById('ab2-backup-message');
+  for(let n=0;n<2000&&main.disabled;n++)await pause(10);
+  ensure(main.textContent==='下载 ZIP'&&msg.textContent.includes('缺件包已准备'),'partial ZIP '+msg.textContent);
+  proof.savedOnly=msg.textContent;
+  full('close').click();
+ }
+ ensure(a.captureSessionSnapshot().value.wire===before,'answer changed current');return {status:'passed',actualAnswer:expected,forcedExportOnAccept:expected==='accepted',proof,currentUnchanged:true};}
  ensure(phase==='resume','unknown phase');const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.record.firstExport.answer===expected&&by('panel').hidden,'reload reasked or lost actual answer');ensure(document.getElementById('ab2-full-export-panel').hidden,'reload automatically exported');return {status:'passed',askedOncePreserved:true,noAutomaticExport:true,actualAnswer:expected};
 };
