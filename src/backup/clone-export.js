@@ -25,7 +25,8 @@ async function prepareCloneContentPlan(host,api,request,options){
   if(connected.ok)issue('SOURCE_CHANGED','Rewind provider appeared after full-content selection');
   if(connected.code!=='REWIND_EXPORT_UNAVAILABLE')issue(connected.code,connected.details?.reason||'Rewind provider changed');
   const result=await api.inspectRewindPersistentPresence({signal:options?.signal});
-  if(!result.ok)issue(result.code,result.details?.reason||'Rewind persistence inspection failed');
+  if(!result.ok)throw Object.assign(Error(result.details?.reason||'Rewind persistence inspection failed'),{
+   code:result.code,rewindProbeFailed:!['CANCELLED','SOURCE_CHANGED','MODULE_DISPOSED'].includes(result.code)});
   const after=provider();
   if(after.ok)issue('SOURCE_CHANGED','Rewind provider appeared during persistence inspection');
   if(after.code!=='REWIND_EXPORT_UNAVAILABLE')issue(after.code,after.details?.reason||'Rewind provider changed during persistence inspection');
@@ -100,7 +101,7 @@ function createCloneContentExport(host,api,isDisposed){
    if(!prepared.ok)return {...prepared,details:{...prepared.details,cloneExportStage:stage,requiredCategories:required,partialFallbackUsed:false,fullClone:false}};
    await plan.verify();check();
    return ok({...prepared.value,cloneContentExport:{requiredCategories:required,selectionForced:true,physicalAttachmentCoverage:collected.value.coverage.physicalAttachmentCoverage,storedAttachmentCoverage:attachmentCoverage,nativeCoverage:collected.value.coverage.native,loadedLibraryCoverage:loaded.value.coverage,configurationModules:coverage.configurationModules,logModules:coverage.logModules,...(plan.rewindPresence?{rewindPresence:plan.rewindPresence}:{}),liveTimelineIncluded:coverage.latestLiveTimelineIncluded,continuityState:prepared.value.manifest.continuity.state,completion:prepared.value.manifest.completion,missingItems:prepared.value.manifest.missingItems,pendingLogsIncluded:true,consistency:'per-source-bookend-and-component-snapshots',fullClone:false,completeCloneImportImplemented:false,limitations:['Native saves are archived in the independent loaded-save library; native slot writeback is deferred','Mod packages remain in the archive and are not automatically installed','Only currently implemented module settings are supported','Target-extra removal and the complete player interface remain incomplete']}},[...(collected.warnings||[]),...(prepared.warnings||[])]);
-  }catch(e){if(prepared?.ok)api.releaseExport(prepared.value.handle);return failure(e.code||'CLONE_CONTENT_EXPORT_FAILED','prepare-clone-content-export',{reason:e.message,cloneExportStage:stage,requiredCategories:required,...(e.storedAttachmentCoverage?{storedAttachmentCoverage:e.storedAttachmentCoverage}:{}),partialFallbackUsed:false,fullClone:false});}
+  }catch(e){if(prepared?.ok)api.releaseExport(prepared.value.handle);return failure(e.code||'CLONE_CONTENT_EXPORT_FAILED','prepare-clone-content-export',{reason:e.message,...(e.rewindProbeFailed?{rewindProbeFailed:true}:{}),cloneExportStage:stage,requiredCategories:required,...(e.storedAttachmentCoverage?{storedAttachmentCoverage:e.storedAttachmentCoverage}:{}),partialFallbackUsed:false,fullClone:false});}
   finally{busy=false;}
  }
  return Object.freeze({prepare});

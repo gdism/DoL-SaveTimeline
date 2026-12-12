@@ -49,5 +49,27 @@ module.exports=async function firstExportUI(phase,profile,previewInput){
   full('close').click();
  }
  ensure(a.captureSessionSnapshot().value.wire===before,'answer changed current');return {status:'passed',actualAnswer:expected,forcedExportOnAccept:expected==='accepted',proof,currentUnchanged:true};}
- ensure(phase==='resume','unknown phase');const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.record.firstExport.answer===expected&&by('panel').hidden,'reload reasked or lost actual answer');ensure(document.getElementById('ab2-full-export-panel').hidden,'reload automatically exported');return {status:'passed',askedOncePreserved:true,noAutomaticExport:true,actualAnswer:expected};
+ ensure(phase==='resume','unknown phase');const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.record.firstExport.answer===expected&&by('panel').hidden,'reload reasked or lost actual answer');ensure(document.getElementById('ab2-full-export-panel').hidden,'reload automatically exported');
+ if(profile==='backup-only'){
+  await new Promise((resolve,reject)=>{
+   const q=indexedDB.open('AutoBackup2.RuntimeSettings',1);
+   q.onupgradeneeded=()=>q.result.createObjectStore('configurations',{keyPath:'scope'});
+   q.onerror=()=>reject(q.error);
+   q.onsuccess=()=>{
+    const db=q.result,tx=db.transaction('configurations','readwrite');
+    tx.oncomplete=()=>{db.close();resolve();};
+    tx.onabort=()=>{db.close();reject(tx.error);};
+    tx.objectStore('configurations').add({scope:'rewind|'+sc.Config.saves.id});
+   };
+  });
+  const full=id=>document.getElementById('ab2-full-export-'+id);
+  full('open').click();full('prepare').click();
+  for(let i=0;i<2000&&full('panel').dataset.active==='true';i++)await pause(10);
+  ensure(full('panel').dataset.resultCode==='REWIND_DATA_UNAVAILABLE'&&full('download').disabled&&!full('saved-only').hidden,'residual not protected '+full('message').textContent);
+  full('saved-only').click();
+  const main=document.getElementById('ab2-backup-main'),msg=document.getElementById('ab2-backup-message');
+  for(let i=0;i<2000&&main.disabled;i++)await pause(10);
+  ensure(msg.textContent.includes('缺件包已准备')&&main.textContent==='下载 ZIP','residual partial '+msg.textContent);
+ }
+ return {status:'passed',residualOfferVerified:profile==='backup-only',askedOncePreserved:true,noAutomaticExport:true,actualAnswer:expected};
 };

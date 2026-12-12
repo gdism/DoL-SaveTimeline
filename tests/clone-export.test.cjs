@@ -50,6 +50,7 @@ test('missing provider never turns retained data read errors or changing absence
    return {result:await exporter.prepare(plan),builds};
   });
   assert.equal(r.result.ok,false,fault);assert.equal(r.builds,0,fault);
+  if(fault==='error')assert.equal(r.result.details.rewindProbeFailed,true);
  }
 });
 

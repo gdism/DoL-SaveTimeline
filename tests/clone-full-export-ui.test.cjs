@@ -34,3 +34,10 @@ test('getters do not execute, duplicate prepare is refused and disposal releases
 });
 
 test('prepared and download inspection retain owned physical scope for truthful player summary',async()=>{const e=fixture(),r=await e.run(`(async()=>{const original=api.prepareCloneContentExport;api.prepareCloneContentExport=async(...args)=>{const r=await original(...args);r.value.cloneContentExport.physicalAttachmentCoverage={scope:'all-physical-sidecar-payload-rows',sidecarRows:1,localOperationReceiptsExcluded:0,counts:{bound:0,staged:0,unbound:0,orphan:1,pendingNormalRecords:0,pendingWithoutSidecar:0}};return r;};await flow.prepare(config);const first=flow.inspect();first.prepared.physicalAttachmentCoverage.counts.orphan=0;flow.download();return {current:flow.inspect()};})()`);assert.equal(r.current.prepared.physicalAttachmentCoverage.counts.orphan,1);assert.equal(r.current.phase,'download-requested');});
+
+test('separate saved-only offer requires restriction or failed rewind coverage',()=>{
+ const e=fixture();
+ for(const [code,expected] of [['CAPTURE_RESTRICTED','current'],['REWIND_DATA_UNAVAILABLE','rewind'],['CANCELLED',null],['SOURCE_CHANGED',null],['PRESENCE_BLOCKED',null]])
+  assert.equal(e.run("savedOnlyReason({ok:false,code:'"+code+"'})"),expected);
+ assert.equal(e.run("savedOnlyReason({ok:false,code:'PRESENCE_BLOCKED',details:{rewindProbeFailed:true}})"),'rewind');
+});

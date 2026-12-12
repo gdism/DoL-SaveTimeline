@@ -141,7 +141,7 @@ function installBackupUI(host, api) {
                 available: available, reason: item.status, revision: item.backupId + ':' + item.status, byteCount: item.payloadBytes });
         }
     }
-    async function prepare(usePartial, collectAll, savedOnly = false) {
+    async function prepare(usePartial, collectAll, savedOnly = null) {
         if (busy || disposed) return;
         const selected = model.snapshot(); if (!collectAll && !selected.length) return;
         if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
@@ -163,7 +163,8 @@ function installBackupUI(host, api) {
                 request = { requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
                 if (savedOnly) {
                     request.missingPolicy = 'explicit-partial';
-                    request.missingItems = [{ kind: 'current', ref: 'current', code: 'CAPTURE_RESTRICTED' }];
+                    request.missingItems = [savedOnly];
+                    if (savedOnly.kind === 'rewind') request.missingItems.push({ kind: 'current', ref: 'current', code: 'NOT_SELECTED' });
                 }
             } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
             else {
@@ -227,8 +228,8 @@ function installBackupUI(host, api) {
             const counts = collected?.value.counts;
             if (savedOnly) {
                 const manifest = result.value.manifest, gap = manifest?.missingItems;
-                if (manifest?.completion !== 'partial' || gap?.length !== 1 || gap[0]?.kind !== 'current' ||
-                    gap[0].code !== 'CAPTURE_RESTRICTED' || !Array.isArray(manifest.entries) ||
+                if (manifest?.completion !== 'partial' || gap?.length !== request.missingItems.length ||
+                    request.missingItems.some((item,i) => item.code !== gap[i]?.code || item.kind !== gap[i]?.kind || item.ref !== gap[i]?.ref) || !Array.isArray(manifest.entries) ||
                     manifest.entries.filter(e => e.kind === 'slot-save').length !== counts.slots ||
                     manifest.entries.filter(e => e.kind === 'implicit-save').length !== counts.implicit) {
                     api.releaseExport(result.value.handle);
@@ -288,9 +289,9 @@ function installBackupUI(host, api) {
         nativeRestore = installNativeRestoreUI(host, api, root);
         cloneContinuation = installCloneContinuationUI(host, api, root);
         cloneImport = installCloneImportUI(host, api, root);
-        cloneFullExport = installCloneFullExportUI(host, api, root, () => {
+        cloneFullExport = installCloneFullExportUI(host, api, root, (kind, code) => {
             if (busy) { message.focus(); return; }
-            void prepare(false, true, true);
+            void prepare(false, true, { kind, ref: kind, code });
             message.tabIndex = -1;
             message.focus();
             message.scrollIntoView?.({ block: 'center' });
