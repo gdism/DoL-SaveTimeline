@@ -326,7 +326,14 @@ async function check(profile, html) {
             const probe=require('../tests/browser-first-export-ui.cjs');report.playerFirstExport={};
             for(const phase of ['seed','start','answer','resume']){
                 if(phase!=='seed'){const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});await waitForNewDocument(client,previous,45);await waitFor(client,'!!window.AutoBackup2Backup?.readFirstExportRecord && !!document.getElementById("ab2-first-export-panel") && typeof JSON._real_stringify==="function"',45);}
-                const q=report.playerFirstExport[phase]=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(phase)+','+JSON.stringify(profile)+')',report,'firstExport'+phase,60);if(q.status!=='passed')throw Error('Player first export '+phase+' failed');save();
+                let previewInput=null;
+                if(profile==='combined'&&phase==='start'){
+                    const dir=path.join(out,'backup-only','downloads-first');
+                    const disk=fs.readFileSync(path.join(dir,fs.readdirSync(dir)[0]));
+                    if(digest(disk)!==record.profiles.find(p=>p.profile==='backup-only').playerFirstExport.answer.proof.disk.sha256)throw Error('Preview source changed');
+                    previewInput=disk.toString('base64');
+                }
+                const q=report.playerFirstExport[phase]=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(phase)+','+JSON.stringify(profile)+','+JSON.stringify(previewInput)+')',report,'firstExport'+phase,60);if(q.status!=='passed')throw Error('Player first export '+phase+' failed');save();
                 if (q.proof?.savedOnly) {
                     const target=path.join(folder,'downloads-first');
                     fs.mkdirSync(target);

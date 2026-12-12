@@ -115,6 +115,28 @@ function installCloneImportUI(host, api, parent) {
     const panel = el('div', undefined, root); panel.id = 'ab2-import-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
     el('p', '先选择来源包并校验、保存目标完整保护；确认后才接收来源内容和恢复当前进度。存档进入独立“已载入存档”库，原生槽位不覆盖，mod不自动安装。', panel);
     const file = el('input', undefined, el('label', '选择全量ZIP', panel)); file.type = 'file'; file.accept = '.zip,application/zip'; file.id = 'ab2-import-file';
+    const preview = button('只读预览 ZIP', panel, 'preview', () => {
+        if (preview.disabled || busy || disposed) return;
+        previewText.textContent = '';
+        const c = parameters.read();
+        if (!c.ok) { localError = describe(c); render(); return; }
+        const configured = flow.configure(c.value.configuration);
+        if (!configured.ok) { localError = describe(configured); render(); return; }
+        void perform(async () => {
+            const r = await flow.preview();
+            if (r.ok && !disposed) {
+                const v = r.value;
+                previewText.textContent = '只读核验通过。槽位 ' + v.slots + ' 份，隐式存档 ' + v.implicit +
+                    ' 份，当前进度' + (v.current ? '已收录' : '未收录') + '。' +
+                    (v.completion === 'partial' ? '缺件包，缺项 ' + v.missing + ' 项，不能完整恢复。' : '是否可完整恢复还需核对目标保护。') +
+                    '未写入或恢复。';
+            }
+            return r;
+        });
+    });
+    const previewText = el('p', undefined, panel);
+    previewText.id = 'ab2-import-preview-result';
+    previewText.setAttribute('role','status');
     const extras = el('select', undefined, el('label', '目标中包外额外记录', panel)); extras.id = 'ab2-import-extras';
     for (const [value, text, disabled] of [['', '请选择处理方式', false], ['keep', '保留额外记录，先完整保护目标', false], ['remove', '不保留额外记录（暂不支持，不能选择）', true]]) { const n = el('option', text, extras); n.value = value; n.disabled = disabled; } extras.value = '';
     const collision = el('input', undefined, el('label', '同ID内容不同时停止，不覆盖现有记录', panel)); collision.type = 'checkbox'; collision.id = 'ab2-import-collision';
@@ -138,7 +160,7 @@ function installCloneImportUI(host, api, parent) {
         return text + (Array.isArray(missing) && missing.length ? '；缺件：' + missing.slice(0, 50).map(v =>
             [v?.name, v?.ref, v?.kind, v?.code].filter(x => typeof x === 'string').join(' / ')).join('；') + (missing.length > 50 ? '；其余见保留的完整操作结果' : '') : '');
     }
-    function hide() { ack.checked = false; inventoryView.cancel(); if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+    function hide() { previewText.textContent = ''; ack.checked = false; inventoryView.cancel(); if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
     async function perform(fn) { if (disposed || busy) return; busy = true; localError = null; ack.checked = false; render(); try { const r = await fn(); if (!r?.ok) localError = describe(r); } catch (e) { localError = '结果未确认：' + String(e?.message || e); } finally { busy = false; render(); } }
     function render() {
         if (disposed || !flow || !reader) return;
@@ -154,6 +176,8 @@ function installCloneImportUI(host, api, parent) {
             ' 项。导入阶段保留目标额外记录；后续分项操作结果见下方。只应用已实现模块参数；各参与者分别核验，不保证全局同一冻结时点。' +
             describeClonePhysicalAttachmentCoverage(coverage.physicalAttachmentCoverage) + coverage.sourceSessionLogRejectionCounters.map(v => ' ' + v.module + ' 来源未记录日志详情计数：' + (v.rejectedEvents === null ? '未提供' : v.rejectedEvents) + '。').join('') : '';
         file.disabled = active || !!s.operationId; extras.disabled = active || !!s.operationId; collision.disabled = active || !!s.operationId; parameters?.setDisabled(active || !!s.operationId);
+        preview.disabled = active || !!s.operationId || !s.selection;
+        if (!s.selection || s.operationId) previewText.textContent = '';
         prepare.disabled = active || !!s.operationId || !s.selection || extras.value !== 'keep' || !collision.checked;
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked; cancel.disabled = !active && !!s.operationId;
         identity.textContent = '操作编号：' + (s.operationId || '尚未准备') + '；保护副本：' + (s.protectionId || '尚未取得');
@@ -166,7 +190,7 @@ function installCloneImportUI(host, api, parent) {
         else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；核对处理预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
     }
     reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
-    listen(file, 'change', () => { ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
+    listen(file, 'change', () => { previewText.textContent = ''; ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
     for (const n of [extras, collision, ack]) listen(n, 'change', () => { if (n !== ack) ack.checked = false; render(); });
     listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
     render();

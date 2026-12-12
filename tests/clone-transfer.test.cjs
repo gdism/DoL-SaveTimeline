@@ -194,3 +194,21 @@ test('new attachment binding defaults freeze independently from live-library bud
 test('new operations can omit all attachment budgets with frozen bounded defaults and strict explicit values',async()=>{const e=setup(),r=await e.run(async function(){delete configuration.budgets.attachmentBudgets;const configured=flow.configure(configuration);configuration.budgets.attachmentBudgets={envelope:{maxMs:1}};const first=flow.inspect();const bad=flow.configure({...configuration,budgets:{...configuration.budgets,attachmentBudgets:{unknown:1}}});return {configured,first,bad};});assert.equal(r.configured.ok,true);assert.equal(r.first.admissionBudgets.budgets.attachmentBudgets.envelope.maxMs,300000);assert.equal(r.first.admissionBudgets.budgets.attachmentBudgets.binding.maxNormalChars,8388608);assert.equal(r.bad.ok,false);});
 
 test('new clone live defaults are independent complete and strict while direct readers stay explicit',async()=>{const e=setup(),r=await e.run(async function(){delete configuration.budgets.liveTimelineBudgets;const configured=flow.configure(configuration),first=flow.inspect();configuration.budgets.liveTimelineBudgets={snapshot:{maxMs:7}};const override=flow.configure(configuration),second=flow.inspect();let invalid=0,effects=0,direct;for(const v of [null,[],{extra:{}},{snapshot:null},{frontier:{maxQueues:0}},{get audit(){effects++;return {};}}]){const q=flow.configure({...configuration,budgets:{...configuration.budgets,liveTimelineBudgets:v}});if(!q.ok)invalid++;}try{copyLiveTimelineBudgets();}catch(e){direct=e.code;}return {configured,first,override,second,invalid,effects,direct};});assert.equal(r.configured.ok,true);assert.equal(r.first.admissionBudgets.budgets.liveTimelineBudgets.envelope.maxMs,300000);assert.equal(r.override.ok,true);assert.equal(r.second.admissionBudgets.budgets.liveTimelineBudgets.snapshot.maxMs,7);assert.equal(r.first.admissionBudgets.budgets.liveTimelineBudgets.snapshot.maxMs,120000);assert.equal(r.invalid,6);assert.equal(r.effects,0);assert.equal(r.direct,'REQUEST_INVALID');});
+
+test('partial preview has no authority to protect or apply',async()=>{
+ const r=await setup().run(async function(){
+  configured();
+  api.inspectFullArchive=async(input,b,o)=>ok({manifest:{completion:'partial',missingItems:[{}],entries:[{kind:'slot-save'}]}});
+  const result=await flow.preview();
+  return {result,calls,s:flow.inspect()};
+ });
+ assert.equal(r.result.value.slots,1);assert.equal(r.result.value.current,false);
+ assert.equal(r.calls.length,0);assert.equal(r.s.canApply,false);assert.equal(r.s.protectionId,null);
+});
+test('cancel rejects a late successful preview',async()=>{
+ const r=await setup().run(async function(){
+  configured();api.inspectFullArchive=async()=>{flow.cancel();return ok({});};
+  return flow.preview();
+ });
+ assert.equal(r.code,'CANCELLED');
+});

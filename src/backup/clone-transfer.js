@@ -102,6 +102,28 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             notify(); return ok({ selected: !!selected, byteCount: selected?.bytes.length || 0 });
         } catch (e) { return failed(e, 'select-clone-transfer'); }
     }
+    async function preview() {
+        if (!inspect().canPrepare) return failure('OPERATION_BUSY','preview-clone');
+        const c = configuration, b = c.budgets, file = selected;
+        controller = new host.AbortController();
+        const signal = controller.signal;
+        cancelRequested = false;
+        try {
+            notify();
+            const checked = await api.inspectFullArchive(file.bytes, b.zipBudget, {
+                signal, attachmentBudgets:b.attachmentBudgets, liveTimelineBudgets:b.liveTimelineBudgets,
+                loadedLibraryBudgets:b, loadedArchiveBudget:c.loadedArchiveBudget
+            });
+            if (gone() || signal.aborted) return failure('CANCELLED','preview-clone');
+            if (!checked.ok) return checked;
+            const m = checked.value.manifest;
+            return ok({ completion:m.completion, missing:m.missingItems.length,
+                current:m.entries.some(e=>e.kind==='current-save'),
+                slots:m.entries.filter(e=>e.kind==='slot-save').length,
+                implicit:m.entries.filter(e=>e.kind==='implicit-save').length });
+        } catch (e) { return failure(signal.aborted?'CANCELLED':'PREVIEW_FAILED','preview-clone',{reason:e.message}); }
+        finally { controller = null; notify(); }
+    }
     async function prepare(policy) {
         if (!inspect().canPrepare) return failure(gone() ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'prepare-clone-transfer');
         try {
@@ -197,7 +219,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
         if (!controller && phase === 'ready') phase = 'pending';
         notify(); return ok({ cancelRequested: true, inFlight: !!controller, operationId, protectionId, durableCopiesRetained: true });
     }
-    return Object.freeze({ configure, select, prepare, resume, reviseExecutionBudget, reviseAdmissionBudget, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
+    return Object.freeze({ configure, select, preview, prepare, resume, reviseExecutionBudget, reviseAdmissionBudget, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
         subscribe: listener => { if (typeof listener !== 'function' || gone()) return () => {}; listeners.add(listener); return () => listeners.delete(listener); },
         dispose: () => { if (disposed) return; controller?.abort(); disposed = true; selected = null; notify(); listeners.clear(); } });
 }
