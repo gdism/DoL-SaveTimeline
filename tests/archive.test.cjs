@@ -122,11 +122,13 @@ test('ZIP download receipts preserve partial status, require user activation and
         const services=createBackupServices(host,'backup-only'),prepared=await services.prepareFull(request);
         const blocked=services.download(prepared.value.handle);host.navigator.userActivation.isActive=true;
         const download=services.download(prepared.value.handle),blob=[...blobs.values()][0];
+        delete host.navigator.userActivation;
+        const unsupported=services.download(prepared.value.handle);
         const bytes=new Uint8Array(await blob.arrayBuffer());services.release(prepared.value.handle);
-        return {prepared,blocked,download,bytes,remaining:blobs.size};
+        return {prepared,blocked,download,unsupported,bytes,remaining:blobs.size};
     });
     assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.prepared.value.completion,'partial');
-    assert.equal(r.blocked.code,'USER_ACTION_REQUIRED');assert.equal(r.download.value.diskConfirmed,false);assert.equal(r.download.value.completion,'partial');
+    assert.equal(r.unsupported.value.status,'download-requested');assert.equal(r.blocked.code,'USER_ACTION_REQUIRED');assert.equal(r.download.value.diskConfirmed,false);assert.equal(r.download.value.completion,'partial');
     assert.equal(r.remaining,0);assert.equal(createHash('sha256').update(r.bytes).digest('hex'),r.prepared.value.sha256);
 });
 test('unsafe native revival stays opaque; metadata/body are separated and getters never execute',async()=>{

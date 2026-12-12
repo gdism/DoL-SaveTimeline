@@ -73,7 +73,7 @@ function createBackupServices(host, mode) {
         if(disposed)return unavailable('request-download');
         const item=exports.get(handle);
         if(!item)return failure('EXPORT_HANDLE_INVALID','request-download');
-        if(!host.navigator?.userActivation?.isActive)return failure('USER_ACTION_REQUIRED','request-download',{reason:'Click the export control after preparation'});
+        if(host.navigator?.userActivation?.isActive === false)return failure('USER_ACTION_REQUIRED','request-download',{reason:'Click the export control after preparation'});
         let anchor;
         try{
             anchor=host.document.createElement('a');anchor.href=item.url;anchor.download=item.filename;anchor.hidden=true;

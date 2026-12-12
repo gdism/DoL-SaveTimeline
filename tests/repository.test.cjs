@@ -145,7 +145,7 @@ test('invalid schema, source request or page bounds never writes',async()=>{
     });
     assert.equal(r.unsupported.code,'REQUEST_INVALID');assert.equal(r.invalidText.ok,false);assert.equal(r.badPage.ok,false);assert.equal(r.badRef.code,'REQUEST_INVALID');assert.equal(r.badRevision.code,'REQUEST_INVALID');assert.equal(r.count,0);
 });
-test('native export requires user activation, returns initiation only and releases all owned URLs',async()=>{
+test('native export respects explicit denial and tolerates unavailable activation, returns initiation only and releases all owned URLs',async()=>{
     const e=setup();
     const r=await run(e,async function(){
         const saved=await repo.save(input);
@@ -160,15 +160,17 @@ test('native export requires user activation, returns initiation only and releas
         const denied=services.download(prepared.value.handle);
         host.navigator.userActivation.isActive=true;
         const requested=services.download(prepared.value.handle);
+        delete host.navigator.userActivation;
+        const unsupported=services.download(prepared.value.handle);
         for(let n=0;n<3;n++)await services.prepare(saved.value.backupId);
         const bounded=await services.prepare(saved.value.backupId);
         services.dispose();
         const after=await services.prepare(saved.value.backupId);
-        return {prepared,denied,requested,bounded,after,remaining:urls.size,clicks:actions.clicks};
+        return {prepared,denied,requested,unsupported,bounded,after,remaining:urls.size,clicks:actions.clicks};
     });
     assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.denied.code,'USER_ACTION_REQUIRED');
     assert.equal(r.requested.value.status,'download-requested');assert.equal(r.requested.value.diskConfirmed,false);
-    assert.equal(r.clicks,1);assert.equal(r.bounded.code,'EXPORT_LIMIT');assert.equal(r.remaining,0);assert.equal(r.after.code,'MODULE_DISPOSED');
+    assert.equal(r.unsupported.value.diskConfirmed,false);assert.equal(r.clicks,2);assert.equal(r.bounded.code,'EXPORT_LIMIT');assert.equal(r.remaining,0);assert.equal(r.after.code,'MODULE_DISPOSED');
 });
 test('disposing the module after staging aborts publication and DOM numeric error codes are normalized',async()=>{
     const e=setup();
