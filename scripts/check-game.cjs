@@ -344,8 +344,26 @@ async function check(profile, html) {
                         const r=button.getBoundingClientRect();
                         return {x:r.x+r.width/2,y:r.y+r.height/2};
                     })()`);
-                    for(const type of ['mousePressed','mouseReleased'])
-                        await client.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+                    const clickDownload=async()=>{
+                        for(const type of ['mousePressed','mouseReleased'])
+                            await client.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+                    };
+                    await client.evaluate(`(()=>{
+                        const click=HTMLAnchorElement.prototype.click;
+                        window.__firstAttempts=[];
+                        HTMLAnchorElement.prototype.click=function(){
+                            window.__firstAttempts.push(this.href);
+                            if(window.__firstAttempts.length===1)throw Error('owned download refusal');
+                            return click.call(this);
+                        };
+                        Object.defineProperty(navigator,'userActivation',{configurable:true,value:undefined});
+                    })()`);
+                    await clickDownload();
+                    const refused=await client.evaluate(`window.__firstAttempts.length===1&&document.getElementById('ab2-backup-message').textContent.includes('owned download refusal')&&!document.getElementById('ab2-backup-main').disabled`);
+                    if(!refused||fs.readdirSync(target).length)throw Error('Expected retriable simulated download refusal');
+                    await clickDownload();
+                    q.proof.manualRetry=await client.evaluate('window.__firstAttempts.length===2&&window.__firstAttempts[0]===window.__firstAttempts[1]');
+                    if(!q.proof.manualRetry)throw Error('Expected one retry with the same verified handle');
                     for(let i=0;i<100&&!fs.readdirSync(target).some(f=>f.endsWith('.zip'));i++)await new Promise(resolve=>setTimeout(resolve,100));
                     const files=fs.readdirSync(target);
                     if(files.length!==1||!files[0].endsWith('.zip'))throw Error('Expected one saved-only ZIP');
