@@ -14,7 +14,7 @@ module.exports=async function firstExportUI(phase,profile,previewInput){
   await pause(500);ensure(stowed(),'cannot stow');
  }
  if(phase==='start'){ensure(!by('panel').hidden&&by('panel').querySelector('p').textContent==='是否先进行一次全量备份以保证存档安全？','first question missing or counts added');by('import').click();ensure(!document.getElementById('ab2-import-panel').hidden,'same-page import did not open');await pause(500);const expanded=!stowed(),focused=document.activeElement.id;ensure(expanded&&focused==='ab2-import-file','import visibility '+focused);
- let previewResult=null;
+ let previewResult=null,protectionResult=null;
  if(previewInput){
   const ui=id=>document.getElementById('ab2-import-'+id),dt=new DataTransfer();
   dt.items.add(new File([Uint8Array.from(atob(previewInput),c=>c.charCodeAt(0))],'start.zip'));
@@ -24,8 +24,14 @@ module.exports=async function firstExportUI(phase,profile,previewInput){
   for(let i=0;i<2000&&ui('panel').dataset.active==='true';i++)await pause(10);
   previewResult=ui('preview-result').textContent;
   ensure(previewResult.includes('槽位 1 份')&&previewResult.includes('缺件包')&&ui('apply').disabled&&!ui('panel').dataset.protectionId,'preview failed '+ui('message').textContent);
+  ui('extras').value='keep';ui('collision').click();
+  ensure(!ui('prepare').disabled,'prepare unavailable');
+  ui('prepare').click();
+  for(let i=0;i<3000&&ui('panel').dataset.active==='true';i++)await pause(10);
+  protectionResult=ui('message').textContent;
+  ensure(protectionResult.includes('无法完整保护')&&ui('apply').disabled,'protection result '+protectionResult);
  }
- const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.state==='unrecorded','import click forged answer');document.getElementById('ab2-import-close').click();ensure(a.captureSessionSnapshot().value.wire===before,'import changed current');return {status:'passed',title,allowed,expanded,focused,previewResult,samePageImport:true,noAnswerForged:true,currentUnchanged:true};}
+ const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.state==='unrecorded','import click forged answer');document.getElementById('ab2-import-close').click();ensure(a.captureSessionSnapshot().value.wire===before,'import changed current');return {status:'passed',title,allowed,expanded,focused,previewResult,protectionResult,samePageImport:true,noAnswerForged:true,currentUnchanged:true};}
  const expected=profile==='backup-only'?'accepted':'dismissed';
  if(phase==='answer'){ensure(!by('panel').hidden,'no answer before reload suppressed prompt');by(profile==='backup-only'?'yes':'close').click();for(let n=0;n<1000;n++){if(by('panel').hidden)break;await pause(10);}const r=await a.readFirstExportRecord();ensure(r.ok&&r.value.record.firstExport.answer===expected&&by('panel').hidden,'real answer not recorded');
  let proof=null;

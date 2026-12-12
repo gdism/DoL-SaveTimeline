@@ -105,7 +105,7 @@ function installCloneImportUI(host, api, parent) {
     const doc = host.document;
     if (!doc?.createElement || !parent || typeof api.createCloneTransfer !== 'function') return { dispose() {} };
     const cleanup = [], el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
-    let disposed = false, busy = false, localError = null, reader, unsubscribe, parameters = null;
+    let disposed = false, busy = false, previewing = false, localError = null, reader, unsubscribe, parameters = null;
     const flow = api.createCloneTransfer();
     const root = el('section', undefined, parent);
     function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
@@ -123,7 +123,10 @@ function installCloneImportUI(host, api, parent) {
         const configured = flow.configure(c.value.configuration);
         if (!configured.ok) { localError = describe(configured); render(); return; }
         void perform(async () => {
-            const r = await flow.preview();
+            previewing = true; render();
+            let r;
+            try { r = await flow.preview(); }
+            finally { previewing = false; }
             if (r.ok && !disposed) {
                 const v = r.value;
                 previewText.textContent = '只读核验通过。槽位 ' + v.slots + ' 份，隐式存档 ' + v.implicit +
@@ -156,6 +159,8 @@ function installCloneImportUI(host, api, parent) {
     const scope = el('p', undefined, panel); scope.id = 'ab2-import-scope';
     const message = el('p', undefined, panel); message.id = 'ab2-import-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
     function describe(r) {
+        if (r?.code === 'CAPTURE_RESTRICTED' && r.details?.cloneProtectionStage === 'collect-target')
+            return '当前页面或模式禁止保存，无法完整保护本机进度。请在允许保存的页面重新准备。仍可只读预览 ZIP（CAPTURE_RESTRICTED）';
         const missing = r?.details?.missingItems, text = (r?.code || 'UNKNOWN') + (r?.details?.reason ? '：' + r.details.reason : '');
         return text + (Array.isArray(missing) && missing.length ? '；缺件：' + missing.slice(0, 50).map(v =>
             [v?.name, v?.ref, v?.kind, v?.code].filter(x => typeof x === 'string').join(' / ')).join('；') + (missing.length > 50 ? '；其余见保留的完整操作结果' : '') : '');
@@ -182,6 +187,7 @@ function installCloneImportUI(host, api, parent) {
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked; cancel.disabled = !active && !!s.operationId;
         identity.textContent = '操作编号：' + (s.operationId || '尚未准备') + '；保护副本：' + (s.protectionId || '尚未取得');
         if (reading.reading) message.textContent = '正在读取已选文件，尚未准备或恢复。';
+        else if (previewing) message.textContent = s.cancelRequested ? '正在取消只读预览。' : '正在只读核验 ZIP，不会保存保护或恢复游戏。';
         else if (s.active || busy) message.textContent = s.cancelRequested ? '已请求取消，等待真实结果，可能已有部分内容生效。' : '正在校验、保存保护或恢复，请等待结果。';
         else if (localError || reading.result && !reading.result.ok) message.textContent = '未完成：' + (localError || describe(reading.result)) + '。原数据与已保存保护保留，请处理原因后手动重试。';
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装，完整克隆验收仍未完成。' + (facts.needsFirstExportInquiry ? '来源缺首载记录，仍需按规则询问；本入口未自动导出。' : '') + (s.cancelRequested ? '取消到达时已完成，以真实结果为准。' : '');
