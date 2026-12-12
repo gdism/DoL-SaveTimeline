@@ -100,8 +100,17 @@ test('v6 backup-only receipt survives real archive build and inspection without 
   const built=await builder.build(request);
   if(!built.ok)return {built};
   const read=await inspector.inspect(built.value.bytes,BB,{attachmentBudgets:{...B,snapshot:physicalBudget}});
-  return {built,read,dbCalls};
+  const other=JSON.parse(JSON.stringify(receipt));
+  other.rewindPresence.timelineScope='verified-foreign-excluded';
+  const mismatch=await builder.build({...request,confirmedCollection:other});
+  other.rewindPresence.ranges[0].reason='only-foreign-namespaces';
+  const second=await builder.build({...request,confirmedCollection:other});
+  const imported=second.ok?await inspector.inspect(second.value.bytes,BB,{attachmentBudgets:{...B,snapshot:physicalBudget}}):second;
+  return {built,read,dbCalls,mismatch,imported};
  });
+ assert.equal(r.mismatch.ok,false);
+ assert.equal(r.imported.ok,true,JSON.stringify(r.imported.code));
+ assert.equal(r.imported.value.confirmedCollection.rewindPresence.timelineScope,'verified-foreign-excluded');
  assert.equal(r.built.ok,true,JSON.stringify(r.built));
  assert.equal(r.read.ok,true,JSON.stringify(r.read));
  assert.equal(r.read.value.confirmedCollection.rewindPresence.state,'verified-absent');

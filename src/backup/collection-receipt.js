@@ -16,10 +16,10 @@ function createConfirmedCollectionReceipt(host) {
             if(!exact(p,['namespace','scope','state','ranges','consistency','inspectedAt','persistentDataWritten','sourceAuthenticated','timelineScope','logAndSettingsScope'])||
                     typeof p.namespace!=='string'||!p.namespace||p.namespace.length>256||p.scope!=='rewind|'+p.namespace||
                     p.state!=='verified-absent'||p.consistency!=='per-database-readonly-transactions'||p.persistentDataWritten!==false||p.sourceAuthenticated!==false||
-                    p.timelineScope!=='all-rows-conservative'||p.logAndSettingsScope!=='current-namespace-rewind'||
+                    p.timelineScope!==(p.ranges?.[0]?.reason==='only-foreign-namespaces'?'verified-foreign-excluded':'all-rows-conservative')||p.logAndSettingsScope!=='current-namespace-rewind'||
                     typeof p.inspectedAt!=='string'||!Number.isFinite(Date.parse(p.inspectedAt))||new Date(p.inspectedAt).toISOString()!==p.inspectedAt||
                     !Array.isArray(p.ranges)||p.ranges.length!==4||p.ranges.some((r,i)=>!exact(r,['database','state','reason'])||
-                        r.database!==databases[i]||r.state!=='verified-absent'||!['database-not-present','known-layout-inspected'].includes(r.reason)))
+                        r.database!==databases[i]||r.state!=='verified-absent'||!(i===0&&r.reason==='only-foreign-namespaces')&&!['database-not-present','known-layout-inspected'].includes(r.reason)))
                 issue('Exact producer-declared verified absence scope required');
         }
         return c;

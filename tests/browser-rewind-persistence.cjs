@@ -1,8 +1,8 @@
-module.exports=async function rewindPresence(source){
+module.exports=async function rewindPresence(source,foreign){
  const ensure=(v,m)=>{if(!v)throw Error(m);},real=indexedDB;
  const prefix='ab2-presence-'+crypto.randomUUID()+'-';
  const namespace=window.SugarCube.Config.saves.id,scope='rewind|'+namespace;
- const host={JSON,Config:{saves:{id:namespace}},StartConfig:{version:'0.5.12.13'},engineVersion:'2.36.1+34',
+ const host={JSON,crypto,TextEncoder,Config:{saves:{id:namespace}},StartConfig:{version:'0.5.12.13'},engineVersion:'2.36.1+34',
    indexedDB:{open:name=>real.open(prefix+name)},IDBKeyRange,setTimeout:window.setTimeout.bind(window),clearTimeout:window.clearTimeout.bind(window)};
  // Source is supplied by the task-owned harness, never by an imported save.
  const probe=new Function('host',source+';return createRewindPersistenceProbe(host);')(host);
@@ -35,6 +35,19 @@ module.exports=async function rewindPresence(source){
   const r=await probe.inspect();ensure(r.ok&&r.value.ranges[0].state==='present','Timeline orphan missing '+table);
   await seed('AutoBackup2.Timeline',table,null,'clear');cases++;
  }
+ const other=foreign.profiles[0].source.namespace;
+ host.Config.saves.id='foreign-test-'+other;
+ for(const table of timeline){
+  ensure(foreign[table].length===1,'Incomplete fixture '+table);
+  await seed('AutoBackup2.Timeline',table,foreign[table][0]);
+ }
+ const excluded=await probe.inspect();
+ ensure(excluded.ok&&excluded.value.state==='verified-absent'&&excluded.value.timelineScope==='verified-foreign-excluded','Unexpected foreign result '+JSON.stringify(excluded));
+ host.Config.saves.id=other;
+ ensure((await probe.inspect()).value.state==='present','Same namespace excluded');
+ host.Config.saves.id=namespace;
+ for(const table of timeline)await seed('AutoBackup2.Timeline',table,null,'clear');
+ cases+=2;
  for(const db of ['AutoBackup2.RuntimeSettings','AutoBackup2.ActiveRuntimeSettings']){
   await seed(db,'configurations',{scope:'rewind|foreign'});
   let r=await probe.inspect();ensure(r.ok&&r.value.state==='verified-absent','Foreign settings contaminate current scope');
@@ -53,6 +66,6 @@ module.exports=async function rewindPresence(source){
  cases++;
  const live=window.AutoBackup2Backup?await window.AutoBackup2Backup.inspectRewindPersistentPresence():null;
  ensure(!live||live.ok,'Public API failed '+JSON.stringify(live));
- return {status:'passed',cases,noDatabaseCreatedByProbe:true,allSevenOrphanTables:true,settingsAndLogPresence:true,
+ return {status:'passed',cases,foreignAndLocal:true,noDatabaseCreatedByProbe:true,allSevenOrphanTables:true,settingsAndLogPresence:true,
    unindexedLogRefused:true,liveApi:live?.value?.state||'backup-absent',testPrefix:prefix};
 };

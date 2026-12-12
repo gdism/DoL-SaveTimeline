@@ -53,3 +53,39 @@ test('native DOMException numeric codes never escape as public error codes',asyn
  const r=await e.run('probe.inspect()');
  assert.equal(r.code,'PRESENCE_READ_FAILED');assert.equal(r.details.causeName,'SecurityError');
 });
+
+test('only intact foreign metadata excludes a timeline; local and ambiguous rows remain protected',async()=>{
+ const e=require('./timeline-fixture.cjs').timelineFixture();
+ e.evaluate(fs.readFileSync('src/backup/rewind-persistence.js','utf8'));
+ const r=await e.run(async function(){
+  const c=service.create({captureReplayContext:true}).value;
+  await service.initialize(c.writer);
+  await service.append(c.writer,c.initialCapture.capture);
+  const probe=ns=>foreignTimelineOnly(host,records,ns,()=>{});
+  const ns=records.profiles.get(c.profileId).source.namespace;
+
+  const own=await probe(ns), foreign=await probe('unrelated');
+  const payload=[...records.payloads.values()][0],context=[...records.replayContexts.values()][0];
+  const original=payload.wire;
+  payload.wire+='!';
+  const swapped=await probe('unrelated');
+  payload.wire=original;
+  const saved=context.wire;
+  delete context.wire;
+  const absent=await probe('unrelated');
+  context.wire=saved;
+  const decoded=JSON.parse(saved);decoded.environment.namespace='unrelated';
+  const wire=JSON.stringify(decoded),schema=createTimelineSchemas(host);
+  const {recordSha256,wire:prior,...meta}=context;
+  meta.payloadSha256=await schema.hash(wire);meta.payloadBytes=new host.TextEncoder().encode(wire).length;
+  records.replayContexts.set(context.rootNodeId,{...await schema.seal(meta),wire});
+  const mixed=await probe('unrelated');
+  records.replayContexts.set(context.rootNodeId,context);
+  records.payloads.set('orphan',true);
+  const orphan=await probe('unrelated');
+  records.payloads.delete('orphan');
+  records.profiles.get(c.profileId).source.namespace='corrupt';
+  return {mixed,own,foreign,orphan,swapped,absent,bad:await probe('unrelated')};
+ });
+ assert.equal(r.mixed,false);assert.equal(r.swapped,false);assert.equal(r.absent,false);assert.equal(r.own,false);assert.equal(r.foreign,true);assert.equal(r.orphan,false);assert.equal(r.bad,false);
+});

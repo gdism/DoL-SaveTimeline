@@ -1,3 +1,58 @@
+// Verify ownership and wire bindings without applying or replaying foreign saves.
+async function foreignTimelineOnly(host, rows, namespace, guard) {
+    if (!rows.profiles.size || !rows.branches.size || !rows.writers.size) return false;
+    const schema = createTimelineSchemas(host);
+    const { profiles, branches, writers, nodes, jobs, payloads, replayContexts } = rows;
+    const linked = new Set(), bytes = createByteTools(host);
+    async function validWire(row) {
+        if (typeof row?.wire !== 'string' || !row.wire) return false;
+        const encoded=bytes.bytes(row.wire);
+        return encoded.length===row.payloadBytes && await bytes.sha256(encoded)===row.payloadSha256;
+    }
+    try {
+        for (const [kind,table] of [['profile',profiles],['branch',branches],['writer',writers],['node',nodes],['job',jobs]]) {
+            for (const row of table.values()) {
+                guard();
+                await schema.check(kind,row);
+                if (row.source?.namespace === namespace) return false;
+            }
+        }
+        for (const b of branches.values()) {
+            schema.context(profiles.get(b.profileId), b, writers.get(b.writerId), true);
+            linked.add(b.profileId);
+            if (b.parentBranchId && branches.get(b.parentBranchId)?.profileId !== b.profileId) return false;
+            for (const id of [b.headNodeId,b.pendingNodeId,b.forkNodeId])
+                if (id && nodes.get(id)?.profileId !== b.profileId) return false;
+        }
+        if (linked.size !== profiles.size || jobs.size !== nodes.size || payloads.size !== nodes.size) return false;
+        for (const w of writers.values()) schema.context(profiles.get(w.profileId),branches.get(w.branchId),w,false);
+        for (const n of nodes.values()) {
+            guard();
+            const b = branches.get(n.branchId);
+            schema.bindNode(n,jobs.get(n.nodeId),profiles.get(n.profileId),b,writers.get(n.writerId));
+            const payload=payloads.get(n.nodeId);
+            if (payload?.nodeId!==n.nodeId || Object.keys(payload).length!==4 ||
+                payload.payloadSha256!==n.payloadSha256 || payload.payloadBytes!==n.payloadBytes ||
+                nodes.get(n.anchorNodeId)?.profileId !== n.profileId || !await validWire(payload)) return false;
+            if (n.parentNodeId) schema.parent(n,nodes.get(n.parentNodeId),b);
+        }
+        for (const meta of replayContexts.values()) {
+            guard();
+            const { recordSha256,wire,...body } = meta, n = nodes.get(meta.rootNodeId);
+            if (!n || n.kind!=='anchor' || n.parentNodeId && !(n.seq===1 && n.capture.origin==='native-navigation-anchor') ||
+                meta.capturedAt!==n.capturedAt || meta.schemaVersion !== 1 || meta.profileId !== n.profileId ||
+                meta.branchId !== n.branchId || meta.writerId !== n.writerId || !schema.sameSource(meta.source,n.source) ||
+                meta.rootRecordSha256 !== n.recordSha256 || meta.rootResultSha256 !== n.resultSha256 ||
+                await schema.hash(body) !== recordSha256 || !await validWire(meta)) return false;
+            schema.source(meta.source);
+            const replay=createReplayContextCodec(host), root=payloads.get(n.nodeId).wire;
+            if (meta.format!==replay.format || await schema.hash(root)!==n.resultSha256) return false;
+            const decoded=replay.decode(wire,root);
+            if (!decoded.ok || ['namespace','gameVersion','engineVersion'].some(k=>decoded.value.environment[k]!==n.source[k])) return false;
+        }
+        return true;
+    } catch (_) { guard(); return false; }
+}
 // Presence evidence only. Never creates/upgrades storage or authorizes deletion.
 function createRewindPersistenceProbe(host) {
     const stringify = (host.JSON._real_stringify || host.JSON.stringify).bind(host.JSON);
@@ -93,13 +148,37 @@ function createRewindPersistenceProbe(host) {
                     table === 'writers' ? 'writerId' : table === 'replayContexts' ? 'rootNodeId' : 'nodeId',
                 ...(table === 'nodes' ? {indexes:{byBranchSeq:['branchId','seq']}} : {})
             }]));
-            ranges.push(await database('AutoBackup2.Timeline',2,timelineLayout,(tx, mark, guard, fail) => {
-                // Any row is retained as presence, including foreign or unbound orphan data.
+            const rows = Object.fromEntries(timeline.map(t=>[t,new Map()]));
+            let uncertain=false, count=0, chars=0;
+            const timelineRange=await database('AutoBackup2.Timeline',2,timelineLayout,(tx,mark,guard,fail)=>{
                 for (const table of timeline) {
-                    const request = tx.objectStore(table).openKeyCursor();
-                    request.onsuccess = () => { try { guard(); mark(request.result !== null); } catch (e) { fail(e); } };
+                    const store=tx.objectStore(table);
+                    const request=store.openCursor();
+                    request.onsuccess=()=>{
+                        try {
+                            guard();
+                            const cursor=request.result;
+                            if (!cursor || uncertain) return;
+                            mark(true);
+                            if (++count>100000) { uncertain=true; return; }
+                            const row=cursor.value;
+                            if (row.source?.namespace===namespace || (chars+=stringify(row).length)>32*1024*1024) {
+                                uncertain=true; return;
+                            }
+                            rows[table].set(cursor.primaryKey,row);
+                            cursor.continue();
+                        } catch(e){ fail(e); }
+                    };
                 }
-            }));
+            });
+            const foreign = timelineRange.state==='present' && !uncertain &&
+                await foreignTimelineOnly(host,rows,namespace,check);
+            check();
+            if (foreign) {
+                timelineRange.state='verified-absent';
+                timelineRange.reason='only-foreign-namespaces';
+            }
+            ranges.push(timelineRange);
             ranges.push(await database('AutoBackup2.RuntimeLog',1,{
                 events:{keyPath:'id',indexes:{'scope-time':['scope','createdAt','id']}},
                 environments:{keyPath:'scope'}
@@ -125,7 +204,7 @@ function createRewindPersistenceProbe(host) {
             check();
             return ok({namespace,scope,state:ranges.some(row => row.state === 'present') ? 'present' : 'verified-absent',
                 ranges,consistency:'per-database-readonly-transactions',inspectedAt:new Date().toISOString(),persistentDataWritten:false,sourceAuthenticated:false,
-                timelineScope:'all-rows-conservative',logAndSettingsScope:'current-namespace-rewind'});
+                timelineScope:foreign?'verified-foreign-excluded':'all-rows-conservative',logAndSettingsScope:'current-namespace-rewind'});
         } catch (error) {
             return failure(typeof error.code === 'string' && error.code ? error.code : 'PRESENCE_READ_FAILED','inspect-rewind-persistence',
                 {reason:error.message,causeName:error.name || null,persistentDataWritten:false,state:'unknown'});

@@ -395,7 +395,20 @@ async function check(profile, html) {
             report.legacyStoreReader=await observedProbe(client,'('+probe.toString()+')()',report,'legacyStoreReader');
             if(report.legacyStoreReader?.status!=='passed')throw Error('Legacy readonly source check failed');save();
         }
-        if(process.argv.includes('--rewind-persistence')){report.stage='rewind-persistence';save();const probe=require('../tests/browser-rewind-persistence.cjs'),source=fs.readFileSync(path.join(__dirname,'../src/shared/result.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../src/backup/rewind-persistence.js'),'utf8');report.rewindPersistence=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(source)+')',report,'rewindPersistence');if(report.rewindPersistence?.status!=='passed')throw Error('Rewind persistence check failed');save();}
+        if(process.argv.includes('--rewind-persistence')){
+            report.stage='rewind-persistence';save();
+            const probe=require('../tests/browser-rewind-persistence.cjs');
+            const source=['shared/result','shared/data','shared/bytes','adapters/game/known-methods','rewind/moment-codec','rewind/replay-context','rewind/timeline-schema','backup/rewind-persistence']
+                .map(name=>fs.readFileSync(path.join(__dirname,'../src',name+'.js'),'utf8')).join('\n');
+            const foreign=await require('../tests/timeline-fixture.cjs').timelineFixture().run(async function(){
+                const c=service.create({captureReplayContext:true}).value;
+                await service.initialize(c.writer);
+                await service.append(c.writer,c.initialCapture.capture);
+                return Object.fromEntries(Object.entries(records).map(([name,table])=>[name,[...table.values()]]));
+            });
+            report.rewindPersistence=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(source)+','+JSON.stringify(foreign)+')',report,'rewindPersistence');
+            if(report.rewindPersistence?.status!=='passed')throw Error('Rewind persistence check failed');save();
+        }
         if(process.argv.includes('--backup-only-full-export')){
             report.stage='backup-only-full-export';save();
             const probe=require('../tests/browser-backup-only-full-export.cjs'),sourceArg=process.argv.find(v=>v.startsWith('--backup-only-source='));
