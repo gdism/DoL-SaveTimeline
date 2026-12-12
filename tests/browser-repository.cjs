@@ -72,12 +72,27 @@ module.exports=async function exerciseRepository(phase,previous,mode){
         ensure(blocked.code==='USER_ACTION_REQUIRED','Background download unexpectedly accepted');
         const button=document.createElement('button');button.id='ab2-owned-download';button.textContent='Owned test download';
         Object.assign(button.style,{position:'fixed',left:'20px',top:'20px',width:'220px',height:'60px',zIndex:'2147483647'});
-        button.onclick=()=>{window.__ab2DownloadReceipt=api.requestNativeDownload(prepared.value.handle);};document.body.appendChild(button);
+        button.onclick=()=>{
+            if(mode!=='combined'){
+                window.__ab2DownloadReceipt=api.requestNativeDownload(prepared.value.handle);
+                return;
+            }
+            const prior=Object.getOwnPropertyDescriptor(navigator,'userActivation');
+            Object.defineProperty(navigator,'userActivation',{configurable:true,value:undefined});
+            try { window.__ab2DownloadReceipt=api.requestNativeDownload(prepared.value.handle); }
+            finally {
+                if(prior)Object.defineProperty(navigator,'userActivation',prior);
+                else delete navigator.userActivation;
+            }
+        };document.body.appendChild(button);
         window.__ab2DownloadHandle=prepared.value.handle;
         ensure(before===stateSig(),'Repository operations mutated game state');
         const databasesAfter=await indexedDB.databases();
-        ensure(!databasesAfter.some(d=>d.name==='AutoBackup2.Timeline'),'Backup operations opened TimelineDB');
-        return {status:'passed',requestId:requestId,backupId:pair[0].value.backupId,secondRequestId:secondRequestId,secondBackupId:second.value.backupId,
+        const timelineVersion=list=>list.find(d=>d.name==='AutoBackup2.Timeline')?.version;
+        const priorTimeline=timelineVersion(beforeDatabases);
+        ensure(mode==='combined'||priorTimeline===undefined,'Unexpected preexisting TimelineDB in backup-only');
+        ensure(timelineVersion(databasesAfter)===priorTimeline,'TimelineDB presence or version changed during repository test');
+        return {status:'passed',priorTimeline:priorTimeline??null,requestId:requestId,backupId:pair[0].value.backupId,secondRequestId:secondRequestId,secondBackupId:second.value.backupId,
             expectedStatus:expectedStatus,sha256:sha,byteCount:new TextEncoder().encode(text).length,filename:prepared.value.filename,
             concurrency:'single-record',abortCounts:counts,corruptReadRejected:true,corruptExportRejected:true,stagedReadRejected:true,gameUnchanged:true};
     }
