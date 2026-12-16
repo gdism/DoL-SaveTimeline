@@ -69,23 +69,25 @@ function createSlotReader(host) {
         const state = envelope.state;
         const hasHistory = Object.hasOwn(state, 'history'), hasDelta = Object.hasOwn(state, 'delta');
         if (hasHistory === hasDelta) error('SLOT_READ_FAILED', 'ambiguous/missing history');
-        if (hasDelta) {
-            if (!Array.isArray(state.delta) || !state.delta.length || state.delta.length > 10000 ||
-                typeof host.State?.deltaDecode !== 'function') error('SLOT_READ_FAILED', 'unsupported delta history');
-            state.history = host.State.deltaDecode(state.delta);
-            delete state.delta;
-        }
-        if (!Array.isArray(state.history) || !state.history.length || state.history.length > 10000) error('SLOT_READ_FAILED', 'invalid history');
         const wire = data.nativeData(envelope);
-        if (slotRef.backend === 'idb') restoreBaddies(wire);
+        const payload = wire.state;
+        const frames = hasDelta ? payload.delta : payload.history;
+        if (!Array.isArray(frames) || !frames.length || frames.length > 10000) error('SLOT_READ_FAILED', 'invalid history');
+        if (hasDelta) {
+            const scan = inspectNativeDelta(host,data,payload);
+            if (!scan.ok) throw Object.assign(new Error(scan.details.reason), {code:scan.code, path:scan.details.path, cause:sourceFailureDetails(scan)});
+            if (slotRef.backend === 'idb' && scan.value.hasBaddies) {
+                payload.history = host.State.deltaDecode(payload.delta);
+                delete payload.delta;
+            }
+        }
+        if (slotRef.backend === 'idb' && payload.history) restoreBaddies(wire);
         const encoded = codec.encodeNativeEnvelope(wire, host.Story.domId);
         if (!encoded.ok) throw Object.assign(new Error(encoded.details.reason), {code:encoded.code, path:encoded.details.path, cause:sourceFailureDetails(encoded)});
-        const checked = codec.decode(encoded.value.text, host.Config.saves.id, host.Story.domId);
-        if (!checked.ok) throw Object.assign(new Error(checked.details.reason), {code:checked.code, path:checked.details.path, cause:sourceFailureDetails(checked)});
         const encodedBytes = bytes.bytes(encoded.value.text);
         return {slotRef:slotRef, status:'readable', revision:revision,
             text:encoded.value.text, byteCount:encodedBytes.length, sha256:await bytes.sha256(encodedBytes),
-            summary:checked.value.summary, warnings:checked.warnings};
+            summary:encoded.value.summary, warnings:encoded.warnings};
     }
     function idbSource(item, details, id) {
         if (item === undefined) error('SLOT_READ_FAILED', 'IDB item missing/undefined');

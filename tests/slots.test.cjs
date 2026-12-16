@@ -249,3 +249,48 @@ test('whole native collection converts each slot once while checking raw revisio
   else{assert.equal(r.r.ok,true,JSON.stringify(r.r));assert.equal(r.r.value.counts.slots,1);}
  }
 });
+
+test('clean IDB keeps compact delta, including future frames',async()=>{
+ const r=await run(setup(),async function(){
+   const st=base.state;st.index=0;
+   st.delta=State.deltaEncode(st.history);delete st.history;
+   const saved=await reader.read(ref);
+   if(!saved.ok)return saved;
+   const wire=codec.decode(saved.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+   return {same:JSON._real_stringify(st.delta)===JSON._real_stringify(wire.state.delta),
+     index:wire.state.index,representation:saved.value.summary.representation};
+ });
+ assert.deepEqual({...r},{same:true,index:0,representation:'delta'});
+});
+test('IDB baddies introduced by a future patch still require restoration',async()=>{
+ const r=await run(setup(),async function(){
+   const st=base.state;st.index=0;
+   st.history[1].variables.extra='42';st.history[1].baddies=["['extra']"];
+   st.delta=State.deltaEncode(st.history);delete st.history;
+   const saved=await reader.read(ref);
+   if(!saved.ok)return saved;
+   const wire=codec.decode(saved.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+   return wire.state.history[1].variables.extra;
+ });
+ assert.equal(r,42);
+});
+
+test('legacy compact native dates and sets survive real deserialize',async()=>{
+ const r=await run(setup(),async function(){
+   const st=base.state;
+   base.idx=1;delete st.seed;
+   for(const m of st.history){
+     delete m.pull;
+     m.variables.date=new Date(m.variables.value*1000);
+     m.variables.items=new Set([m.variables.value]);
+   }
+   st.delta=State.deltaEncode(st.history);delete st.history;
+   host.Save={slots:{length:1,get:()=>base}};
+   const saved=await reader.read({backend:'legacy',kind:'manual',id:'0'});
+   if(!saved.ok)return saved;
+   String.prototype.toUpperFirst=function(){return this.toString();};
+   deserialize(saved.value.text);
+   return {representation:saved.value.summary.representation,time:State.variables.date?.getTime(),has:State.variables.items?.has(2)};
+ });
+ assert.deepEqual({...r},{representation:'delta',time:2000,has:true});
+});
