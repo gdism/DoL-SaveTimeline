@@ -1,5 +1,5 @@
 function createNativeSaveCodec(host) {
-    const known = createKnownGameMethods(host);
+    const known = createKnownGameMethods(host, true);
     // Native .save uses SugarCube markers only; never emit internal AB2 type tags.
     const data = createDataTools(host.JSON, {encode:known.encode,decode:known.decode,
         encodePrototype:known.encodePrototype,plainGameObjects:true});

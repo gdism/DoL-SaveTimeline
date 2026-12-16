@@ -1,6 +1,6 @@
 function createSlotReader(host) {
     // Only native-compatible audited methods; internal ab2 prototype/array wrappers stay disabled.
-    const known=createKnownGameMethods(host),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode}), bytes = createByteTools(host);
+    const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
     const codec = createNativeSaveCodec(host);
     const maxSlots = 10000;
     function error(code, reason) { const e = new Error(reason); e.code = code; throw e; }

@@ -1,6 +1,6 @@
 // A synchronous capture section, not a global patch of SugarCube's frozen Engine/State.
 function createCurrentCapture(host, codec) {
-    const data = createDataTools(host.JSON, createKnownGameMethods(host)), maxSignatureChars = 32 * 1024 * 1024;
+    const data = createDataTools(host.JSON, createKnownGameMethods(host, true)), maxSignatureChars = 32 * 1024 * 1024;
     let selected = null, busy = false, disposed = false;
     function error(code, reason) { const e = new Error(reason); e.code = code; throw e; }
     function ready() {
