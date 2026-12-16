@@ -13,18 +13,18 @@ function createNativeFileApplication(host, snapshotCodec) {
             const state = envelope.state;
             if (state.loadedVersion !== host.StartConfig.version)
                 issue('ENVIRONMENT_MISMATCH','Native file version is missing or differs');
-            const frames = state.history || host.State.deltaDecode(state.delta);
-            raw.validateNativeTree(frames);
-            if (!frames[state.index] || typeof frames[state.index].title !== 'string')
+            if (state.history) raw.validateNativeTree(state.history);
+            const title = state.history ? state.history[state.index]?.title : checked.value.activeTitle;
+            if (typeof title !== 'string')
                 issue('SAVE_FORMAT_INVALID','Native active frame is invalid');
-            if (typeof host.Story?.has !== 'function' || !host.Story.has(frames[state.index].title))
+            if (typeof host.Story?.has !== 'function' || !host.Story.has(title))
                 issue('TARGET_PASSAGE_MISSING','Native active passage is unavailable');
             if (envelope.idx !== 1) issue('SESSION_QC_UNSUPPORTED','Native file QC requires the reviewed path');
             const loader = host.Save?.deserialize, onLoad = host.Save?.onLoad;
             if (typeof loader !== 'function' || typeof onLoad?.add !== 'function' ||
                     typeof onLoad?.delete !== 'function' || !(onLoad.handlers instanceof Set))
                 issue('ENGINE_UNSUPPORTED','Reviewed native deserialize and onLoad registry required');
-            return ok({text,loader,onLoad,historyCount:frames.length,
+            return ok({text,loader,onLoad,historyCount:checked.value.summary.historyCount,
                 environment:{namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion},
                 active:{random:{enabled:Object.hasOwn(state,'seed')}}});
         } catch (error) { return failure(typeof error.code==='string'?error.code:'SAVE_FORMAT_INVALID','prepare-native-file',{reason:error.message}); }

@@ -1,7 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {engine,run,root}=require('./engine.cjs');
-function setup(){
+function setup(random=false){
  const e=engine({nativeLoadHandlers:true});
+ if(random){
+   const source=fs.readFileSync(path.join(root,'tests/private/sugarcube.txt'),'utf8');
+   const start=source.indexOf('class PRNG{');
+   assert.ok(start>=0);
+   e.run(source.slice(start,source.indexOf('window.PRNG=PRNG',start))+';State.prng.init(0.5);');
+ }
  for(const f of ['src/shared/bytes.js','src/rewind/moment-codec.js','src/shared/session-snapshot.js',
   'src/adapters/game/native-validation.js','src/shared/recovery-service.js','src/backup/native-file-application.js'])
   e.run(fs.readFileSync(path.join(root,f),'utf8'));
@@ -84,4 +90,54 @@ test('metadata cleanup still runs if removing the observer fails',()=>{
  const e=setup();e.run("var text=file(null),p=application.prepare(text);Save.onLoad.add(save=>observedSave=save);Save.onLoad.delete=()=>{throw Error('fixture delete failed');};");
  assert.throws(()=>e.run('application.apply(p.value)'),/delete failed/);
  assert.equal(e.run('observedSave.metadata'),null);
+});
+
+test('preview verifies future frames but never expands the whole delta for its active title',()=>{
+ const e=setup(true);
+ const r=run(e,function(){
+   const env=codec.decode(file(),Config.saves.id,Story.domId).value.nativeEnvelope;
+   const st=env.state;
+   const frames=Array.from({length:121},(_,i)=>({pull:i,title:i===75?'Second':'First',variables:{i,payload:'x'.repeat(4096)}}));
+   st.index=75;st.delta=State.deltaEncode(frames);delete st.history;
+   const text=codec.encodeNativeEnvelope(env,Story.domId).value.text;
+   const calls=[];
+   host.State={deltaDecode(pair){calls.push(pair.length);return State.deltaDecode(pair);}};
+   Story.has=t=>t==='Second';
+   const start=Date.now(),p=application.prepare(text);
+   const metrics={compact:JSON._real_stringify(st.delta).length,expanded:JSON._real_stringify(frames).length,ms:Date.now()-start};
+   if(!p.ok)return {p};
+   host.State=State;
+   application.apply(p.value);
+   const index=State.activeIndex,i=State.variables.i;
+   const expected=new PRNG(st.seed,75).random();
+   const next=State.random();
+   const saved=codec.captureCurrent({historyDepth:'all'});
+   if(!saved.ok)return {saved};
+   deserialize(saved.value.text);
+   return {random:next===expected&&State.random()===expected,metrics,index,i,after:State.variables.i,count:p.value.historyCount,calls:calls.length,max:Math.max(...calls)};
+ });
+ console.log(r.metrics);
+ assert.deepEqual({...r,metrics:null},{random:true,metrics:null,index:75,i:75,after:75,count:121,calls:120,max:2});
+});
+
+test('reconstructed future frames count toward the exact 32 Mi character budget',()=>{
+ const r=run(setup(),function(){
+   const env=codec.decode(file(),Config.saves.id,Story.domId).value.nativeEnvelope;
+   const st=env.state;delete st.history;st.index=0;
+   const frame={title:'First',variables:{payload:''}};
+   const n=128, size=32*1024*1024/n-JSON._real_stringify(frame).length;
+   frame.variables.payload='x'.repeat(size);
+   const frames=Array.from({length:n},()=>frame);
+   function check(){
+     st.delta=State.deltaEncode(frames);
+     const start=Date.now();
+     const p=application.prepare(codec.encodeNativeEnvelope(env,Story.domId).value.text);
+     console.log({compact:JSON._real_stringify(st.delta).length,ms:Date.now()-start});
+     return p.ok||p.code;
+   }
+   const exact=check();
+   frames[n-1]={title:'FirstX',variables:frame.variables};
+   return {exact,over:check()};
+ });
+ assert.deepEqual({...r},{exact:true,over:'SAVE_EXPANSION_LIMIT'});
 });
