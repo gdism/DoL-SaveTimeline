@@ -274,9 +274,14 @@ test('changed target requires renewed consent and restart recovers comparison wi
   const denied=await flow.apply(),state=flow.inspect(),before=calls.slice();
   const next=createCloneTransferFlow(host,api,()=>dead);
   const resumed=await next.resume(workflow),reloaded=next.inspect();
-  return {prepared,denied,state,before,resumed,reloaded,calls};
+  target.revision='after-restart';
+  const stopped=await next.apply();
+  return {prepared,denied,state,before,resumed,reloaded,stopped,calls};
  });
  assert.ok(x.prepared.ok);assert.equal(x.denied.code,'ENVIRONMENT_CHANGED');assert.equal(x.before.join(),'protect,prepare');
+ assert.equal(x.denied.details.stateApplied,false);
+ assert.equal(x.stopped.code,'ENVIRONMENT_CHANGED');assert.equal(x.stopped.details.stateApplied,null);
+ assert.equal(x.stopped.details.applicationAttempted,false);
  assert.equal(x.state.environmentReport.targetOnly.join(),'new');assert.ok(x.state.canApply);
  assert.ok(x.resumed.ok);assert.equal(x.reloaded.environmentReport.targetRevision,'after');assert.equal(x.calls.join(),'protect,prepare,inspect');
 });

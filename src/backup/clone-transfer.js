@@ -224,7 +224,8 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
                 if(changed){
                     await refreshEnvironment();
                     logEnvironment();
-                    result=failure('ENVIRONMENT_CHANGED','apply-clone-transfer',{reason:'环境对照已更新，请核对后重新确认',stateApplied:false});
+                    result=failure('ENVIRONMENT_CHANGED','apply-clone-transfer',{reason:'环境对照已更新，本次未继续执行。请核对后重新确认'+(s.phase==='pending'?'，之前的应用状态仍以回执为准':''),
+                        operationId,protectionId,applicationAttempted:false,stateApplied:s.phase==='pending'?null:false});
                     phase=s.phase;
                     return result;
                 }
