@@ -99,7 +99,7 @@ function createBackupModule(adapter, services, host, options) {
         listLoadedSlotOverrides:async(budget,options)=>{try{const rows=await slots().snapshot(budget,options);return ok({entries:rows.map(r=>({slotId:r.slotId,recordSha256:r.recordSha256,revision:r.revision,status:r.status,origin:r.origin,title:r.title,updatedAt:r.updatedAt})),metadataOnly:true,stateApplied:false});}catch(e){return failure(e.code||'LOADED_SLOT_LIST_FAILED','list-loaded-slot-overrides',{reason:e.message,persistentDataWritten:false,stateApplied:false});}},
         readLoadedSave:(selection,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).read(selection,budgets,options),
         listLoadedSaves:(query,budgets,options)=>(loadedSaves||(loadedSaves=createLoadedSaves(host||{},api,()=>disposed))).list(query,budgets,options),
-        createCloneTransfer:()=>createCloneTransferFlow(host||{},api,()=>disposed),
+        createCloneTransfer:()=>createCloneTransferFlow(host||{},api,()=>disposed,d=>services.recordCloneEnvironment(d)),
         prepareCloneWorkflow:(request,options)=>workflow().prepare(request,options),
         reprepareCloneWorkflowCurrent:(id,options)=>services.auditCloneOperation('reprepareCloneWorkflowCurrent',()=>workflow().reprepare(id,options)),
         reviseCloneWorkflowAdmissionBudget:(id,patch,options)=>services.auditCloneOperation('reviseCloneWorkflowAdmissionBudget',()=>workflow().reviseAdmission(id,patch,options)),

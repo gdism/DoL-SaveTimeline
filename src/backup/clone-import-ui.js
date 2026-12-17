@@ -294,5 +294,6 @@ function describeCloneEnvironment(report){
         show('来源接口不支持提取本体',report.packages['incompatible-api']);
     }
     lines.push('原包可保留。游戏或引擎版本不符会阻止完整恢复。模组差异可能影响读档和续玩，请核对后再恢复。加载清单不保证功能正常，不自动安装或重排模组');
+    if(report.logStatus&&report.logStatus!=='queued')lines.push('环境对照日志未入队（'+report.logStatus+'）');
     return lines.join('。')+'。';
 }

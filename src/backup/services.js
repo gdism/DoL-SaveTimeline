@@ -86,6 +86,7 @@ function createBackupServices(host, mode) {
         runtimeSettingsSnapshot,
         runtimeConfigurationStorage:()=>storedRuntime(),
         snapshotRuntimeConfiguration:options=>storedRuntime().snapshot(options),
+        recordCloneEnvironment:details=>logs().record('clone-environment-checked',details),
         recordRuntimeConfigurationStartup:details=>{try{logs().record('runtime-configuration-startup',details);}catch(_){}},
         applyRuntimeLoggingConfiguration:(record,options)=>(loggingApplication||(loggingApplication=createRuntimeLoggingApplication(host,'backup',()=>({...logs().configuration(),automatic:autoLogs().inspect().value.enabled,intervalMs:autoLogs().inspect().value.intervalMs}),input=>autoLogs().applySettings(input),()=>disposed))).apply(record,options),
         readRuntimeConfiguration:options=>storedRuntime().read(options),

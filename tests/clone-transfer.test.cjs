@@ -244,3 +244,19 @@ test('direct preparation exposes detached protection-time comparison without pre
  assert.equal(x.prepared.ok,true);assert.equal(x.s.environmentReport.sourceOnly.join(),'example');
  assert.equal(x.calls.join(),'protect,prepare');
 });
+
+test('environment event only after protection, counts without mod names, rejection is visible',async()=>{
+ const x=await setup().run(async function(){
+  const events=[];
+  flow=createCloneTransferFlow(host,api,()=>dead,d=>{events.push(d);return failure('LOG_BUFFER_FULL','log');});
+  configured();
+  const archive={manifest:{environment:{},missingItems:[],entries:[]},modManifest:{entries:[{name:'private-name',packageStatus:'unavailable'}]}};
+  api.inspectFullArchive=async()=>ok(archive);api.inspectMods=async()=>ok({entries:[]});
+  control.report=(await flow.preview()).value.environment;
+  const before=events.length,ready=await flow.prepare(policy);
+  return {before,events,ready,s:flow.inspect()};
+ });
+ assert.equal(x.before,0);assert.equal(x.ready.ok,true);assert.equal(x.events.length,1);
+ assert.equal(x.events[0].counts.sourceOnly,1);assert.ok(!JSON.stringify(x.events).includes('private-name'));
+ assert.equal(x.s.environmentReport.logStatus,'LOG_BUFFER_FULL');
+});

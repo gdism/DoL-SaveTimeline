@@ -1,6 +1,6 @@
 // A player action coordinator. Selecting or preparing a file never authorizes application.
 function cloneTransferDefaults() { return Object.freeze({ maxFileBytes: 134217728, protectionMaxBytes: 536870912, protectionMaxMs: 300000, executionMaxMs: 600000, executionMaxSteps: 200, executionIdlePollMs: 100, zipMaxEntries: 4096, zipMaxArchiveBytes: 134217728, zipMaxEntryBytes: 134217728, zipMaxMs: 120000, runtimeLogMaxEntries: 20000, runtimeLogMaxBytes: 16777216, loadedSaveMaxEntries: 4096, loadedSaveMaxBytes: 268435456, loadedSaveMaxMs: 120000, loadedArchiveMaxDepth: 8, loadedArchiveMaxBytes: 268435456, loadedArchiveMaxMs: 120000 }); }
-function createCloneTransferFlow(host, api, ownerDisposed) {
+function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
     const defaults = cloneTransferDefaults();
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -155,7 +155,18 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!uuid(operationId) || v.phase !== 'prepared' || v.journalWritten !== true || v.stateApplied !== false)
                 issue('CLONE_PARTICIPANT_UNVERIFIED', 'Workflow preparation receipt differs');
             // A late cancellation retains the actual durable preparation, without starting application.
-            environmentReport=protectedValue.environmentReport||null;
+            environmentReport=protectedValue.environmentReport?data.nativeData(protectedValue.environmentReport):null;
+            if(environmentReport&&recordEnvironment){
+                const e=environmentReport;
+                try{
+                    const logged=recordEnvironment({operationId,sourceArchiveSha256,
+                        sourceRevision:e.sourceRevision,targetRevision:e.targetRevision,orderChanged:e.orderChanged,
+                        versions:e.versions.map(v=>({key:v.key,source:v.source?.slice(0,100)||null,current:v.current?.slice(0,100)||null,match:v.match})),
+                        counts:Object.fromEntries(['sourceOnly','targetOnly','different','unknown'].map(k=>[k,e.sourceKnown&&e.targetKnown?e[k].length:null])),
+                        packages:Object.fromEntries(Object.entries(e.packages).map(([k,v])=>[k,e.sourceKnown?v.length:null]))});
+                    e.logStatus=logged?.ok&&logged.value?.queued?'queued':logged?.code||'LOG_UNAVAILABLE';
+                }catch(_){e.logStatus='LOG_UNAVAILABLE';}
+            }
             result = prepared; phase = 'ready'; return prepared;
         } catch (e) { result = failed(e, 'prepare-clone-transfer'); phase = operationId ? 'pending' : 'error'; return result; }
         finally { controller = null; notify(); }
@@ -241,7 +252,7 @@ function compareCloneEnvironment(host,archive,target){
     const origin=new Map((src||[]).map(m=>[m.name,m])),loaded=new Map((dst||[]).map(m=>[m.name,m]));
     const common=(list,other)=>(list||[]).filter(m=>other.has(m.name)).map(m=>m.name);
     const sourceOrder=common(src,loaded),targetOrder=common(dst,origin);
-    const result={versions,sourceKnown:!!src,targetKnown:!!dst,sourceOnly:[],targetOnly:[],different:[],unknown:[],
+    const result={versions,sourceRevision:archive.modManifest?.revision||null,targetRevision:target?.revision||null,sourceKnown:!!src,targetKnown:!!dst,sourceOnly:[],targetOnly:[],different:[],unknown:[],
         orderChanged:src&&dst?sourceOrder.some((name,i)=>name!==targetOrder[i]):null,
         packages:{repacked:[],unavailable:[],'incompatible-api':[],'not-selected':[]}};
     for(const m of src||[]){
