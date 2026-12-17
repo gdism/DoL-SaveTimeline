@@ -87,3 +87,18 @@ async function selectedLiveLibrary(api,budgets,signal){
         throw Error('LIVE_TIMELINE_FORMAT_INVALID');
     return {wire,budgets:createDataTools(JSON).nativeData(budgets)};
 }
+
+async function recheckAdvancedHandle(api,saves,handle,signal,current){
+    let keep=false,released=false;
+    function release(){
+        if(!released){released=true;api.releaseExport(handle);}
+    }
+    signal.addEventListener('abort',release,{once:true});
+    try{
+        keep=!signal.aborted&&await verifySelectedSlotRevisions(api,saves)&&!signal.aborted&&current();
+        return keep;
+    }finally{
+        signal.removeEventListener('abort',release);
+        if(!keep)release();
+    }
+}

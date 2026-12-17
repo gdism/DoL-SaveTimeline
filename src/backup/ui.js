@@ -273,13 +273,12 @@ function installBackupUI(host, api) {
                 return;
             }
             if (!collected) {
-                let keep=false;
-                try {
-                    const unchanged=await verifySelectedSlotRevisions(api,request.saves);
-                    if (signal.aborted || token!==generation || disposed) return;
-                    if (!unchanged) { invalidate(); say('准备期间槽位已变更或无法复核，请刷新并重新选择。'); return; }
-                    keep=true;
-                } finally { if(!keep)api.releaseExport(result.value.handle); }
+                const unchanged=await recheckAdvancedHandle(api,request.saves,result.value.handle,signal,()=>token===generation&&!disposed);
+                if(!unchanged){
+                    if(!signal.aborted&&token===generation&&!disposed){invalidate();say('准备期间槽位已变更或无法复核，请刷新并重新选择。');}
+                    return;
+                }
+                if(signal.aborted||token!==generation||disposed){api.releaseExport(result.value.handle);return;}
             }
             const counts = collected?.value.counts;
             if (savedOnly) {

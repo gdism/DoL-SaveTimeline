@@ -88,3 +88,13 @@ test('live selection requires proof of all persisted branches',async()=>{
  const b=vm.runInContext('({audit:{maxMs:1}})',c),v=await c.selectedLiveLibrary(api,b,{});
  assert.equal(v.wire,'live');assert.notEqual(v.budgets.audit,b.audit);
 });
+
+test('cancel releases unpublished handle immediately even if slot backend stalls',async()=>{
+ const c=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),c);
+ let resume;const releases=[],controller=new AbortController();
+ const api={releaseExport:h=>releases.push(h),enumerateSlotRevisions:()=>new Promise(r=>resume=r)};
+ const pending=c.recheckAdvancedHandle(api,[{kind:'slot'}],'h',controller.signal,()=>true);
+ controller.abort();assert.deepEqual(releases,['h']);
+ resume({ok:false});assert.equal(await pending,false);assert.deepEqual(releases,['h']);
+});
