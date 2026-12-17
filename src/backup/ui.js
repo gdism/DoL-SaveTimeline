@@ -129,6 +129,8 @@ function installBackupUI(host, api) {
             }
             if(!append) {
                 const connected=api.inspectConnectedRewindExport(), revision='selected-components-v1';
+                inventory.push({key:'loaded-library',group:'libraries',label:'已载入存档库（含来源原件、可变槽位与删除标记）',
+                    available:typeof api.prepareLoadedLibrarySnapshot==='function',reason:'独立库接口不可用',revision});
                 inventory.push({key:'live-library',group:'libraries',label:'当前完整回溯库（全部已持久化时间线与分支）',
                     available:connected.ok,reason:connected.code,revision});
                 for(const row of backupSelectableComponents())inventory.push({...row,group:'components',
@@ -189,7 +191,8 @@ function installBackupUI(host, api) {
                 const attachments=new Set(selected.filter(i=>i.group==='attachments').map(i=>i.requires));
                 const timelineAttachments=[],implicitRecords=[];
                 const live=selected.some(i=>i.key==='live-library');
-                const admission=attachments.size||live?advancedAdmission(api):null;
+                const loaded=selected.some(i=>i.key==='loaded-library');
+                const admission=attachments.size||live||loaded?advancedAdmission(api):null;
                 let currentSession;
                 if (current) {
                     const capturedAt=new Date().toISOString();
@@ -235,6 +238,13 @@ function installBackupUI(host, api) {
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
                 if(live)request.liveTimeline=await selectedLiveLibrary(api,admission.budgets.liveTimelineBudgets,signal);
                 if(signal.aborted||disposed||token!==generation)return;
+                if(loaded){
+                    const library=await collectCloneLoadedLibrary(api,{loadedLibraryBudgets:admission.budgets,
+                        loadedArchiveBudget:admission.loadedArchiveBudget},{signal});
+                    if(signal.aborted||disposed||token!==generation)return;
+                    if(!library.ok){say('已载入存档库收集失败：'+describe(library));return;}
+                    request.loadedLibrary=library.value.selection;
+                }
                 if(timelineAttachments.length)Object.assign(request,{timelineAttachments,implicitRecords});
                 if(currentSession)request.currentSession=currentSession;
                 const componentKeys=selected.filter(item=>item.group==='components').map(item=>item.key);
