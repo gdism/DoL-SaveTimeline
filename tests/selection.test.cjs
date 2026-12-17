@@ -75,3 +75,14 @@ test('attachment follows exact record, refuses pending and nonimmutable results'
   assert.equal(b.revision,3);return {ok:true,value:{storedPreparedChainVerified:true,immutable:false,wire:'x'}};
  }},r),/ATTACHMENT_UNAVAILABLE/);
 });
+
+test('live selection requires proof of all persisted branches',async()=>{
+ const c=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),c);
+ let scope='one';
+ const api={prepareConnectedLiveTimelineArchive:async()=>({ok:true,value:{wire:'live'}}),
+ verifyLiveTimelineArchive:async wire=>({ok:true,value:{preparedLibraryVerified:wire==='live',scope}})};
+ await assert.rejects(c.selectedLiveLibrary(api,{},{}),/LIVE_TIMELINE_FORMAT_INVALID/);
+ scope='all-persisted-timelines-all-branches';
+ assert.equal((await c.selectedLiveLibrary(api,{},{})).wire,'live');
+});

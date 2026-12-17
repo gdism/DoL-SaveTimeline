@@ -75,3 +75,15 @@ async function selectedFrozenAttachment(host,api,record,budgets,signal){
     const storedRecord=createStoredAttachmentRecord(host).freeze({...a.record,recordSha256:a.recordSha256});
     return {backupId:record.backupId,wire:a.wire,budgets,storedRecord};
 }
+
+async function selectedLiveLibrary(api,budgets,signal){
+    const capture=await api.prepareConnectedLiveTimelineArchive(budgets,{signal});
+    if(signal.aborted)throw Error('CANCELLED');
+    if(!capture.ok)throw Error(capture.code);
+    const wire=capture.value.wire;
+    const proof=await api.verifyLiveTimelineArchive(wire,budgets,{signal});
+    if(!proof.ok)throw Error(proof.code);
+    if(proof.value.preparedLibraryVerified!==true||proof.value.scope!=='all-persisted-timelines-all-branches')
+        throw Error('LIVE_TIMELINE_FORMAT_INVALID');
+    return {wire,budgets};
+}

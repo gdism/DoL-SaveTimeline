@@ -48,6 +48,7 @@ function installBackupUI(host, api) {
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
         element('p', '全量共用清单：' + backupContentDescription('full') + '。首载由首次询问发起，强制全量；上方按项选择只导出勾选范围。', list);
         groups.attachments = group('已冻结附件（同时选择对应隐式主体，不补写旧附件）','attachments');
+        groups.libraries = group('独立库（按准备时可读范围收集）','libraries');
         groups.session = currentGroup;
         groups.info = list;
         groups.components = group('AutoBackup配置与操作日志 · 按模块选择', 'components');
@@ -63,7 +64,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'slots')) element('p', '尚无已枚举的可用槽位。点击刷新读取来源。', groups.slots);
         if (!inventory.some(item => item.group === 'implicit')) element('p', '尚无已枚举的隐式备份。', groups.implicit);
         element('p', '本体在准备时逐项核验；可能已被加载器释放。可取得内容会重新打包，并非原 ZIP 字节。', groups.mods);
-        element('p', '当前运行配置与已保存配置/激活记录分别选择，仅支持已实现的AutoBackup参数。回溯库与完整附件仍请使用全量入口；按项选择不代表完整克隆。日志预算在下方可修改。', list);
+        element('p', '当前运行配置与已保存配置/激活记录分别选择，仅支持已实现的AutoBackup参数。当前回溯库和旧备份冻结附件分开选择；按项选择不代表完整克隆。日志预算在下方可修改。', list);
         element('p', '环境版本信息随包包含，属于必要清单。' + backupContentDescription('selected'), list);
         for (const note of notices) element('p', note, list);
         applyState(all, model.state());
@@ -128,6 +129,8 @@ function installBackupUI(host, api) {
             }
             if(!append) {
                 const connected=api.inspectConnectedRewindExport(), revision='selected-components-v1';
+                inventory.push({key:'live-library',group:'libraries',label:'当前完整回溯库（全部已持久化时间线与分支）',
+                    available:connected.ok,reason:connected.code,revision});
                 for(const row of backupSelectableComponents())inventory.push({...row,group:'components',
                     available:row.module==='backup'||connected.ok,reason:row.module==='backup'?'':connected.code,revision});
             }
@@ -185,7 +188,8 @@ function installBackupUI(host, api) {
                 const current = selected.find(item => item.group === 'current');
                 const attachments=new Set(selected.filter(i=>i.group==='attachments').map(i=>i.requires));
                 const timelineAttachments=[],implicitRecords=[];
-                const admission=attachments.size?advancedAdmission(api):null;
+                const live=selected.some(i=>i.key==='live-library');
+                const admission=attachments.size||live?advancedAdmission(api):null;
                 let currentSession;
                 if (current) {
                     const capturedAt=new Date().toISOString();
@@ -229,6 +233,8 @@ function installBackupUI(host, api) {
                 const info = selected.find(item => item.key === 'mod-info');
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                if(live)request.liveTimeline=await selectedLiveLibrary(api,admission.budgets.liveTimelineBudgets,signal);
+                if(signal.aborted||disposed||token!==generation)return;
                 if(timelineAttachments.length)Object.assign(request,{timelineAttachments,implicitRecords});
                 if(currentSession)request.currentSession=currentSession;
                 const componentKeys=selected.filter(item=>item.group==='components').map(item=>item.key);
