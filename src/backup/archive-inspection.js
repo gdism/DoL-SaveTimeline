@@ -123,5 +123,82 @@ function createFullArchiveInspector(host){
         let confirmedCollection=null;if(m.packageVersion===9||m.packageVersion>=10&&Object.hasOwn(m,'confirmedCollection')){confirmedCollection=await createConfirmedCollectionReceipt(host).verify(m,m.confirmedCollection,implicitRecords,logPackets,storedAttachmentSnapshot);check();}
         check();return ok({manifest:m,sha256:parsed.sha256,byteCount:parsed.byteCount,saves,modManifest,runtimeLog,runtimeLogs,runtimeConfigurations,persistentRuntimeConfigurations,liveTimeline,timelineAttachments,implicitRecords,historicalSettings:historicalSettings?{record:historicalSettings,coverage:'historical-runtime-only',compatible:historicalSettings.environment.gameVersion===host.StartConfig?.version&&historicalSettings.environment.engineVersion===host.engineVersion,settingsApplied:false,sourceAuthenticated:false}:null,continuity:continuityRecord,contentVerified:true,confirmedCollection,loadedLibrary,currentSession,...(storedAttachmentSnapshot?{storedAttachmentSnapshot}:{}),compatibility:{gameVersion:m.environment.gameVersion===host.StartConfig?.version,engineVersion:m.environment.engineVersion===host.engineVersion,loaderVersion:m.environment.loaderVersion===host.modUtils?.version},sourceAuthenticated:false,fullGameClone:false,persistentDataWritten:false,stateApplied:false,settingsApplied:false,modsInstalled:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'ARCHIVE_FORMAT_INVALID','inspect-full-archive',{reason:e.message,partialResultReturned:false,persistentDataWritten:false,stateApplied:false,fullGameClone:false});}finally{leaveNested?.();}}
-    return Object.freeze({inspect});
+    async function inspectPartial(input,budget,options){
+        try{
+            const started=Date.now(),maxMs=Object.getOwnPropertyDescriptor(budget||{},'maxMs')?.value;
+            const check=()=>{
+                if(options?.signal?.aborted)error('CANCELLED','Partial inspection cancelled');
+                options?.check?.();
+                if(host.Engine?.isIdle&&!host.Engine.isIdle())error('OPERATION_BUSY','Game has priority');
+                if(Date.now()-started>maxMs)error('ZIP_BUDGET_EXCEEDED','Partial inspection timed out');
+            };
+            const byteCount=input?.length;
+            const parsed=await zip.readPartial(input,budget,{signal:options?.signal,check});
+            const files=new Map(parsed.files.map(f=>[f.path,f])),decoder=new host.TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+            const manifest=files.get('manifest.json');
+            if(!manifest||manifest.bytes.length>8388608)error('ARCHIVE_FORMAT_INVALID','Missing or oversized manifest');
+            const m=raw.parsePlain(decoder.decode(manifest.bytes),8388608);
+            if(!Number.isInteger(m.packageVersion)||m.packageVersion<1||m.packageVersion>13||
+                !uuid(m.requestId)||!text(m.producerVersion)||m.coverage?.scope!=='selected-content'||
+                !Array.isArray(m.entries)||!Array.isArray(m.selection?.saves)||m.entries.length>4096||m.selection.saves.length>4096)
+                error('ARCHIVE_FORMAT_INVALID','Unrecognized AutoBackup container');
+            const problems=parsed.problems.slice(),saves=[],paths=new Map(),ids=new Map();
+            const count=(map,k)=>map.set(k,(map.get(k)||0)+1);
+            for(const e of m.entries){count(paths,e?.path);count(ids,e?.entryId);}
+            const selected=new Map(),matched=new Set();
+            const identity=v=>v?.kind==='slot'?['slot',v.slotRef?.backend,v.slotRef?.kind,v.slotRef?.id]:
+                v?.kind==='implicit'?['implicit',v.backupId]:[v?.kind];
+            for(const v of m.selection.saves){
+                const k=raw.stringify(identity(v));
+                selected.set(k,selected.has(k)?null:v);
+            }
+            function equalMetadata(a,b){
+                if(a===b)return true;
+                if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)||Array.isArray(b))return false;
+                return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&a[k]===b[k]);
+            }
+            const sourceCounts=new Map(),builder=createFullArchive(host);
+            for(const e of m.entries)if(['current-save','slot-save','implicit-save'].includes(e?.kind))
+                count(sourceCounts,raw.stringify(identity({...e,kind:e.kind.slice(0,-5)})));
+            for(const e of m.entries){
+                check();
+                const path=e?.path,f=files.get(path);
+                const problem=code=>problems.push({path:typeof path==='string'?path:null,code});
+                if(!uuid(e?.entryId)||ids.get(e.entryId)!==1||paths.get(path)!==1){problem('ARCHIVE_FORMAT_INVALID');continue;}
+                if(!f||f.sha256!==e.sha256||f.bytes.length!==e.bytes){problem(f?'HASH_MISMATCH':'MISSING_ENTRY');continue;}
+                if(!['current-save','slot-save','implicit-save'].includes(e.kind))continue;
+                const kind=e.kind.slice(0,-5),metadata={kind};
+                for(const k of ['slotRef','backupId','nativeOnly','profileRef','sourceRevision'])if(Object.hasOwn(e,k))metadata[k]=e[k];
+                const key=raw.stringify(identity(metadata)),choice=selected.get(key);
+                const expected=(kind==='implicit'?'implicit/':kind==='slot'?'saves/slots/':'saves/current/')+e.entryId+'.save';
+                if(path!==expected||e.formatVersion!=='dol-native-save-v1'||!choice||sourceCounts.get(key)!==1||matched.has(key)||
+                    Object.keys(choice).length!==Object.keys(metadata).length||Object.keys(metadata).some(k=>!equalMetadata(choice[k],metadata[k]))){
+                    problem('SAVE_BINDING_INVALID');continue;
+                }
+                try{
+                    if(kind==='implicit'&&typeof metadata.nativeOnly!=='boolean')throw Error();
+                    builder.freeze({requestId:m.requestId,mods:null,missingPolicy:'stop',
+                        saves:[{...metadata,text:'',...(kind==='implicit'?{nativeOnly:true}:{})}]});
+                }catch(_){problem('SAVE_BINDING_INVALID');continue;}
+                let normal;
+                try{normal=decoder.decode(f.bytes);}catch(_){problem('SAVE_FORMAT_INVALID');continue;}
+                const valid=validator.verify(normal);
+                if(!valid.ok){problem(valid.code);continue;}
+                const {summary,nativeEnvelope}=valid.value;
+                if(e.historyCount!==summary.historyCount||e.activeIndex!==summary.activeIndex){problem('HASH_MISMATCH');continue;}
+                if(nativeEnvelope.state.loadedVersion!=='0.5.12.13'||host.StartConfig?.version!=='0.5.12.13'){
+                    problem('ENVIRONMENT_MISMATCH');continue;
+                }
+                matched.add(key);
+                saves.push({...metadata,text:normal,entryId:e.entryId,sha256:e.sha256});
+            }
+            for(const key of selected.keys())if(!matched.has(key))problems.push({code:'SELECTION_UNAVAILABLE',key});
+            check();
+            return ok({sha256:parsed.sha256,byteCount,packageVersion:m.packageVersion,saves,problems,
+                missingItems:Array.isArray(m.missingItems)?m.missingItems:[],originalRetainable:true,loadVerified:false,
+                sourceAuthenticated:false,fullGameClone:false,stateApplied:false,persistentDataWritten:false});
+        }catch(e){return failure(typeof e.code==='string'?e.code:'ARCHIVE_FORMAT_INVALID','inspect-partial-archive',
+            {reason:e.message,persistentDataWritten:false,stateApplied:false});}
+    }
+    return Object.freeze({inspect,inspectPartial});
 }

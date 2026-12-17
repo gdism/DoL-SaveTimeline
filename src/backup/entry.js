@@ -166,6 +166,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullArchiveNativeRestore: function(input,selection,budget,options){return createFullArchiveNativeRestore(host||{},()=>disposed,(v,b,o)=>services.inspectFull(v,b,o),(t,o)=>api.prepareNativeSaveRestore(t,o),(w,o)=>api.prepareSessionRestore(w,o)).prepare(input,selection,budget,options);},
         verifyPortableTimelineAttachment:(wire,normal,budgets,options)=>services.verifyTimelineAttachment(wire,normal,budgets,options),
         readStoredTimelineAttachment:(selection,budgets,options)=>services.readStoredAttachment(selection,budgets,options),
+        inspectPartialArchive:(input,budget,options)=>services.inspectPartial(input,budget,options),
         inspectFullArchive: function(input,budget,options){return services.inspectFull(input,budget,options);},
         inspectLegacyMigration:(query,options)=>createLegacyBackupReader(host||{},()=>disposed).migrate(query,true,services,options,true),
         migrateLegacyBackup:(query,confirmed,options)=>createLegacyBackupReader(host||{},()=>disposed).migrate(query,confirmed,services,options),

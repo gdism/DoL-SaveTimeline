@@ -377,3 +377,32 @@ test('multi-module selection rejects empty duplicates mixed legacy inputs invali
 test('re-signed v3 totals budgets modules source ordering and paths cannot lie about combined coverage',async()=>{const e=multiLogInspectionSetup(),r=await run(e,async function(){request.mods=null;request.runtimeLogs=await modulePackets();globalThis.built=await builder.build(request);const changes=[m=>m.runtimeLogs.totalEntries++,m=>m.runtimeLogs.totalBytes++,m=>m.runtimeLogs.budget.maxEntries=1,m=>m.runtimeLogs.budget.unknown=1,m=>delete m.runtimeLogs.budget.maxBytes,m=>m.runtimeLogs.entries.reverse(),m=>m.selection.runtimeLogs=['backup','backup'],m=>m.runtimeLogs.entries[0].scope='backup|foreign',m=>m.runtimeLogs.entries[0].descriptorPath='logs/rewind.json',m=>m.selection.historicalSettings=false,m=>m.packageVersion=2,m=>m.runtimeLog={state:'not-provided',path:null,descriptorPath:null}];const results=[];for(const change of changes)results.push(await inspector.inspect(await forge(async m=>change(m)),BB));return results;});assert.equal(r.length,12);assert.ok(r.every(x=>!x.ok&&!x.value));assert.ok(r.some(x=>x.code==='LOG_EXPORT_LIMIT'));});
 
 test('v3 late cancellation returns no partially verified module set',async()=>{const e=multiLogInspectionSetup(),r=await run(e,async function(){request.mods=null;request.runtimeLogs=await modulePackets();const built=await builder.build(request),ac=new host.AbortController(),read=inspector.inspect(built.value.bytes,BB,{signal:ac.signal});ac.abort();return await read;});assert.equal(r.code,'CANCELLED');assert.equal(r.value,undefined);assert.equal(r.details.partialResultReturned,false);});
+
+test('partial inspection verifies declared native files independently without recovery',async()=>{
+ const e=setup();Object.assign(e.context,{DecompressionStream});
+ e.run("host.DecompressionStream=DecompressionStream;host.StartConfig=StartConfig;text=codec.captureCurrent({historyDepth:'all'}).value.text;request.saves.forEach(s=>s.text=text);");
+ const built=await e.run('builder.build(request)');
+ const z=await JSZip.loadAsync(new Uint8Array(built.value.bytes));
+ const m=JSON.parse(await z.file('manifest.json').async('string'));
+ const damaged=m.entries.find(v=>v.kind==='slot-save');z.file(damaged.path,'bad');
+ const inspect=async compression=>{
+   e.context.archiveBytes=await z.generateAsync({type:'uint8array',compression});
+   return e.run('createFullArchiveInspector(host).inspectPartial(archiveBytes,{maxEntries:100,maxEntryBytes:1048576,maxArchiveBytes:4194304,maxMs:60000})');
+ };
+ for(const compression of ['STORE','DEFLATE']){
+   const r=await inspect(compression);
+   assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.saves.length,2,JSON.stringify(r.value.problems));
+   assert.equal(r.value.loadVerified,false);assert.equal(r.value.problems.some(v=>v.code==='HASH_MISMATCH'),true);
+ }
+ const implicit=m.entries.find(v=>v.kind==='implicit-save');
+ delete implicit.backupId;delete m.selection.saves.find(v=>v.kind==='implicit').backupId;
+ z.file('manifest.json',JSON.stringify(m));
+ assert.equal((await inspect('STORE')).value.saves.length,1);
+ const current=m.entries.find(v=>v.kind==='current-save');
+ m.entries.push({...current,entryId:webcrypto.randomUUID(),path:'ambiguous.save'});
+ z.file('manifest.json',JSON.stringify(m));
+ assert.equal((await inspect('STORE')).value.saves.length,0);
+ m.packageVersion=14;z.file('manifest.json',JSON.stringify(m));
+ assert.equal((await inspect('STORE')).ok,false);
+ assert.equal(e.effects.onLoad+e.effects.onSave,0);
+});
