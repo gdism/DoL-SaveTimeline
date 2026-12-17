@@ -285,3 +285,32 @@ test('changed target requires renewed consent and restart recovers comparison wi
  assert.equal(x.state.environmentReport.targetOnly.join(),'new');assert.ok(x.state.canApply);
  assert.ok(x.resumed.ok);assert.equal(x.reloaded.environmentReport.targetRevision,'after');assert.equal(x.calls.join(),'protect,prepare,inspect');
 });
+
+test('resumed operation cannot run with a foreign verified source or a cancelled read',async()=>{
+ for(const mode of ['foreign','cancel']){
+  const e=setup();
+  const x=await e.run(mode==='foreign'?async function(){
+   configured();await flow.prepare(policy);
+   const next=createCloneTransferFlow(host,api,()=>dead);
+   api.inspectMods=async()=>ok({revision:'same',entries:[]});
+   api.readCloneImportProtection=async id=>ok({operationId:id,protectionVerified:true,
+    verifiedArchives:{source:{contentVerified:true,sha256:'f'.repeat(64),manifest:{environment:{}}}}});
+   const resumed=await next.resume(workflow),retry=await next.apply();
+   return {resumed,retry,calls};
+  }:async function(){
+   configured();await flow.prepare(policy);
+   const next=createCloneTransferFlow(host,api,()=>dead);
+   api.inspectMods=async()=>ok({revision:'same',entries:[]});
+   api.readCloneImportProtection=async id=>{
+    next.cancel();
+    return ok({operationId:id,protectionVerified:true,
+     verifiedArchives:{source:{contentVerified:true,sha256:sourceHash,manifest:{environment:{}}}}});
+   };
+   const resumed=await next.resume(workflow),retry=await next.apply();
+   return {resumed,retry,calls};
+  });
+  assert.equal(x.resumed.code,mode==='foreign'?'CLONE_PARTICIPANT_UNVERIFIED':'CANCELLED');
+  assert.equal(x.retry.ok,false);
+  assert.equal(x.calls.join(),'protect,prepare,inspect');
+ }
+});
