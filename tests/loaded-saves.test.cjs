@@ -50,3 +50,28 @@ test('v2 inert session strings remain audited while revival markers in metadata 
 test('v2 transport uses confirmed defaults if optional working budget is omitted',async()=>{const e=editableFixture(),r=await run(e,async function(){await editableSource();delete budgets.workingSlotBudget;const snapshot=await service.snapshot(budgets);return {snapshot,verified:await service.verifySnapshot(snapshot.value.wire,budgets)};});assert.equal(r.snapshot.ok,true);assert.equal(r.verified.ok,true);assert.equal(r.verified.value.slotCount,1);});
 
 test('editable display titles are inert bounded text and cannot poison a complete library export',async()=>{const e=editableFixture(),r=await run(e,async function(){await editableSource();const row=workingRows.get(slotId),saved=await editable.save({slotId,recordSha256:row.recordSha256},'literal (revive:eval) title',budgets.workingSlotBudget),snapshot=await service.snapshot(budgets);return {saved,snapshot,verified:await service.verifySnapshot(snapshot.value.wire,budgets)};});assert.equal(r.saved.ok,true);assert.equal(r.snapshot.ok,true);assert.equal(r.verified.ok,true);});
+
+test('partial selection is rechecked and transported without publishing a session',async()=>{
+ const r=await run(setup(),async function(){
+   await init();
+   budgets.zipBudget.maxEntryBytes=1000000;budgets.zipBudget.maxArchiveBytes=1000000;
+   budgets.loadedSaveBudget.maxEntries=1;
+   api.inspectPartialArchive=async()=>ok({...source,currentSession:{wire:'never'}});
+   const q={confirmed:false,archiveSha256:source.sha256,entryIds:[source.saves[0].entryId]};
+   const denied=await service.importPartial(sourceBytes,q,budgets);
+   q.confirmed=true;
+   const first=await service.importPartial(sourceBytes,q,budgets),again=await service.importPartial(sourceBytes,q,budgets);
+   if(!first.ok)return {first};
+   const row=[...rows.values()][0];
+   const read=await service.read({loadedSaveId:row.loadedSaveId,recordSha256:row.recordSha256},budgets);
+   const snap=await service.snapshot(budgets);
+   if(!snap.ok)return {first,snap};
+   const verified=await service.verifySnapshot(snap.value.wire,budgets);
+   rows.clear();archiveRow=null;
+   const imported=await service.importSnapshot(snap.value.wire,{wireSha256:snap.value.wireSha256},budgets);
+   return {first,again,denied,read,verified,imported,count:rows.size};
+ });
+ assert.equal(r.first.ok,true,JSON.stringify(r));assert.equal(r.count,1,JSON.stringify(r.snap));
+ assert.equal(r.denied.ok,false);assert.equal(r.again.value.added,0);
+ assert.equal(r.read.value.partialSource,true);assert.equal(r.imported.ok,true);assert.equal(r.read.value.currentSession,null);assert.equal(r.verified.ok,true,JSON.stringify(r.verified));
+});

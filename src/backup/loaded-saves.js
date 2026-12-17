@@ -22,12 +22,54 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         return {budgets,b,slotBudget,check,nestedScope,nestedBudget};
     }
     function inspect(input,o,options){return api.inspectFullArchive(input,o.budgets.zipBudget,{signal:options?.signal,check:o.check,attachmentBudgets:o.budgets.attachmentBudgets,liveTimelineBudgets:o.budgets.liveTimelineBudgets,loadedLibraryBudgets:o.budgets,loadedArchiveContext:o.nestedScope||undefined});}
+    const partialFormat='ab2-partial-save-v1';
+    async function partialSource(input,o,options){
+        const leave=o.nestedScope?.enter(input.length);
+        try{
+            const source=value(await api.inspectPartialArchive(input,o.budgets.zipBudget,{signal:options?.signal,check:o.check}));
+            o.check();
+            return {sha256:source.sha256,byteCount:source.byteCount,saves:source.saves,partial:true};
+        }finally{leave?.();}
+    }
+    async function importPartial(input,selection,budgets,options){
+        if(busy)return failure('OPERATION_BUSY','import-partial');
+        busy=true;
+        let committed=false;
+        try{
+            const q=copy(selection),o=work(budgets,options);o.check();
+            if(q?.confirmed!==true||!sha(q.archiveSha256)||!Array.isArray(q.entryIds)||!q.entryIds.length||
+                q.entryIds.length>o.b.maxEntries||!q.entryIds.every(uuid)||new Set(q.entryIds).size!==q.entryIds.length)
+                issue('REQUEST_INVALID','Confirm an explicit set of verified save IDs');
+            if(Object.prototype.toString.call(input)!=='[object Uint8Array]'||input.length>o.b.maxBytes||input.length>o.budgets.zipBudget.maxArchiveBytes)
+                issue('LOADED_SAVE_BUDGET_EXCEEDED','Partial package exceeds budget');
+            const frozen=new Uint8Array(input),archive=await partialSource(frozen,o,options);
+            if(archive.sha256!==q.archiveSha256)issue('SOURCE_CHANGED','Previewed archive changed');
+            const wanted=new Set(q.entryIds);
+            archive.saves=archive.saves.filter(s=>wanted.has(s.entryId));
+            if(archive.saves.length!==wanted.size)issue('LOADED_SAVE_INVALID','Selected save unavailable');
+            const {rows}=await entries(archive,o),ids=rows.map(row=>row.loadedSaveId);
+            const record={format:'ab2-loaded-archive-v1',archiveSha256:archive.sha256,byteCount:frozen.length,bytes:frozen};
+            o.check();
+            const saved=await storage().importBundle(record,rows,options?.signal,o.check);
+            committed=saved.archiveAdded||saved.addedIds.length>0;o.check();
+            const actual=await storage().readBundle(archive.sha256,ids,options?.signal,o.check);
+            if(actual?.archive?.format!==record.format||actual.archive.archiveSha256!==archive.sha256||
+                actual.archive.byteCount!==frozen.length||!(actual.archive.bytes instanceof Uint8Array)||
+                await bytes.sha256(actual.archive.bytes)!==archive.sha256||!sameRows(rows,actual.entries))
+                issue('LOADED_SAVE_READBACK_FAILED','Partial readback differs');
+            o.check();
+            return ok({archiveSha256:archive.sha256,loadedSaveIds:ids,added:saved.addedIds.length,
+                partial:true,stateApplied:false,nativeSlotsWritten:false,settingsApplied:false,fullClone:false});
+        }catch(e){return failure(committed?'RECOVERY_PENDING':typeof e.code==='string'?e.code:'LOADED_SAVE_IMPORT_FAILED',
+            'import-partial',{reason:e.message,committed,stateApplied:false});}finally{busy=false;}
+    }
+    function sameRows(a,b){return Array.isArray(b)&&data.stringify(a)===data.stringify(b);}
     async function entries(archive,o){
         const rows=[];let total=archive.byteCount;
         if(archive.saves.length>o.b.maxEntries)issue('LOADED_SAVE_BUDGET_EXCEEDED','Declared save count exceeds budget');
         for(const s of archive.saves){
             o.check();if(!uuid(s.entryId)||!sha(s.sha256))issue('LOADED_SAVE_INVALID','Verified native entry identity missing');
-            const body={format:'ab2-loaded-save-v1',loadedSaveId:archive.sha256+':'+s.entryId,archiveSha256:archive.sha256,entryId:s.entryId,nativeSha256:s.sha256,
+            const body={format:archive.partial?partialFormat:'ab2-loaded-save-v1',loadedSaveId:archive.sha256+':'+s.entryId,archiveSha256:archive.sha256,entryId:s.entryId,nativeSha256:s.sha256,
                 kind:s.kind,slotRef:s.slotRef||null,backupId:s.backupId||null,sourceRevision:s.sourceRevision||null,nativeBytes:bytes.bytes(s.text).length};
             const row={...copy(body),recordSha256:await bytes.sha256(bytes.bytes(data.stringify(body)))};o.check();
             total+=bytes.bytes(data.stringify(row)).length;if(total>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','Source archive and metadata exceed storage budget');rows.push(row);
@@ -40,8 +82,9 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         if(!bundle?.entry||!bundle?.archive)issue('LOADED_SAVE_MISSING','Loaded-save entry or source archive unavailable');
         const a=bundle.archive,e=bundle.entry;
         if(a.format!=='ab2-loaded-archive-v1'||!sha(a.archiveSha256)||!(a.bytes instanceof Uint8Array)||a.byteCount!==a.bytes.length||a.byteCount>o.b.maxBytes)issue('LOADED_SAVE_INVALID','Unknown or oversized source archive');
-        const archive=value(await inspect(a.bytes.slice(),o,options));o.check();
-        if(archive.sha256!==a.archiveSha256||!archive.confirmedCollection?.contentBindingsVerified||!archive.compatibility.gameVersion||!archive.compatibility.engineVersion)issue('LOADED_SAVE_INVALID','Loaded source archive binding or compatibility differs');
+        const archive=e.format===partialFormat?await partialSource(a.bytes.slice(),o,options):value(await inspect(a.bytes.slice(),o,options));o.check();
+        if(archive.sha256!==a.archiveSha256||(!archive.partial&&(!archive.confirmedCollection?.contentBindingsVerified||!archive.compatibility.gameVersion||!archive.compatibility.engineVersion)))issue('LOADED_SAVE_INVALID','Loaded source archive binding or compatibility differs');
+        if(archive.partial)archive.saves=archive.saves.filter(s=>s.entryId===e.entryId);
         const expected=(await entries(archive,o)).rows.find(r=>r.loadedSaveId===e.loadedSaveId);o.check();
         if(!expected||data.stringify(expected)!==data.stringify(e))issue('LOADED_SAVE_INVALID','Stored entry differs from original source mapping');
         const save=archive.saves.find(s=>s.entryId===e.entryId);return {archive,save,entry:expected};
@@ -68,7 +111,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         const selected=exact(selection,['loadedSaveId','recordSha256']);if(!id(selected.loadedSaveId)||!sha(selected.recordSha256))issue('REQUEST_INVALID','Exact loaded-save identity and observed record digest required');
         const o=work(input,options);o.check();const bundle=await storage().read(selected.loadedSaveId,options?.signal,o.check);o.check();
         if(bundle?.entry?.recordSha256!==selected.recordSha256)issue('TARGET_CHANGED','Selected loaded save changed');const verified=await verify(bundle,o,options);o.check();
-        return ok({entry:copy(verified.entry),text:verified.save.text,archiveSha256:verified.archive.sha256,nativeSha256:verified.entry.nativeSha256,sourceArchiveVerified:true,sourceAttachmentsRetained:true,currentSession:verified.save.kind==='current'&&verified.archive.currentSession?{...verified.archive.currentSession}:null,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
+        return ok({entry:copy(verified.entry),text:verified.save.text,archiveSha256:verified.archive.sha256,nativeSha256:verified.entry.nativeSha256,sourceArchiveVerified:true,partialSource:!!verified.archive.partial,sourceAttachmentsRetained:!verified.archive.partial,currentSession:verified.save.kind==='current'&&verified.archive.currentSession?{...verified.archive.currentSession}:null,nativeSlotsWritten:false,stateApplied:false,fullClone:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_READ_FAILED','read-loaded-save',{reason:e.message,persistentDataWritten:false,stateApplied:false,fullClone:false});}}
     async function list(query,input,options){try{
         const q=exact(query,['after','limit']);if(q.after!==null&&!id(q.after)||!Number.isSafeInteger(q.limit)||q.limit<1||q.limit>50)issue('REQUEST_INVALID','Explicit loaded-save cursor and page size 1..50 required');
@@ -85,6 +128,15 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         for(const a of set.archives){
             o.check();if(!a||Object.keys(a).length!==4||a.format!=='ab2-loaded-archive-v1'||!sha(a.archiveSha256)||known.has(a.archiveSha256)||!(a.bytes instanceof Uint8Array)||a.byteCount!==a.bytes.length)issue('LOADED_LIBRARY_INVALID','Unknown or duplicate loaded source archive');
             known.add(a.archiveSha256);total+=a.bytes.length;if(total>o.b.maxBytes)issue('LOADED_SAVE_BUDGET_EXCEEDED','Whole loaded library source bytes exceeded');
+            const partialRows=set.entries.filter(e=>e?.archiveSha256===a.archiveSha256&&e.format===partialFormat);
+            if(partialRows.length){
+                const archive=await partialSource(a.bytes,o,options);
+                if(archive.sha256!==a.archiveSha256)issue('LOADED_LIBRARY_INVALID','Partial archive hash differs');
+                const selected=new Set(partialRows.map(e=>e.entryId));
+                archive.saves=archive.saves.filter(v=>selected.has(v.entryId));
+                expected.push(...(await entries(archive,o)).rows);
+                continue;
+            }
             const archive=value(await inspect(a.bytes,o,options));o.check();if(archive.sha256!==a.archiveSha256||archive.byteCount!==a.bytes.length||!archive.confirmedCollection?.contentBindingsVerified||!archive.compatibility.gameVersion||!archive.compatibility.engineVersion)issue('LOADED_LIBRARY_INVALID','Whole loaded library source proof or compatibility differs');
             const part=await entries(archive,o);expected.push(...part.rows);if(expected.length>o.b.maxEntries)issue('LOADED_SAVE_BUDGET_EXCEEDED','Whole loaded library entry count exceeded');
         }
@@ -157,5 +209,5 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
             return failure(typeof e.code==='string'?e.code:'LOADED_SAVE_PREPARE_FAILED','prepare-loaded-save-restore',{reason:e.message,operationId,preparationReleased:released?.ok===true,releaseCode:released?.ok?null:released?.code||null,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});
         }
     }
-    return Object.freeze({importAll,read,list,prepareRestore,snapshot,verifySnapshot,importSnapshot,presence});
+    return Object.freeze({importPartial,importAll,read,list,prepareRestore,snapshot,verifySnapshot,importSnapshot,presence});
 }

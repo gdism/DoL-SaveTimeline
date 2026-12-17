@@ -11,5 +11,5 @@ function createLoadedArchiveValidationScope(host,input,existing){
     loadedArchiveValidationScopes.add(scope);return scope;
 }
 function createLoadedLibraryArchiveVerifier(host){
-    return createLoadedSaves(host,{inspectFullArchive:(input,budget,options)=>createFullArchiveInspector(host).inspect(input,budget,options)},()=>false);
+    return createLoadedSaves(host,{inspectPartialArchive:(input,budget,options)=>createFullArchiveInspector(host).inspectPartial(input,budget,options),inspectFullArchive:(input,budget,options)=>createFullArchiveInspector(host).inspect(input,budget,options)},()=>false);
 }
