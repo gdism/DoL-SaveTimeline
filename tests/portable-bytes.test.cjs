@@ -14,3 +14,14 @@ test('provider failure remains observable',async()=>{
  const bytes=tools({crypto:{subtle:{digest:async()=>{throw Error('failed provider');}}}});
  await assert.rejects(bytes.sha256(new Uint8Array()),/failed provider/);
 });
+
+test('host uses secure random bytes only when randomUUID is absent',()=>{
+ const src=require('node:fs').readFileSync(require.resolve('../src/shared/host.js'),'utf8');
+ const win={crypto:crypto.webcrypto},host=Function('window',src+';return resolveGameHost()')(win);
+ assert.equal(host.crypto,crypto.webcrypto);
+ win.crypto={getRandomValues(bytes){bytes.fill(255);}};
+ assert.equal(host.crypto.randomUUID(),'ffffffff-ffff-4fff-bfff-ffffffffffff');
+ win.crypto={};assert.equal(host.crypto.randomUUID,undefined);
+ win.crypto={getRandomValues(){throw Error('denied');}};
+ assert.throws(()=>host.crypto.randomUUID(),/denied/);
+});

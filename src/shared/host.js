@@ -15,7 +15,22 @@ function resolveGameHost() {
         get StartConfig() { return typeof StartConfig === 'undefined' ? undefined : StartConfig; },
         get JSON() { return JSON; },
         get structuredClone() { return window.structuredClone && window.structuredClone.bind(window); },
-        get crypto() { return window.crypto; },
+        get crypto() {
+            const provider=window.crypto;
+            if(typeof provider?.randomUUID==='function'||typeof provider?.getRandomValues!=='function')return provider;
+            // In insecure contexts getRandomValues may be available without randomUUID.
+            return {
+                get subtle(){return provider.subtle;},
+                randomUUID(){
+                    const bytes=new Uint8Array(16);
+                    provider.getRandomValues(bytes);
+                    bytes[6]=(bytes[6]&15)|64;
+                    bytes[8]=(bytes[8]&63)|128;
+                    const hex=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
+                    return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+                }
+            };
+        },
         get performance() { return window.performance; },
         get TextEncoder() { return window.TextEncoder; },
         get indexedDB() { return window.indexedDB; },
