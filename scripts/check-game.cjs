@@ -1158,6 +1158,16 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             q.independentCRCAllEntriesAndInnerArchivesVerified=true;q.packageVersion=m.packageVersion;q.normalSaveCount=m.entries.filter(e=>['current-save','slot-save','implicit-save'].includes(e.kind)).length;q.originalNormalRecords=m.implicitRecords?.entries.length||0;q.physicalRows=m.storedAttachmentSnapshot.sidecarRows;q.physicalCounts=m.confirmedCollection.collection.physicalAttachments.counts;if(report.physicalCloneUI){q.artifact='combined/downloads-player-full/'+q.filename;}else{fs.writeFileSync(path.join(folder,'player-full-container.zip'),disk,{flag:'wx'});q.artifact='combined/player-full-container.zip';}save();
         }
         if(process.argv.includes('--full-physical-collection')&&profile==='combined'){const exercise=require('../tests/browser-full-physical-collection.cjs');report.fullPhysicalCollection=await observedProbe(client,'('+exercise.toString()+')('+JSON.stringify({longHistory:process.argv.includes('--long-physical-source')})+')',report,'fullPhysicalCollection',900);const p=report.fullPhysicalCollection;if(p.status!=='passed')throw Error('Full physical collection failed');if(!Number.isSafeInteger(p.sourceBase64Chars)||p.sourceBase64Chars<1||p.sourceBase64Chars>180000000)throw Error('Bounded full physical wire length required');const chunks=[];for(let at=0;at<p.sourceBase64Chars;at+=120000)chunks.push(await client.evaluate('window.__ab2FullPhysicalPrivate.slice('+at+','+(at+120000)+')'));const disk=Buffer.from(chunks.join(''),'base64');if(digest(disk)!==p.sourceSha256)throw Error('Full physical source identity differs');const Parser=require('../tests/jszip-fixture.cjs'),zip=await Parser.loadAsync(disk,{checkCRC32:true}),m=JSON.parse(await zip.file('manifest.json').async('string'));for(const e of m.entries){const bytes=await zip.file(e.path).async('nodebuffer');if(bytes.length!==e.bytes||digest(bytes)!==e.sha256)throw Error('Independent full physical entry differs');}fs.writeFileSync(path.join(folder,'physical-full-content.zip'),disk,{flag:'wx'});await client.evaluate('delete window.__ab2FullPhysicalPrivate');p.independentCRCAndAllEntryHashes=true;p.artifact={path:profile+'/physical-full-content.zip',bytes:disk.length,sha256:digest(disk)};save();}
+        if(process.argv.includes('--limited-host')&&profile==='backup-only'){
+            const probe=require('../tests/browser-limited-host.cjs');
+            const opened=await client.send('Runtime.evaluate',{expression:"!!(window.__ab2Peer=window.open('about:blank','_blank'))",userGesture:true,returnByValue:true});
+            if(!opened.result.value)throw Error('Second tab unavailable');
+            try{
+                report.limitedHost=await observedProbe(client,'('+probe.toString()+')()',report,'limitedHost',120);
+                if(report.limitedHost.status!=='passed')throw Error('Limited host probe failed');
+            }finally{await client.evaluate('window.__ab2Peer.close();delete window.__ab2Peer');}
+            save();
+        }
         if(process.argv.includes('--advanced-selection')&&profile==='combined'){
             const probe=require('../tests/browser-advanced-selection.cjs');
             report.advancedSelection=await observedProbe(client,'('+probe.toString()+')()',report,'advancedSelection',300);
