@@ -95,8 +95,12 @@ function createCloneImportParameterForm(host, parent, exportMode = false) {
         if (!Number.isSafeInteger(value) || value < 1 || value > f.max) throw Object.assign(Error('请填写范围内的预算：' + f.title), { code: 'REQUEST_INVALID' });
         return value;
     }
-    function read() {
-        try { const result = {}; for (const f of fields) { if(f.optional&&!optional.some(v=>v.n.value.trim()!==''))continue; let o = result; for (const key of f.path.slice(0, -1)) o = o[key] || (o[key] = {}); o[f.path.at(-1)] = number(f); } return ok({ configuration: result }); }
+    function read(partialMode) {
+        try { const result = {}; for (const f of fields) {
+            if(['preview','receive'].includes(partialMode)&&f.path[0]!=='maxFileBytes'&&
+                !(f.path[0]==='budgets'&&f.path[1]==='zipBudget')&&
+                !(partialMode==='receive'&&(f.path[0]==='loadedArchiveBudget'||f.path[1]==='loadedSaveBudget')))continue;
+             if(f.optional&&!optional.some(v=>v.n.value.trim()!==''))continue; let o = result; for (const key of f.path.slice(0, -1)) o = o[key] || (o[key] = {}); o[f.path.at(-1)] = number(f); } return ok({ configuration: result }); }
         catch (e) { return failure(e.code || 'REQUEST_INVALID', 'clone-import-parameters', { reason: e.message }); }
     }
     return { read, fileLimit: () => number(fileLimit), setDisabled(value) { for (const f of fields) f.n.disabled = value; }, dispose() { root.remove(); } };
@@ -115,6 +119,67 @@ function installCloneImportUI(host, api, parent) {
     const panel = el('div', undefined, root); panel.id = 'ab2-import-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
     el('p', '先选择来源包并校验、保存目标完整保护；确认后才接收来源内容和恢复当前进度。存档进入独立“已载入存档”库，原生槽位不覆盖，mod不自动安装。', panel);
     const file = el('input', undefined, el('label', '选择全量ZIP', panel)); file.type = 'file'; file.accept = '.zip,application/zip'; file.id = 'ab2-import-file';
+    let partialController=null,partialSelection=null,partialRows=null;
+    const partialPreview=button('仅导入可用存档（先检查）',panel,'partial-preview',()=>partial(false));
+    const partialMessage=el('p','',panel);
+    partialMessage.id='ab2-import-partial-result';
+    const partialCommit=button('确认将勾选项加入已载入存档',panel,'partial-confirm',()=>partial(true));
+    function clearPartial(){
+        partialSelection=null;partialRows?.remove();partialRows=null;
+        partialMessage.textContent='';partialCommit.hidden=true;partialCommit.disabled=true;
+    }
+    clearPartial();
+    function partial(commit){
+        if(busy||disposed||flow.inspect().operationId||!flow.inspect().selection)return;
+        const selected=file.files?.[0],p=parameters.read(commit?'receive':'preview');
+        if(!p.ok){localError=describe(p);render();return;}
+        const config=p.value.configuration;
+        const ids=partialSelection?.boxes.filter(b=>b.checked).map(b=>b.value);
+        if(!selected||commit&&!ids?.length)return;
+        if(!commit)clearPartial();
+        const controller=partialController=new host.AbortController();
+        void perform(async()=>{
+            try{
+                if(commit){
+                    const defaults=api.createCloneTransfer();
+                    try{
+                        const ready=defaults.configure({budgets:{},executionBudget:{}});
+                        if(!ready.ok)return ready;
+                        config.budgets={...defaults.inspect().admissionBudgets.budgets,...config.budgets};
+                    }finally{defaults.dispose();}
+                }
+                if(selected.size>config.maxFileBytes)return failure('REQUEST_INVALID','partial-file');
+                const bytes=new Uint8Array(await selected.arrayBuffer());
+                if(disposed||controller.signal.aborted||selected!==file.files?.[0]||bytes.length!==selected.size)
+                    return failure('CANCELLED','partial-file');
+                const options={signal:controller.signal,loadedArchiveBudget:config.loadedArchiveBudget};
+                if(commit){
+                    const result=await api.importPartialSaves(bytes,{confirmed:true,archiveSha256:partialSelection.sha,entryIds:ids},config.budgets,options);
+                    if(result.ok&&!disposed){
+                        clearPartial();
+                        partialMessage.textContent='已核验 '+ids.length+' 份，新增 '+result.value.added+' 份。请在已载入存档中另行读档。当前进度和设置未改变。';
+                    }
+                    return result;
+                }
+                const result=await api.inspectPartialArchive(bytes,config.budgets.zipBudget,options);
+                if(!result.ok||disposed||controller.signal.aborted)return result;
+                const v=result.value;
+                partialMessage.textContent='可接收 '+v.saves.length+' 份，问题 '+v.problems.length+' 项，清单缺项 '+v.missingItems.length+' 项。未验证实际加载。原包将一并保存，不恢复设置或当前进度。';
+                partialRows=el('div',undefined,panel);
+                for(const item of [...v.problems,...v.missingItems].slice(0,50))
+                    el('p',String(item?.path||item?.ref||'未识别条目')+' '+String(item?.code||'未知问题'),partialRows);
+                const boxes=[];
+                partialSelection={sha:v.sha256,boxes};
+                for(const item of v.saves){
+                    const label=item.kind==='slot'?'槽位 '+item.slotRef.backend+' '+item.slotRef.id:item.kind==='implicit'?'隐式备份 '+item.backupId:'当前进度副本';
+                    const box=el('input',undefined,el('label',label+' ',partialRows));
+                    box.type='checkbox';box.value=item.entryId;boxes.push(box);
+                }
+                partialCommit.hidden=!boxes.length;
+                return result;
+            }finally{partialController=null;}
+        });
+    }
     const preview = button('只读预览 ZIP', panel, 'preview', () => {
         if (preview.disabled || busy || disposed) return;
         previewText.textContent = '';
@@ -153,7 +218,7 @@ function installCloneImportUI(host, api, parent) {
     const ack = el('input', undefined, el('label', '我已核对来源，确认接收内容并恢复当前进度及配置', panel)); ack.id = 'ab2-import-confirm'; ack.type = 'checkbox';
     const apply = button('确认导入并恢复', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
     const inventoryView = installCloneTargetInventoryUI(host,panel,api,flow,perform,()=>{ack.checked=false;localError=null;render();},'ab2-import');
-    const cancel = button('请求取消', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); if (reader.inspect().reading) reader.cancel(); else flow.cancel(); render(); });
+    const cancel = button('请求取消', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); if(partialController){partialController.abort();clearPartial();}else if(partialSelection)clearPartial();else if (reader.inspect().reading) reader.cancel(); else flow.cancel(); render(); });
     button('关闭', panel, 'close', hide);
     const identity = el('p', undefined, panel); identity.id = 'ab2-import-identity';
     const scope = el('p', undefined, panel); scope.id = 'ab2-import-scope';
@@ -165,7 +230,7 @@ function installCloneImportUI(host, api, parent) {
         return text + (Array.isArray(missing) && missing.length ? '；缺件：' + missing.slice(0, 50).map(v =>
             [v?.name, v?.ref, v?.kind, v?.code].filter(x => typeof x === 'string').join(' / ')).join('；') + (missing.length > 50 ? '；其余见保留的完整操作结果' : '') : '');
     }
-    function hide() { previewText.textContent = ''; ack.checked = false; inventoryView.cancel(); if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+    function hide() { if(partialController){partialController.abort();clearPartial();return;}clearPartial(); previewText.textContent = ''; ack.checked = false; inventoryView.cancel(); if (busy || flow.inspect().active) { flow.cancel(); render(); return; } reader.cancel(); if (!flow.inspect().operationId) file.value = ''; panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
     async function perform(fn) { if (disposed || busy) return; busy = true; localError = null; ack.checked = false; render(); try { const r = await fn(); if (!r?.ok) localError = describe(r); } catch (e) { localError = '结果未确认：' + String(e?.message || e); } finally { busy = false; render(); } }
     function render() {
         if (disposed || !flow || !reader) return;
@@ -181,6 +246,10 @@ function installCloneImportUI(host, api, parent) {
             ' 项。导入阶段保留目标额外记录；后续分项操作结果见下方。只应用已实现模块参数；各参与者分别核验，不保证全局同一冻结时点。' +
             describeClonePhysicalAttachmentCoverage(coverage.physicalAttachmentCoverage) + coverage.sourceSessionLogRejectionCounters.map(v => ' ' + v.module + ' 来源未记录日志详情计数：' + (v.rejectedEvents === null ? '未提供' : v.rejectedEvents) + '。').join('') : '';
         file.disabled = active || !!s.operationId; extras.disabled = active || !!s.operationId; collision.disabled = active || !!s.operationId; parameters?.setDisabled(active || !!s.operationId);
+        if(s.operationId||!s.selection)clearPartial();
+        partialPreview.disabled=active||!!s.operationId||!s.selection;
+        partialCommit.disabled=active||!partialSelection?.boxes.some(b=>b.checked);
+        if(partialSelection)for(const box of partialSelection.boxes)box.disabled=active;
         preview.disabled = active || !!s.operationId || !s.selection;
         if (!s.selection || s.operationId) previewText.textContent = '';
         prepare.disabled = active || !!s.operationId || !s.selection || extras.value !== 'keep' || !collision.checked;
@@ -196,9 +265,10 @@ function installCloneImportUI(host, api, parent) {
         else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；核对处理预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
     }
     reader = createCloneFileReader(host, flow, () => parameters?.fileLimit() ?? cloneTransferDefaults().maxFileBytes, render); unsubscribe = flow.subscribe(render);
-    listen(file, 'change', () => { previewText.textContent = ''; ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
+    listen(panel,'change',e=>{if(partialSelection?.boxes.includes(e.target))render();});
+    listen(file, 'change', () => { partialController?.abort();clearPartial();previewText.textContent = ''; ack.checked = false; localError = null; void reader.select(file.files?.[0] || null); });
     for (const n of [extras, collision, ack]) listen(n, 'change', () => { if (n !== ack) ack.checked = false; render(); });
     listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
     render();
-    return { open, dispose() { if (disposed) return; disposed = true; unsubscribe(); inventoryView.dispose(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { open, dispose() { if (disposed) return; disposed = true; partialController?.abort(); unsubscribe(); inventoryView.dispose(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }

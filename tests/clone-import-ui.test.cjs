@@ -77,3 +77,19 @@ test('file import inventory clears application consent and its cancel button abo
  const e=fixture();await e.selected();e.configure();e.by('prepare').click();await e.settled();e.by('confirm').checked=true;e.by('confirm').dispatch('change');assert.equal(e.by('apply').disabled,false);
  let release;e.control.inventoryWait=new Promise(r=>release=r);e.by('inventory-read').click();assert.equal(e.by('confirm').checked,false);assert.equal(e.by('apply').disabled,true);assert.equal(e.by('inventory').dataset.phase,'reading');e.by('cancel').click();assert.equal(e.control.inventorySignal.aborted,true);release();await e.settled();assert.deepEqual(e.calls,['protect','prepare','inventory']);assert.ok(e.by('panel').dataset.operationId);assert.equal(e.by('apply').disabled,true);assert.notEqual(e.by('inventory').dataset.phase,'complete');
 });
+
+test('partial review requires a separate checkbox and confirmation without clone execution',async()=>{
+ const f=fixture();await f.selected();
+ f.run(`api.inspectPartialArchive=async()=>ok({sha256:'a'.repeat(64),problems:[],missingItems:[],saves:[{entryId:id,kind:'current'}]});
+ api.importPartialSaves=async(bytes,q)=>{calls.push(q.entryIds[0]);return ok({added:1});};`);
+ f.fields().find(n=>n.dataset.cloneBudget==='executionBudget.maxSteps').value='';
+ f.by('partial-preview').click();await f.settled();
+ f.by('cancel').click();assert.equal(f.by('partial-confirm').hidden,true);
+ f.by('partial-preview').click();await f.settled();
+ assert.equal(f.by('partial-confirm').disabled,true);
+ const box=f.doc.all().find(n=>n.value==='11111111-1111-4111-8111-111111111111');
+ assert.ok(box,f.by('message').textContent);box.checked=true;
+ f.by('panel').dispatch('change',{target:box});
+ f.by('partial-confirm').click();await f.settled();
+ assert.deepEqual(f.calls,[box.value]);assert.equal(f.by('partial-confirm').hidden,true);
+});
