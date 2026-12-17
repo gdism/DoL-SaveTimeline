@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),{engine,run}=require('./engine.cjs'),{webcrypto}=require('node:crypto');
-function setup(){const e=engine();Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestAbortController:AbortController,testBtoa:v=>Buffer.from(v,'binary').toString('base64'),testAtob:v=>Buffer.from(v,'base64').toString('binary')});for(const f of ['src/shared/bytes.js','src/backup/loaded-archive-scope.js','src/backup/loaded-saves.js'])e.run(fs.readFileSync(f,'utf8'));e.run(`
+function setup(){const e=engine();Object.assign(e.context,{testCrypto:webcrypto,TestTextEncoder:TextEncoder,TestAbortController:AbortController,testBtoa:v=>Buffer.from(v,'binary').toString('base64'),testAtob:v=>Buffer.from(v,'base64').toString('binary')});for(const f of ['src/shared/bytes.js','src/shared/known-database.js','src/backup/loaded-archive-scope.js','src/backup/loaded-saves.js'])e.run(fs.readFileSync(f,'utf8'));e.run(`
  Object.assign(host,{crypto:testCrypto,btoa:testBtoa,atob:testAtob,TextEncoder:TestTextEncoder,AbortController:TestAbortController,StartConfig:{version:'0.5.12.13'},engineVersion:'2.36.1+34',document:{},Engine:{isIdle:()=>!fault.playing}});
  var fault={},dead=false,writes=0,archiveRow=null,rows=new Map(),sourceBytes=new Uint8Array([1,2,3]),source,op=host.crypto.randomUUID(),seenBudgets=[],turn=()=>new Promise(r=>setTimeout(r,0));
  var clone=v=>v==null?v:dataTools.parse(dataTools.stringify(v)),archiveCopy=a=>a?{...a,bytes:a.bytes.slice()}:null;
@@ -74,4 +74,29 @@ test('partial selection is rechecked and transported without publishing a sessio
  assert.equal(r.first.ok,true,JSON.stringify(r));assert.equal(r.count,1,JSON.stringify(r.snap));
  assert.equal(r.denied.ok,false);assert.equal(r.again.value.added,0);
  assert.equal(r.read.value.partialSource,true);assert.equal(r.imported.ok,true);assert.equal(r.read.value.currentSession,null);assert.equal(r.verified.ok,true,JSON.stringify(r.verified));
+});
+
+test('no databases(): known-name probes abort creation, distinguish denied and close existing DB',async()=>{
+ for(const mode of ['empty','slots','denied','blocked','upgrade']){
+  const e=setup();e.context.mode=mode;
+  const out=await run(e,async function(){
+   const names=[];let aborted=0,closed=0;
+   host.indexedDB={open(name){
+    names.push(name);const q={transaction:{abort(){aborted++;}},result:{close(){closed++;}}};
+    Promise.resolve().then(()=>{
+     if(mode==='blocked')q.onblocked();
+     if(mode==='slots'&&name.endsWith('Slots')||mode==='blocked')return q.onsuccess();
+     if(mode!=='denied')q.onupgradeneeded({oldVersion:mode==='upgrade'?1:0});
+     q.error={name:mode==='denied'?'SecurityError':'AbortError'};q.onerror({preventDefault(){}});
+    });return q;
+   }};
+   const result=await service.presence();return {result,aborted,closed,names};
+  });
+  if(['denied','blocked','upgrade'].includes(mode))assert.equal(out.result.ok,false);
+  else{
+   assert.equal(out.result.value.exists,mode==='slots');assert.equal(out.aborted,mode==='slots'?1:2);
+   assert.equal(out.names.join(),'AutoBackup2.LoadedSaves,AutoBackup2.LoadedSlots');
+  }
+  assert.equal(out.closed,Number(['slots','blocked'].includes(mode)));
+ }
 });

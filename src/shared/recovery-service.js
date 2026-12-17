@@ -65,9 +65,10 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
     async function pending(){
         if(providedRepository)return repo().pending?repo().pending(host.Config?.saves?.id):ok({pending:[],payloadRead:false});
         try{
-            if(typeof host.indexedDB?.databases!=='function')return failure('ENGINE_UNSUPPORTED','inspect-pending-recovery',{reason:'Known recovery databases cannot be inspected'});
-            const existing=await host.indexedDB.databases(),pending=[];
-            for(const name of ['backup','rewind'])if(existing.some(db=>db.name===(name==='backup'?'AutoBackup2.BackupRecovery':'AutoBackup2.RewindRecovery'))){
+            const existing=typeof host.indexedDB?.databases==='function'?await host.indexedDB.databases():undefined,pending=[];
+            for(const name of ['backup','rewind']){
+                const dbName=name==='backup'?'AutoBackup2.BackupRecovery':'AutoBackup2.RewindRecovery';
+                if(!(existing===undefined?await probeKnownDatabase(host,dbName):existing.some(db=>db.name===dbName)))continue;
                 const repository=name===moduleName?repo():createRecoveryRepository(host,createRecoveryStore(host,name),snapshotCodec,name),result=await repository.pending(host.Config?.saves?.id);
                 if(!result.ok)return result;pending.push(...result.value.pending);
             }

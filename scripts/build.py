@@ -16,6 +16,7 @@ COMMON = [
     "src/shared/session-snapshot.js",
     "src/shared/operation-coordinator.js",
     "src/shared/bytes.js",
+    "src/shared/known-database.js",
     "src/shared/history-parameters.js",
     "src/shared/historical-settings.js",
     "src/shared/timeline-read-budgets.js", "src/rewind/moment-delta.js", "src/rewind/replay-context.js", "src/rewind/timeline-schema.js", "src/rewind/timeline-repository.js", "src/rewind/frozen-timeline.js", "src/rewind/timeline-compression.js", "src/rewind/normal-chain-binding.js", "src/rewind/timeline-attachment.js", "src/shared/portable-timeline.js", "src/shared/live-timeline.js", "src/rewind/attachment-store.js", "src/rewind/attachment-persistence.js",

@@ -146,7 +146,7 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
         return {archives:set.archives,entries:canonical,totalBytes:total};
     }
     async function encodeArchive(a,o){const chunks=[];for(let n=0;n<a.bytes.length;n+=32768){o.check();chunks.push(String.fromCharCode(...a.bytes.subarray(n,n+32768)));if(host.setTimeout&&n%262144===0)await new Promise(r=>host.setTimeout(r,0));}o.check();return {archiveSha256:a.archiveSha256,byteCount:a.byteCount,base64:host.btoa(chunks.join(''))};}
-    async function editablePresence(o){if(providedEditable){const result=await providedEditable.presence();o.check();return result;}if(providedStore)return false;if(typeof host.indexedDB?.databases!=='function')issue('ENGINE_UNSUPPORTED','Editable library presence cannot be determined');const rows=await host.indexedDB.databases();o.check();return rows.some(r=>r.name==='AutoBackup2.LoadedSlots');}
+    async function editablePresence(o){if(providedEditable){const result=await providedEditable.presence();o.check();return result;}if(providedStore)return false;if(typeof host.indexedDB?.databases!=='function'){const present=await probeKnownDatabase(host,'AutoBackup2.LoadedSlots');o.check();return present;}const rows=await host.indexedDB.databases();o.check();return rows.some(r=>r.name==='AutoBackup2.LoadedSlots');}
     const editable=()=>providedEditable?.service||createLoadedSlots(host,api,isDisposed);
     async function snapshot(input,options){try{
         const o=work(input,options);o.check();const hasSlots=await editablePresence(o);const slots=hasSlots?await editable().snapshot(o.slotBudget,options):null,slotsFrozenAt=slots===null?null:new Date().toISOString();const limit=wireLimit(o),set=await storage().snapshot(o.b,options?.signal,o.check),snapshotFrozenAt=new Date().toISOString();o.check();const checked=await validateSet(set,o,options),archives=[];
@@ -191,7 +191,12 @@ function createLoadedSaves(host,api,isDisposed,providedStore,providedEditable){
     async function presence(options){try{
         const document=host.document,environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);
         const check=()=>{if(isDisposed())issue('MODULE_DISPOSED','Loaded presence owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Loaded presence cancelled');if(document!==host.document||data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion])!==environment)issue('ENVIRONMENT_MISMATCH','Loaded presence environment changed');};check();
-        if(typeof host.indexedDB?.databases!=='function')issue('ENGINE_UNSUPPORTED','Read-only loaded-library presence capability unavailable');const databases=await host.indexedDB.databases();check();
+        if(typeof host.indexedDB?.databases!=='function'){
+            const saves=await probeKnownDatabase(host,'AutoBackup2.LoadedSaves');check();
+            const slots=await probeKnownDatabase(host,'AutoBackup2.LoadedSlots');check();
+            return ok({exists:saves||slots,metadataOnly:true,databaseOpened:saves||slots,persistentDataWritten:false,stateApplied:false});
+        }
+        const databases=await host.indexedDB.databases();check();
         if(!Array.isArray(databases))issue('ENGINE_UNSUPPORTED','Unknown database presence result');return ok({exists:databases.some(v=>v.name==='AutoBackup2.LoadedSaves'||v.name==='AutoBackup2.LoadedSlots'),metadataOnly:true,databaseOpened:false,persistentDataWritten:false,stateApplied:false});
     }catch(e){return failure(typeof e.code==='string'?e.code:'LOADED_LIBRARY_PRESENCE_FAILED','inspect-loaded-library-presence',{reason:e.message,persistentDataWritten:false,stateApplied:false});}}
     async function prepareRestore(selection,input,options){
