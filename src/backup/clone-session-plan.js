@@ -7,3 +7,38 @@ function createCloneSessionPlan(host,api,isDisposed,providedStore){
  async function prepare(parent,budgets,options){if(busy)return failure('OPERATION_BUSY','prepare-clone-session-plan');busy=true;let child=null,written=false;try{const b=copy(budgets),nested=copy(options?.loadedArchiveBudget),document=host.document,environment=env(),check=()=>{if(isDisposed())issue('MODULE_DISPOSED','Clone plan owner disposed');if(options?.signal?.aborted)issue('CANCELLED','Clone plan preparation cancelled');if(host.document!==document||!same(environment,env()))issue('ENVIRONMENT_MISMATCH','Clone plan owner environment changed');};if(!uuid(parent))issue('REQUEST_INVALID','Full protection UUID required');check();const pb={...b,loadedLibraryBudgets:copy(b),loadedArchiveBudget:nested};delete pb.loadedSaveBudget;delete pb.workingSlotBudget;const protectedCopy=value(await api.readCloneImportProtection(parent,pb,{signal:options?.signal}));check();if(protectedCopy.phase!=='protection-ready'||!protectedCopy.protectionVerified)issue('CLONE_PROTECTION_INVALID','Ready complete protection required');const source=value(await api.inspectFullArchive(protectedCopy.sourceBytes,b.zipBudget,{signal:options?.signal,attachmentBudgets:b.attachmentBudgets,liveTimelineBudgets:b.liveTimelineBudgets,loadedLibraryBudgets:copy(b),loadedArchiveBudget:nested}));check();if(source.sha256!==protectedCopy.header.sourceArchiveSha256||!source.currentSession?.nativeHistoryBindingVerified||!source.confirmedCollection?.currentSessionIncluded||!source.confirmedCollection.contentBindingsVerified)issue('CLONE_SOURCE_INCOMPLETE','Confirmed complete source current required');const prepared=value(await api.prepareSessionRestore(source.currentSession.wire,{signal:options?.signal}));child=prepared.operationId;check();if(prepared.targetSha256!==source.currentSession.sessionSha256)issue('HASH_MISMATCH','Prepared child target differs');const safety=value(await api.readSafetyCopy(child));check();if(!safety.usable||safety.job.phase!=='safety-ready'||safety.job.operationId!==child||safety.copy.payloadSha256!==safety.job.copySha256)issue('CLONE_PLAN_INVALID','Verified complete child safety required');const body={format:'ab2-clone-session-plan-v1',operationId:child,parentProtectionId:parent,parentHeaderSha256:protectedCopy.header.recordSha256,sourceArchiveSha256:source.sha256,sourceSessionSha256:source.currentSession.sessionSha256,childSafetySha256:safety.copy.payloadSha256,environment,createdAt:new Date().toISOString(),revision:0},plan={...body,recordSha256:await hash(body)};check();await storage().append(null,plan,null);written=true;const actual=await verify(await storage().read(child),child);if(!same(actual,plan))issue('CLONE_PLAN_INVALID','Written plan readback differs');check();return ok({...prepared,parentProtectionId:parent,planSha256:plan.recordSha256,currentSessionIncluded:true,planVerified:true,planWritten:true,stateApplied:false,wholeCloneComplete:false});}catch(e){if(child)api.releaseSafetyPreparation(child);return failure(written?'RECOVERY_PENDING':e.code||'CLONE_PLAN_FAILED','prepare-clone-session-plan',{reason:e.message,operationId:child,planWritten:written,preparedOperationReleased:!!child,stateApplied:false,wholeCloneComplete:false});}finally{busy=false;}}
  return Object.freeze({prepare,inspect});
 }
+
+// An explicit undo restores only the session protected immediately before the child applied.
+// It is itself a new protected restore; it never reverses library or settings transactions.
+async function prepareCloneSessionUndo(api,workflowId,options){
+    const signal=options?.signal;
+    let childId=null,preparedId=null;
+    function fail(code,reason){throw Object.assign(Error(reason),{code});}
+    function check(){if(signal?.aborted)fail('CANCELLED','Session undo cancelled');}
+    function take(r){if(!r.ok)fail(r.code,r.details?.reason||r.code);return r.value;}
+    try{
+        check();
+        const {head}=take(await api.inspectCloneWorkflow(workflowId));check();
+        if(head.operationId!==workflowId||head.phase!=='state-verified'||!head.childOperationId)
+            fail('CLONE_NOT_COMPLETE','Only a verified completed import can be undone');
+        childId=head.childOperationId;
+        const child=take(await api.inspectCloneSessionApplication(childId));check();
+        const plan=child.plan;
+        if(!child.childReceiptVerified||child.stateApplied!==true||plan.operationId!==childId||
+            plan.parentProtectionId!==head.request.protectionId||plan.sourceArchiveSha256!==head.sourceArchiveSha256)
+            fail('CLONE_PLAN_INVALID','Applied session does not belong to this import');
+        const {copy}=take(await api.readSafetyCopy(childId,options));check();
+        if(copy.operationId!==childId||copy.module!=='backup'||copy.payloadSha256!==plan.childSafetySha256)
+            fail('HASH_MISMATCH','Original session protection differs');
+        const prepared=take(await api.prepareSessionRestore(copy.wire,options));
+        preparedId=prepared.operationId;check();
+        if(!preparedId||!prepared.prepared||!prepared.safetyReady||prepared.stateApplied!==false||
+            prepared.targetSha256!==plan.childSafetySha256)fail('CLONE_PARTICIPANT_UNVERIFIED','New session protection not verified');
+        return ok({workflowId,childId,operationId:preparedId,targetSha256:prepared.targetSha256,
+            scope:'current-session-only',stateApplied:false,safetyReady:true});
+    }catch(error){
+        if(preparedId)api.releaseSafetyPreparation(preparedId);
+        return failure(error.code||'CLONE_UNDO_PREPARE_FAILED','prepare-clone-session-undo',
+            {workflowId,childId,operationId:preparedId,stateApplied:false,reason:error.message});
+    }
+}
