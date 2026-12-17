@@ -1,6 +1,6 @@
 # AutoBackup 模块化开发
 
-11-28核心接续：[原包整组依赖](docs/clone-loaded-archive-plan-20261128.md)、[来源写入协调](docs/loaded-library-access-20261128.md)、[C原包/映射受保护移除](docs/clone-loaded-archive-extras-20261128.md)、[新PID回执接续](docs/clone-loaded-archive-extra-cold-20261128.md)、[七表只读依赖](docs/clone-timeline-extra-plan-20261128.md)。原包与槽位C是独立范围；其他C及七表实际移除未完成，全局remove仍禁用。未知/缺件如实报告，不丢步、不冒称完整。
+近期关键分项文档（11-28 至 12-16）：[12-16 局部跨环境阶段验收](docs/repair-delivery-20261216.md)、[旧 1.0 库只读基础](docs/legacy-store-reader-20261204.md)、[高级配置与日志选择](docs/selected-components-20261204.md)、[普通文件原生加载](docs/native-file-load-20261204.md)、[单模块克隆](docs/single-module-clone-20261204.md)、[v13 物理附件与玩家往返](docs/physical-player-roundtrip-20261130.md)、[11-28 原包/七表 C 核对](docs/clone-loaded-archive-plan-20261128.md)。原包与槽位 C 是独立范围；其他 C 及七表实际移除未完成，全局 remove 仍禁用。未知/缺件如实报告，不丢步、不冒称完整。
 
 ## 历史分项记录
 
@@ -60,8 +60,8 @@ queryImplicit({limit,cursor?,profileText,reason}, {signal}?)支持角色ID子串
 
 collectAllNativeSaves({includeCurrent:boolean}, options?)显式收集全部正常存档，遍历两槽位后端和全库游标、逐份校验并结束复核来源，当前进度在首次await前冻结。高级面板“备份全部正常存档”已接通，不依赖已显示页或改变原选择；无勾选单项也可准备后真实点击下载，摘要反映实际包。正常存档数量扩为4093，所有字符/字节/ZIP限制仍保留，超限不截断。53项相关检查及三包构建通过，两个备份包各515份正常.save/125帧当前，API和UI实际下载独立核验及原单槽/取消/窄屏回归通过。不是跨库原子快照或首载全量克隆。见[全部正常存档采集](docs/M1-全部正常存档采集.md)。
 
-运行 node --test tests/*.test.cjs。
-构建 python scripts/build.py --out 新输出目录；拒绝覆盖已有输出。
+运行 `npm test`（等价 `node --test tests/*.test.cjs`）。
+构建 `npm run build` 或 `python scripts/build.py --out 新输出目录`；拒绝覆盖已有输出。
 
 ## 尚未完成与待决定
 
