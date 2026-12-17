@@ -93,3 +93,14 @@ test('partial review requires a separate checkbox and confirmation without clone
  f.by('partial-confirm').click();await f.settled();
  assert.deepEqual(f.calls,[box.value]);assert.equal(f.by('partial-confirm').hidden,true);
 });
+
+test('switching from partial review to protection allows cancellation in one click',async()=>{
+ const f=fixture();await f.selected();f.configure();
+ f.run(`api.inspectPartialArchive=async()=>ok({sha256:'a'.repeat(64),problems:[],missingItems:[],saves:[{entryId:id,kind:'current'}]});
+ api.prepareCloneImportProtection=async(v,s,b,o)=>{control.signal=o.signal;return new Promise(resolve=>control.release=()=>resolve(failure('CANCELLED','fixture')));};`);
+ f.by('partial-preview').click();await f.settled();
+ f.by('prepare').click();
+ for(let i=0;i<100&&!f.control.signal;i++)await new Promise(r=>setTimeout(r,5));
+ f.by('cancel').click();f.control.release();await f.settled();
+ assert.equal(f.control.signal.aborted,true);
+});

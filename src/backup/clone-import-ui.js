@@ -185,6 +185,7 @@ function installCloneImportUI(host, api, parent) {
         previewText.textContent = '';
         const c = parameters.read();
         if (!c.ok) { localError = describe(c); render(); return; }
+        clearPartial();
         const configured = flow.configure(c.value.configuration);
         if (!configured.ok) { localError = describe(configured); render(); return; }
         void perform(async () => {
@@ -212,6 +213,7 @@ function installCloneImportUI(host, api, parent) {
     const prepare = button('校验并保存恢复前保护', panel, 'prepare', () => {
         if (disposed || busy || extras.value !== 'keep' || !collision.checked) return;
         const c = parameters.read(); if (!c.ok) { localError = describe(c); render(); return; }
+        clearPartial();
         const configured = flow.configure(c.value.configuration); if (!configured.ok) { localError = describe(configured); render(); return; }
         void perform(() => flow.prepare({ extraRecords: 'keep', collisionPolicy: 'reject-different' }));
     });
