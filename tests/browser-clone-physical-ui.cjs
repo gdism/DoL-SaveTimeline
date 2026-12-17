@@ -10,6 +10,19 @@ module.exports=async function physicalCloneUI(input){
    ensure(v.backends.length===2&&v.backends.every(x=>x.status==='available')&&!v.slots.some(x=>x.status==='failed')&&v.slots.some(x=>x.status==='readable'&&x.slotRef.backend==='idb'&&x.slotRef.id==='2'),'native IDB 2 not verified');
    return J(v.slots);
  }
+ if(input.titleFirst){
+   stage('title-first-file');
+   ensure(sc.State.passage==='Start','expected title page');
+   const titleWire=a.captureSessionSnapshot(),titlePassage=sc.State.passage;
+   by('open').click();
+   const files=new DataTransfer();files.items.add(new File([bytes],'source.zip',{type:'application/zip'}));
+   by('file').files=files.files;by('file').dispatchEvent(new Event('change',{bubbles:true}));await wait('selected');
+   by('preview').click();
+   for(let i=0;i<12000&&by('preview').disabled;i++)await pause(10);
+   ensure(by('preview-result').textContent.includes('只读核验通过')&&!by('panel').dataset.operationId&&
+    sc.State.passage===titlePassage&&(!titleWire.ok||a.captureSessionSnapshot().value.wire===titleWire.value.wire),'title preview changed state');
+   by('close').click();
+ }
  stage('physical-player-own-target');sc.Engine.play('Start2');sc.State.variables.__ab2PhysicalPlayerTarget='protected-C';for(let n=0;n<4;n++)sc.Engine.play('Orphanage Intro');await drain();for(let n=0;n<200&&!sc.State.variables.weatherObj?.starSeed;n++)await pause(10);await drain();ensure(await idb.saveState(2,'Own native C retained')===true,'UI own slot');await drain();
  const cfgFlow=a.createCloneTransfer();take(cfgFlow.configure({budgets:{},executionBudget:{}}),'default config');const cfg=cfgFlow.inspect().admissionBudgets,b=parse(J(cfg.budgets)),o={attachmentBudgets:b.attachmentBudgets,liveTimelineBudgets:b.liveTimelineBudgets,loadedLibraryBudgets:parse(J(b)),loadedArchiveBudget:cfg.loadedArchiveBudget},source=take(await a.inspectFullArchive(bytes,b.zipBudget,o),'UI source');cfgFlow.dispose();ensure(source.sha256===input.sourceSha256&&source.storedAttachmentSnapshot.sidecarRows===input.expectedPhysicalRows,'UI source identity');
  for(const api of [a,r]){const record=parse(J(take(await api.captureRuntimeConfiguration(),'target config').record));record.settings.logging.intervalMs=6500;const {recordSha256,...body}=record;record.recordSha256=await hash(body);take(await api.applyRuntimeConfiguration(record),'target settings');await drain();take(await api.persistActiveRuntimeConfiguration(record,null),'target active config');take(await api.saveRuntimeConfiguration(record,null),'target saved config');}
@@ -47,5 +60,5 @@ module.exports=async function physicalCloneUI(input){
      ensure(read.sourceArchiveVerified&&read.text===slot.text,'imported native text differs');
    }
  }
- stage('physical-player-following-game');const first=r.inspectAutomaticTimelineRecording().value.queues.totals;for(let n=0;n<4;n++){sc.Engine.play('Orphanage Intro');await drain();}const last=r.inspectAutomaticTimelineRecording().value.queues.totals;ensure(last.captured-first.captured===4&&last.verified-first.verified===4,'UI future 4/4');return {status:'passed',environmentShownBeforeConsent:true,operationId,parentId:head.head.request.protectionId,sourceSha256:input.sourceSha256,physicalRows:source.storedAttachmentSnapshot.sidecarRows,originalNormalRecords:source.implicitRecords.length,pendingNormalRecords:counts.pendingNormalRecords,pendingWithoutSidecar:counts.pendingWithoutSidecar,domFileSelected:true,verifiedImportedSlots:importedSlots.length,sessionSha256:source.currentSession.sessionSha256,previewAndCloseVerified:true,selectionAndPreparationDidNotApply:true,separateExplicitConfirmation:true,physicalOriginalStatesShown:true,originalSourceRowsAndMetadataEqual:true,orphanNotPublished:true,completeTargetCAndSettingsProtected:true,targetCAndNativeRetained:true,sourceDifferentSettingsAdopted:true,sourceInquiryAdopted:true,currentRestored:true,futureCaptured:4,futureVerified:4,fullClone:false};
+ stage('physical-player-following-game');const first=r.inspectAutomaticTimelineRecording().value.queues.totals;for(let n=0;n<4;n++){sc.Engine.play('Orphanage Intro');await drain();}const last=r.inspectAutomaticTimelineRecording().value.queues.totals;ensure(last.captured-first.captured===4&&last.verified-first.verified===4,'UI future 4/4');return {status:'passed',environmentShownBeforeConsent:true,titleFirst:!!input.titleFirst,operationId,parentId:head.head.request.protectionId,sourceSha256:input.sourceSha256,physicalRows:source.storedAttachmentSnapshot.sidecarRows,originalNormalRecords:source.implicitRecords.length,pendingNormalRecords:counts.pendingNormalRecords,pendingWithoutSidecar:counts.pendingWithoutSidecar,domFileSelected:true,verifiedImportedSlots:importedSlots.length,sessionSha256:source.currentSession.sessionSha256,previewAndCloseVerified:true,selectionAndPreparationDidNotApply:true,separateExplicitConfirmation:true,physicalOriginalStatesShown:true,originalSourceRowsAndMetadataEqual:true,orphanNotPublished:true,completeTargetCAndSettingsProtected:true,targetCAndNativeRetained:true,sourceDifferentSettingsAdopted:true,sourceInquiryAdopted:true,currentRestored:true,futureCaptured:4,futureVerified:4,fullClone:false};
 };
