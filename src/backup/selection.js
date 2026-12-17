@@ -53,3 +53,25 @@ async function verifySelectedSlotRevisions(api,saves){
         return row?.status===(typeof api.enumerateSlotRevisions==='function'?'observed':'readable')&&!!s.sourceRevision&&row.revision===s.sourceRevision;
     });
 }
+
+function advancedAdmission(api){
+    const flow=api.createCloneTransfer();
+    try{
+        const result=flow.configure({budgets:{},executionBudget:{}});
+        if(!result.ok)throw Error(result.code);
+        return flow.inspect().admissionBudgets;
+    }finally{flow.dispose();}
+}
+function implicitChoiceRevision(r){
+    return JSON.stringify([r.backupId,r.status,r.revision,r.recordSha256,r.payloadSha256,r.attachmentState]);
+}
+async function selectedFrozenAttachment(host,api,record,budgets,signal){
+    if(record.status!=='ready'||record.attachmentState!=='stored-verified')throw Error('ATTACHMENT_UNAVAILABLE');
+    const binding=Object.fromEntries(['backupId','recordSha256','payloadSha256','revision'].map(k=>[k,record[k]]));
+    const result=await api.readStoredTimelineAttachment(binding,budgets,{signal});
+    if(!result.ok)throw Error(result.code);
+    const a=result.value;
+    if(!a.storedPreparedChainVerified||!a.immutable||typeof a.wire!=='string'||!a.wire)throw Error('ATTACHMENT_UNAVAILABLE');
+    const storedRecord=createStoredAttachmentRecord(host).freeze({...a.record,recordSha256:a.recordSha256});
+    return {backupId:record.backupId,wire:a.wire,budgets,storedRecord};
+}

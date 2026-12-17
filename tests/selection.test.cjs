@@ -64,3 +64,14 @@ test('session requires current body and loses selection on body revision change'
  m.chooseAll(true);m.replace([{...body,revision:'2'},session]);assert.equal(m.snapshot().length,0);
  m.replace([session]);assert.equal(m.choose(session.key,true),false);
 });
+
+test('attachment follows exact record, refuses pending and nonimmutable results',async()=>{
+ const c=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),c);
+ const r={backupId:'a',revision:3,status:'ready',attachmentState:'stored-verified',recordSha256:'b'};
+ assert.notEqual(c.implicitChoiceRevision(r),c.implicitChoiceRevision({...r,recordSha256:'c'}));
+ await assert.rejects(c.selectedFrozenAttachment({}, {},{...r,status:'pending-attachment'}),/ATTACHMENT_UNAVAILABLE/);
+ await assert.rejects(c.selectedFrozenAttachment({}, {readStoredTimelineAttachment:async b=>{
+  assert.equal(b.revision,3);return {ok:true,value:{storedPreparedChainVerified:true,immutable:false,wire:'x'}};
+ }},r),/ATTACHMENT_UNAVAILABLE/);
+});

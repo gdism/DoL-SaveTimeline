@@ -47,6 +47,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
         element('p', '全量共用清单：' + backupContentDescription('full') + '。首载由首次询问发起，强制全量；上方按项选择只导出勾选范围。', list);
+        groups.attachments = group('已冻结附件（同时选择对应隐式主体，不补写旧附件）','attachments');
         groups.session = currentGroup;
         groups.info = list;
         groups.components = group('AutoBackup配置与操作日志 · 按模块选择', 'components');
@@ -141,7 +142,11 @@ function installBackupUI(host, api) {
             const available = ['ready', 'pending-attachment'].includes(item.status);
             inventory.push({ key: 'implicit:' + item.backupId, group: 'implicit', backupId: item.backupId,
                 label: item.createdAt + ' / ' + item.backupId + (item.status === 'pending-attachment' ? ' · 待补链，仅导出正常主体' : ''),
-                available: available, reason: item.status, revision: item.backupId + ':' + item.status, byteCount: item.payloadBytes });
+                available: available, reason: item.status, revision: implicitChoiceRevision(item), byteCount: item.payloadBytes });
+            if(available&&item.attachmentState!=='absent')inventory.push({
+                key:'attachment:'+item.backupId,requires:'implicit:'+item.backupId,group:'attachments',
+                label:item.backupId+' · 冻结附件',available:item.status==='ready'&&item.attachmentState==='stored-verified',
+                reason:'附件尚未就绪',revision:implicitChoiceRevision(item)});
         }
     }
     async function prepare(usePartial, collectAll, savedOnly = null) {
@@ -178,6 +183,9 @@ function installBackupUI(host, api) {
                     saves.push(save);
                 }
                 const current = selected.find(item => item.group === 'current');
+                const attachments=new Set(selected.filter(i=>i.group==='attachments').map(i=>i.requires));
+                const timelineAttachments=[],implicitRecords=[];
+                const admission=attachments.size?advancedAdmission(api):null;
                 let currentSession;
                 if (current) {
                     const capturedAt=new Date().toISOString();
@@ -205,13 +213,23 @@ function installBackupUI(host, api) {
                     } else if (item.group === 'implicit') {
                         const result = await api.readImplicit(item.backupId);
                         if (signal.aborted || disposed || token !== generation) return;
+                        if(!result.ok&&attachments.has(item.key))throw Error(result.code);
                         if (!result.ok) { missingItems.push({ kind: 'implicit', ref: item.backupId, code: result.code }); continue; }
-                        retainSave({ kind: 'implicit', text: result.value.text, backupId: item.backupId, nativeOnly: true });
+                        const record=result.value.record,withSide=attachments.has(item.key);
+                        if(!record||implicitChoiceRevision(record)!==item.revision)throw Error('隐式备份有变动，请刷新后重试');
+                        if(withSide){
+                            const frozen=createArchiveImplicitRecord(host).freeze(record);
+                            timelineAttachments.push(await selectedFrozenAttachment(host,api,frozen,admission.budgets.attachmentBudgets,signal));
+                            implicitRecords.push({backupId:item.backupId,record:frozen});
+                        }
+                        retainSave({kind:'implicit',text:result.value.text,backupId:item.backupId,nativeOnly:!withSide,
+                            sourceRevision:record.payloadSha256,profileRef:record.profileRef?{profileId:record.profileRef.profileId}:null});
                     }
                 }
                 const info = selected.find(item => item.key === 'mod-info');
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                if(timelineAttachments.length)Object.assign(request,{timelineAttachments,implicitRecords});
                 if(currentSession)request.currentSession=currentSession;
                 const componentKeys=selected.filter(item=>item.group==='components').map(item=>item.key);
                 if(componentKeys.length) {
