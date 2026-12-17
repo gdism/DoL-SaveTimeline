@@ -9,3 +9,19 @@ test('expanded-output limit is enforced against a re-signed understated manifest
 test('preabort, game/realtime priority and absent native codecs fail explicitly',async()=>{const run=fixture(),r=await run(`(async()=>{const c=new AbortController();c.abort();const cancelled=await service.encode(wire,B,{signal:c.signal});playing=true;const game=await service.encode(wire,B);playing=false;busy=true;const realtime=await service.encode(wire,B);busy=false;host.CompressionStream=null;return {cancelled,game,realtime,unsupported:await service.encode(wire,B)};})()`);assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.game.code,'OPERATION_BUSY');assert.equal(r.realtime.code,'OPERATION_BUSY');assert.equal(r.unsupported.code,'ENGINE_UNSUPPORTED');});
 test('in-flight stream cancellation, environment change, priority and disposal reject late output',async()=>{for(const mode of ['cancel','environment','busy','dispose']){const run=fixture();run('var mode='+JSON.stringify(mode));const r=await run(`(async()=>{const c=new AbortController();let once=false;hookStream(()=>{if(once)return;once=true;if(mode==='cancel')c.abort();if(mode==='environment')host.StartConfig.version='changed';if(mode==='busy')busy=true;if(mode==='dispose')service.dispose();});return service.encode(wire,B,{signal:c.signal});})()`);assert.equal(r.code,{cancel:'CANCELLED',environment:'ENVIRONMENT_MISMATCH',busy:'OPERATION_BUSY',dispose:'MODULE_DISPOSED'}[mode],mode);assert.equal(r.details.partialResultReturned,false);}});
 test('compression elapsed budget is checked at work boundaries and a malformed gzip stream never publishes a partial result',async()=>{const run=fixture(),r=await run(`(async()=>{const a=await service.encode(wire,B),v=JSON.parse(a.value.wire),bad=new Uint8Array([1,2,3,4]);v.base64=btoa(String.fromCharCode(...bad));v.compressedBytes=bad.length;v.compressedSha256=await createByteTools(host).sha256(bad);const invalid=await service.decode(await sign(v),B);let clock=0;host.performance={now:()=>++clock};return {invalid,elapsed:await service.encode(wire,{...B,maxMs:1})};})()`);assert.equal(r.invalid.ok,false);assert.equal(r.invalid.details.partialResultReturned,false);assert.equal(r.elapsed.code,'COMPRESSION_BUDGET_EXCEEDED');});
+
+test('gzip checks stream capabilities separately for each direction',async()=>{
+ const run=fixture(),r=await run(`(async()=>{
+  const decoder=host.DecompressionStream;
+  host.DecompressionStream=null;
+  const packed=await service.encode(wire,B);
+  if(!packed.ok)throw Error(JSON.stringify(packed));
+  const noDecode=await service.decode(packed.value.wire,B);
+  host.DecompressionStream=decoder;host.CompressionStream=null;
+  const decoded=await service.decode(packed.value.wire,B);
+  return {equal:decoded.ok&&decoded.value.snapshotWire===wire,noDecode,noEncode:await service.encode(wire,B)};
+ })()`);
+ assert.equal(r.equal,true);
+ assert.equal(r.noDecode.code,'ENGINE_UNSUPPORTED');assert.match(r.noDecode.details.reason,/DecompressionStream/);
+ assert.equal(r.noEncode.code,'ENGINE_UNSUPPORTED');assert.match(r.noEncode.details.reason,/CompressionStream/);
+});
