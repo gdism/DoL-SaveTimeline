@@ -257,12 +257,13 @@ function installCloneImportUI(host, api, parent) {
         prepare.disabled = active || !!s.operationId || !s.selection || extras.value !== 'keep' || !collision.checked;
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked; cancel.disabled = !active && !!s.operationId;
         identity.textContent = '操作编号：' + (s.operationId || '尚未准备') + '；保护副本：' + (s.protectionId || '尚未取得');
+        if(s.environmentReport&&s.canApply)identity.textContent+='。核对时的环境。'+describeCloneEnvironment(s.environmentReport);
         if (reading.reading) message.textContent = '正在读取已选文件，尚未准备或恢复。';
         else if (previewing) message.textContent = s.cancelRequested ? '正在取消只读预览。' : '正在只读核验 ZIP，不会保存保护或恢复游戏。';
         else if (s.active || busy) message.textContent = s.cancelRequested ? '已请求取消，等待真实结果，可能已有部分内容生效。' : '正在校验、保存保护或恢复，请等待结果。';
         else if (localError || reading.result && !reading.result.ok) message.textContent = '未完成：' + (localError || describe(reading.result)) + '。原数据与已保存保护保留，请处理原因后手动重试。';
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装，完整克隆验收仍未完成。' + (facts.needsFirstExportInquiry ? '来源缺首载记录，仍需按规则询问；本入口未自动导出。' : '') + (s.cancelRequested ? '取消到达时已完成，以真实结果为准。' : '');
-        else if (s.phase === 'ready') message.textContent = '来源已校验，目标完整保护已保存，尚未恢复。请核对后单独勾选确认。'+(s.environmentReport?'准备时的环境对照。'+describeCloneEnvironment(s.environmentReport):'当前回执没有环境对照，请自行核对。');
+        else if (s.phase === 'ready') message.textContent = '来源已校验，目标完整保护已保存，尚未恢复。请核对后单独勾选确认。'+(s.environmentReport?'准备时的环境对照见操作编号下方。':'当前回执没有环境对照，请自行核对。');
         else if (s.operationId) message.textContent = '操作未完成，数据、保护包和回执保留；可明确重试，或用“接续全量导入”按编号检查与调整执行预算。';
         else message.textContent = s.selection ? '已选择 ' + s.selection.name + '；核对处理预算并明确额外记录处理后再准备。' : '请选择完整ZIP；缺件或未支持内容会明确报告，不会自动缩减。';
     }

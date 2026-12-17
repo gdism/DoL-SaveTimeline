@@ -260,3 +260,23 @@ test('environment event only after protection, counts without mod names, rejecti
  assert.equal(x.events[0].counts.sourceOnly,1);assert.ok(!JSON.stringify(x.events).includes('private-name'));
  assert.equal(x.s.environmentReport.logStatus,'LOG_BUFFER_FULL');
 });
+
+test('changed target requires renewed consent and restart recovers comparison without executing',async()=>{
+ const x=await setup().run(async function(){
+  configured();
+  const source={contentVerified:true,manifest:{environment:{}},modManifest:{entries:[]}};
+  const target={revision:'before',entries:[]};
+  control.report=compareCloneEnvironment(host,source,target);
+  api.inspectMods=async()=>ok(target);
+  api.readCloneImportProtection=async id=>ok({operationId:id,protectionVerified:true,verifiedArchives:{source:{...source,sha256:sourceHash}}});
+  const prepared=await flow.prepare(policy);
+  target.revision='after';target.entries=[{name:'new'}];
+  const denied=await flow.apply(),state=flow.inspect(),before=calls.slice();
+  const next=createCloneTransferFlow(host,api,()=>dead);
+  const resumed=await next.resume(workflow),reloaded=next.inspect();
+  return {prepared,denied,state,before,resumed,reloaded,calls};
+ });
+ assert.ok(x.prepared.ok);assert.equal(x.denied.code,'ENVIRONMENT_CHANGED');assert.equal(x.before.join(),'protect,prepare');
+ assert.equal(x.state.environmentReport.targetOnly.join(),'new');assert.ok(x.state.canApply);
+ assert.ok(x.resumed.ok);assert.equal(x.reloaded.environmentReport.targetRevision,'after');assert.equal(x.calls.join(),'protect,prepare,inspect');
+});

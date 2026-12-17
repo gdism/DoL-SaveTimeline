@@ -74,6 +74,7 @@ function installCloneContinuationUI(host, api, parent) {
         ack.disabled = active || !s.canApply; apply.disabled = active || !s.canApply || !ack.checked;
         reprepare.disabled = active || !s.canReprepare; cancel.disabled = !active; close.disabled = false;
         identity.textContent = s.operationId ? '操作编号：' + s.operationId + '；保护副本编号：' + (s.protectionId || '尚未取得') : '';
+        if(s.environmentReport&&s.canApply)identity.textContent+='。核对时的环境。'+describeCloneEnvironment(s.environmentReport);
         if (active) message.textContent = s.cancelRequested ? '已请求取消，正在等待真实结果；可能已有部分内容生效。' :
             s.phase === 'inspecting' ? '正在读取已有记录，尚未执行恢复。' : '正在核验或接续导入，请等待结果。';
         else if (localError) message.textContent = '未完成：' + localError + '。保留原数据、保护包和回执；检查原因后手动操作。';

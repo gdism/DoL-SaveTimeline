@@ -156,6 +156,12 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
                 issue('CLONE_PARTICIPANT_UNVERIFIED', 'Workflow preparation receipt differs');
             // A late cancellation retains the actual durable preparation, without starting application.
             environmentReport=protectedValue.environmentReport?data.nativeData(protectedValue.environmentReport):null;
+            logEnvironment();
+            result = prepared; phase = 'ready'; return prepared;
+        } catch (e) { result = failed(e, 'prepare-clone-transfer'); phase = operationId ? 'pending' : 'error'; return result; }
+        finally { controller = null; notify(); }
+    }
+    function logEnvironment(){
             if(environmentReport&&recordEnvironment){
                 const e=environmentReport;
                 try{
@@ -167,9 +173,25 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
                     e.logStatus=logged?.ok&&logged.value?.queued?'queued':logged?.code||'LOG_UNAVAILABLE';
                 }catch(_){e.logStatus='LOG_UNAVAILABLE';}
             }
-            result = prepared; phase = 'ready'; return prepared;
-        } catch (e) { result = failed(e, 'prepare-clone-transfer'); phase = operationId ? 'pending' : 'error'; return result; }
-        finally { controller = null; notify(); }
+    }
+    async function currentMods(){
+        let result;
+        try{result=await api.inspectMods();}catch(_){}
+        check();
+        return result?.ok?result.value:null;
+    }
+    async function refreshEnvironment(){
+        const c=configuration||retainedAdmissionBudgets;
+        const budgets={...data.nativeData(c.budgets),loadedLibraryBudgets:data.nativeData(c.budgets),
+            loadedArchiveBudget:data.nativeData(c.loadedArchiveBudget)};
+        delete budgets.loadedSaveBudget;delete budgets.workingSlotBudget;
+        const protection=value(await api.readCloneImportProtection(protectionId,budgets,
+            {includeVerifiedArchives:true,signal:controller.signal}));
+        check();
+        const source=protection.verifiedArchives?.source;
+        if(!protection.protectionVerified||protection.operationId!==protectionId||!source?.contentVerified||
+            source.sha256!==sourceArchiveSha256)issue('CLONE_PARTICIPANT_UNVERIFIED','Protected source identity differs');
+        environmentReport=compareCloneEnvironment(host,source,await currentMods());
     }
     async function resume(id) {
         if (gone() || controller || operationId || !uuid(id)) return failure(gone() ? 'MODULE_DISPOSED' : 'REQUEST_INVALID', 'resume-clone-transfer');
@@ -179,6 +201,11 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
             if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
             operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
             environmentReport=null;selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
+            if(api.readCloneImportProtection&&api.inspectMods){
+                try{await refreshEnvironment();}catch(e){
+                    result=failed(e,'resume-environment');return result;
+                }
+            }
             return ok({ operationId, protectionId, sourceArchiveSha256, historicalReceiptOnly: true, stateApplied: false, fullClone: false });
         } catch (e) { result = failed(e, 'resume-clone-transfer'); phase = 'error'; return result; }
         finally { controller = null; notify(); }
@@ -188,6 +215,21 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
         if (reprepare ? !s.canReprepare : !s.canApply) return failure(gone() ? 'MODULE_DISPOSED' : 'OPERATION_BUSY', 'apply-clone-transfer');
         controller = new host.AbortController(); cancelRequested = false; phase = reprepare ? 'repreparing' : 'applying'; notify();
         try {
+            if(api.readCloneImportProtection&&api.inspectMods){
+                const previous=environmentReport;
+                const mods=await currentMods();
+                const changed=!previous||previous.targetRevision!==(mods?.revision||null)||
+                    previous.versions[0].current!==(host.StartConfig?.version||null)||
+                    previous.versions[1].current!==(host.engineVersion||null);
+                if(changed){
+                    await refreshEnvironment();
+                    logEnvironment();
+                    result=failure('ENVIRONMENT_CHANGED','apply-clone-transfer',{reason:'环境对照已更新，请核对后重新确认',stateApplied:false});
+                    phase=s.phase;
+                    return result;
+                }
+                if(!previous.logStatus)logEnvironment();
+            }
             const r = await (reprepare ? api.reprepareCloneWorkflowCurrent(operationId, { signal: controller.signal }) :
                 api.runCloneWorkflow(operationId, { signal: controller.signal })), v = value(r);
             if (v.operationId !== operationId || (reprepare ? v.newCurrentPreparationVerified !== true || v.stateApplied !== false :
