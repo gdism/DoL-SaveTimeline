@@ -198,7 +198,7 @@ function installCloneImportUI(host, api, parent) {
                 previewText.textContent = '只读核验通过。槽位 ' + v.slots + ' 份，隐式存档 ' + v.implicit +
                     ' 份，当前进度' + (v.current ? '已收录' : '未收录') + '。' +
                     (v.completion === 'partial' ? '缺件包，缺项 ' + v.missing + ' 项，不能完整恢复。' : '是否可完整恢复还需核对目标保护。') +
-                    '未写入或恢复。';
+                    '未写入或恢复。'+describeCloneEnvironment(v.environment);
             }
             return r;
         });
@@ -273,4 +273,26 @@ function installCloneImportUI(host, api, parent) {
     listen(root, 'keydown', e => { if (e.key === 'Escape' && !panel.hidden) { e.preventDefault(); e.stopPropagation(); hide(); } });
     render();
     return { open, dispose() { if (disposed) return; disposed = true; partialController?.abort(); unsubscribe(); inventoryView.dispose(); reader.dispose(); flow.dispose(); parameters?.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+}
+
+function describeCloneEnvironment(report){
+    if(!report)return '';
+    const lines=report.versions.map((item,i)=>['游戏','引擎','加载器'][i]+'（来源 → 当前）'+
+        (item.source||'未知')+' → '+(item.current||'未知')+(item.match===false?'，版本不同':''));
+    const show=(label,items)=>{if(items.length)lines.push(label+' '+items.slice(0,8).map(x=>x.slice(0,100)).join('、')+
+        (items.length>8?' 等共 '+items.length+' 个':''));};
+    if(!report.sourceKnown)lines.push('包内没有模组清单，无法比较');
+    if(!report.targetKnown)lines.push('当前加载清单不可读取，无法比较');
+    show('当前未加载',report.sourceOnly);show('仅当前加载',report.targetOnly);
+    show('版本不同',report.different.map(m=>m.name+' '+m.source+' → '+m.current));
+    show('版本未知',report.unknown);
+    if(report.orderChanged)lines.push('共同模组的相对加载顺序不同');
+    if(report.sourceKnown){
+        lines.push('包中已重新打包的模组本体 '+report.packages.repacked.length+' 个');
+        show('导出时未选择本体',report.packages['not-selected']);
+        show('来源无法取得本体',report.packages.unavailable);
+        show('来源接口不支持提取本体',report.packages['incompatible-api']);
+    }
+    lines.push('原包可保留。游戏或引擎版本不符会阻止完整恢复。模组差异可能影响读档和续玩，请核对后再恢复。加载清单不保证功能正常，不自动安装或重排模组');
+    return lines.join('。')+'。';
 }

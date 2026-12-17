@@ -117,7 +117,11 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (gone() || signal.aborted) return failure('CANCELLED','preview-clone');
             if (!checked.ok) return checked;
             const m = checked.value.manifest;
-            return ok({ completion:m.completion, missing:m.missingItems.length,
+            let target;
+            try{target=await api.inspectMods?.();}catch(_){target=null;}
+            if(gone()||signal.aborted)return failure('CANCELLED','preview-clone');
+            const environment=compareCloneEnvironment(host,checked.value,target?.ok?target.value:null);
+            return ok({ environment,completion:m.completion, missing:m.missingItems.length,
                 current:m.entries.some(e=>e.kind==='current-save'),
                 slots:m.entries.filter(e=>e.kind==='slot-save').length,
                 implicit:m.entries.filter(e=>e.kind==='implicit-save').length });
@@ -222,4 +226,29 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
     return Object.freeze({ configure, select, preview, prepare, resume, reviseExecutionBudget, reviseAdmissionBudget, apply: () => act(false), reprepare: () => act(true), cancel, inspect,
         subscribe: listener => { if (typeof listener !== 'function' || gone()) return () => {}; listeners.add(listener); return () => listeners.delete(listener); },
         dispose: () => { if (disposed) return; controller?.abort(); disposed = true; selected = null; notify(); listeners.clear(); } });
+}
+
+// Compare loader observations only. Neither metadata nor a repacked ZIP proves runtime equivalence.
+function compareCloneEnvironment(host,archive,target){
+    const env=archive.manifest.environment||{},src=archive.modManifest?.entries,dst=target?.entries;
+    const versions=['gameVersion','engineVersion','loaderVersion'].map((key,i)=>{
+        const source=env[key]||null,current=[host.StartConfig?.version,host.engineVersion,target?.loaderVersion][i]||null;
+        return {key,source,current,match:!source||!current||[source,current].includes('unknown')?null:source===current};
+    });
+    const origin=new Map((src||[]).map(m=>[m.name,m])),loaded=new Map((dst||[]).map(m=>[m.name,m]));
+    const common=(list,other)=>(list||[]).filter(m=>other.has(m.name)).map(m=>m.name);
+    const sourceOrder=common(src,loaded),targetOrder=common(dst,origin);
+    const result={versions,sourceKnown:!!src,targetKnown:!!dst,sourceOnly:[],targetOnly:[],different:[],unknown:[],
+        orderChanged:src&&dst?sourceOrder.some((name,i)=>name!==targetOrder[i]):null,
+        packages:{repacked:[],unavailable:[],'incompatible-api':[],'not-selected':[]}};
+    for(const m of src||[]){
+        result.packages[m.packageStatus]?.push(m.name);
+        if(!dst)continue;
+        const item=loaded.get(m.name);
+        if(!item)result.sourceOnly.push(m.name);
+        else if(!m.version||!item.version||[m.version,item.version].includes('unknown'))result.unknown.push(m.name);
+        else if(m.version!==item.version)result.different.push({name:m.name,source:m.version,current:item.version});
+    }
+    if(src&&dst)result.targetOnly=dst.filter(m=>!origin.has(m.name)).map(m=>m.name);
+    return result;
 }

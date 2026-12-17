@@ -212,3 +212,24 @@ test('cancel rejects a late successful preview',async()=>{
  });
  assert.equal(r.code,'CANCELLED');
 });
+
+test('preview compares shared relative order independently from missing and extra mods',async()=>{
+ const r=await setup().run(async function(){
+  configured();
+  const m=(name,version='1',packageStatus='repacked')=>({name,version,packageStatus});
+  api.inspectFullArchive=async()=>ok({manifest:{environment:{gameVersion:'other'},completion:'complete',missingItems:[],entries:[]},
+    modManifest:{entries:[m('A'),m('B','1','unavailable'),m('C',null,'not-selected'),m('D')]}});
+  api.inspectMods=async()=>ok({entries:[m('X'),m('A','2'),m('C'),m('D')]});
+  const first=await flow.preview();
+  api.inspectMods=async()=>ok({entries:[m('D'),m('C'),m('A')]});
+  const second=await flow.preview();api.inspectMods=async()=>{throw Error('denied');};
+  const third=await flow.preview();api.inspectMods=async()=>{flow.cancel();return ok({entries:[]});};
+  return {first,second,third,cancel:await flow.preview(),calls};
+ });
+ const e=r.first.value.environment;
+ assert.equal(e.orderChanged,false);assert.equal(e.sourceOnly.join(),'B');assert.equal(e.targetOnly.join(),'X');
+ assert.equal(e.unknown.join(),'C');assert.equal(e.different[0].name,'A');assert.equal(e.packages.unavailable.join(),'B');
+ assert.equal(r.second.value.environment.orderChanged,true);
+ assert.equal(r.third.value.environment.targetKnown,false);assert.equal(r.third.value.environment.sourceOnly.length,0);
+ assert.equal(r.cancel.code,'CANCELLED');assert.equal(r.calls.length,0);
+});
