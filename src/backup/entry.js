@@ -167,6 +167,7 @@ function createBackupModule(adapter, services, host, options) {
         verifyPortableTimelineAttachment:(wire,normal,budgets,options)=>services.verifyTimelineAttachment(wire,normal,budgets,options),
         readStoredTimelineAttachment:(selection,budgets,options)=>services.readStoredAttachment(selection,budgets,options),
         inspectFullArchive: function(input,budget,options){return services.inspectFull(input,budget,options);},
+        inspectLegacyBackupBody:(query,options)=>createLegacyBackupReader(host||{},()=>disposed).inspectBody(query,options),
         rereadLegacyBackup:(query,options)=>createLegacyBackupReader(host||{},()=>disposed).reread(query,options),
         readLegacyBackupPage:(query,options)=>createLegacyBackupReader(host||{},()=>disposed).page(query,options),
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },

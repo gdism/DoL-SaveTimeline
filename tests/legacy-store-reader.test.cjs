@@ -93,3 +93,25 @@ test('exact observation requires unchanged record and body, never a neighboring 
  }
  assert.equal(e.run('writes'),0);
 });
+
+test('body inspection separates observation, decoding and version admission without native hooks',async()=>{
+ const {engine}=require('./engine.cjs'),e=engine({nativeLoadHandlers:true});
+ Object.assign(e.context,{TextEncoder,webcrypto});
+ for(const f of ['src/shared/bytes.js','src/adapters/game/native-validation.js','src/backup/legacy-store-reader.js'])e.run(fs.readFileSync(f,'utf8'));
+ e.run(`Object.assign(host,{crypto:webcrypto,TextEncoder,StartConfig,Engine:{isIdle:()=>true},localStorage:{getItem:()=>raw}});
+ var reader=createLegacyBackupReader(host,()=>false);
+ function save(version){
+   const state={index:0,history:[{title:'Start',variables:{x:1}}]};
+   if(version)state.loadedVersion=version;
+   return codec.encodeNativeEnvelope({id:Config.saves.id,idx:1,state},Story.domId).value.text;
+ }`);
+ for(const [text,parsed,admissible] of [[e.run("save('0.5.12.13')"),true,true],[e.run('save()'),true,false],['broken',false,false],['x'.repeat(8388609),false,false]]){
+   e.context.raw=JSON.stringify([row(1,text)]);
+   const r=await e.run(`(async()=>{const backend='localStorage',p=await reader.page({backend});
+     const {id,recordSha256,nativeSha256}=p.value.entries[0];
+     return reader.inspectBody({backend,id,recordSha256,nativeSha256});})()`);
+   assert.equal(r.value.parsed,parsed);assert.equal(r.value.admissible,admissible);
+   if(!admissible)assert.ok(r.value.problem.code);
+ }
+ assert.equal(e.effects.onLoad+e.effects.onSave,0);
+});

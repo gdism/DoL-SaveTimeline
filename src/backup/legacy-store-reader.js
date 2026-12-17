@@ -144,5 +144,21 @@ function createLegacyBackupReader(host,isDisposed) {
             return ok({backend:query.backend,entry:row,nativeBodiesVerified:false,migrationCompleted:false});
         }catch(e){return failure(e.code||'REQUEST_INVALID','reread-legacy-backup',{reason:e.message,persistentDataWritten:false});}
     }
-    return Object.freeze({page:(input,options)=>read(input,options),reread});
+    async function inspectBody(input,options){
+        const observed=await reread(input,options);
+        if(!observed.ok)return observed;
+        const {backend,entry}=observed.value;
+        const facts={backend,id:entry.id,recordSha256:entry.recordSha256,nativeSha256:entry.nativeSha256,
+            observed:true,parsed:false,admissible:false,sourceVersion:null,migrationCompleted:false};
+        const checked=createNativeSaveValidator(host).verify(entry.record.text);
+        if(!checked.ok)return ok({...facts,problem:{code:checked.code,phase:checked.phase,details:checked.details}});
+        const envelope=checked.value.normalizedNativeEnvelope||checked.value.nativeEnvelope;
+        const version=envelope.state.loadedVersion;
+        facts.parsed=true;
+        facts.sourceVersion=typeof version==='string'?version:null;
+        if(version!=='0.5.12.13'||host.StartConfig?.version!==version||!host.Config?.saves?.id||!host.Story?.domId)
+            return ok({...facts,problem:{code:'ENVIRONMENT_MISMATCH',reason:'Missing or unsupported game identity or version'}});
+        return ok({...facts,admissible:true,problem:null,summary:checked.value.summary},checked.warnings);
+    }
+    return Object.freeze({inspectBody,page:(input,options)=>read(input,options),reread});
 }
