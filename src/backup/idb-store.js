@@ -1,15 +1,16 @@
 function createBackupStore(host) {
     const name = 'AutoBackup2.Backup', version = 1;
     function problem(code, message) { const e=new Error(message);e.code=code;return e; }
-    function open() {
+    function open(existingOnly=false) {
         return new Promise((resolve,reject)=>{
             if (!host.indexedDB) return reject(problem('ENGINE_UNSUPPORTED','Backup IndexedDB unavailable'));
             let request;
             try { request=host.indexedDB.open(name,version); } catch(e) { reject(e);return; }
-            let blocked=false;
+            let blocked=false,missing=false;
             request.onblocked=()=>{blocked=true;reject(problem('WRITE_CONFLICT','Backup database upgrade blocked'));};
-            request.onerror=()=>reject(request.error);
-            request.onupgradeneeded=()=>{
+            request.onerror=()=>missing&&request.error?.name==='AbortError'?resolve(null):reject(request.error);
+            request.onupgradeneeded=event=>{
+                if(existingOnly){missing=event.oldVersion===0;request.transaction.abort();return;}
                 if(blocked){request.transaction.abort();return;}
                 const db=request.result;
                 const backups=db.createObjectStore('backups',{keyPath:'backupId'});
@@ -28,9 +29,10 @@ function createBackupStore(host) {
     async function transaction(stores,mode,signal,action){
         return mode==='readwrite'?withNormalLibraryAccess(host,'shared',signal,null,()=>transactionUnlocked(stores,mode,signal,action)):transactionUnlocked(stores,mode,signal,action);
     }
-    async function transactionUnlocked(stores, mode, signal, action) {
+    async function transactionUnlocked(stores, mode, signal, action, existingOnly=false) {
         if(signal?.aborted)throw problem('CANCELLED','Cancelled before database operation');
-        const db=await open();
+        const db=await open(existingOnly);
+        if(!db)return null;
         return new Promise((resolve,reject)=>{
             let tx, result, explicitError;
             try { tx=db.transaction(stores,mode); } catch(e) {db.close();reject(e);return;}
@@ -222,5 +224,13 @@ function createBackupStore(host) {
             });
         });
     }
-    return Object.freeze({importExact,readExact,importExactBatch,readExactBatch,stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
+    function legacyReceipt(requestId,signal){
+        return transactionUnlocked(['backups','payloads','requests'],'readonly',signal,t=>{
+            t.then(t.tx.objectStore('requests').get(requestId),request=>{
+                if(!request||request.deletionReceipt){t.done({request});return;}
+                readIn(t,request.backupId,snapshot=>t.done({request,snapshot}));
+            });
+        },true);
+    }
+    return Object.freeze({legacyReceipt,importExact,readExact,importExactBatch,readExactBatch,stage:stage,read:read,publish:publish,page:page,replaceRecord:replaceRecord,remove:remove,inspectRemoval:inspectRemoval});
 }

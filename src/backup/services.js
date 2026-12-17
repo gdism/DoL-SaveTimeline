@@ -106,6 +106,7 @@ function createBackupServices(host, mode) {
             const r=createHistoricalBackupBridge(host).publish({version:1,isLive:()=>!disposed,list:(q,o)=>controlled('list-historical-metadata',o,signal=>repo().list(q,{strictIndex:true,signal:signal})),read:(id,o)=>controlled('read-implicit',o,signal=>repo().read(id,{signal:signal}))});
             if(!r.ok)return r;providerPublication=r.value;return ok({published:true,version:1});
         },
+        inspectLegacyRequest:(id,options)=>controlled('inspect-legacy-request',options,signal=>repo().inspectLegacyRequest(id,{signal})),
         save:async function(request,options){
             if(disposed)return unavailable('save-implicit');
             if(!host.AbortController)return failure('ENGINE_UNSUPPORTED','save-implicit',{reason:'Cancellation controller unavailable'});

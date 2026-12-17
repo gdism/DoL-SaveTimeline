@@ -161,18 +161,34 @@ function createLegacyBackupReader(host,isDisposed) {
         if(accept)return accept(facts,entry.record.text);
         return ok({...facts,admissible:true,problem:null,summary:checked.value.summary},checked.warnings);
     }
-    async function migrate(input,confirmed,services,options){
+    async function migrate(input,confirmed,services,options,preview=false){
         if(confirmed!==true)return failure('CONFIRMATION_REQUIRED','migrate-legacy-backup');
         try{
             const result=await inspectBody(input,options,async(facts,text)=>{
                 const digest=await bytes.sha256(bytes.bytes('ab1-migration-v1:'+facts.backend+':'+facts.id));
                 const requestId=[digest.slice(0,8),digest.slice(8,12),'8'+digest.slice(13,16),'a'+digest.slice(17,20),digest.slice(20,32)].join('-');
                 if(isDisposed()||options?.signal?.aborted)return failure('CANCELLED','migrate-legacy-backup');
+                async function receipt(){
+                    const found=await services.inspectLegacyRequest(requestId,options);
+                    if(!found.ok)return found;
+                    const record=found.value;
+                    if(record&&(record.captureRevision!==facts.recordSha256||record.payloadSha256!==facts.nativeSha256))
+                        return failure('WRITE_CONFLICT','migrate-legacy-backup',{reason:'Legacy revision differs from existing migration'});
+                    const published=!!record&&record.status!=='staged';
+                    return ok({...facts,admissible:true,requestId,backupId:record?.backupId??null,
+                        status:record?.status??'not-written',sourceDeleted:false,nativeBodyMigrated:published,
+                        targetRecordSha256:record?.recordSha256??null});
+                }
+                const before=await receipt();
+                if(!before.ok||preview||before.value.nativeBodyMigrated)return before;
+                if(isDisposed()||options?.signal?.aborted)return failure('CANCELLED','migrate-legacy-backup');
                 const saved=await services.save({requestId,text,profileRef:null,sourceBackend:'import',
                     captureRevision:facts.recordSha256},options);
                 if(!saved.ok)return saved;
-                return ok({...facts,admissible:true,requestId,backupId:saved.value.backupId,
-                    status:saved.value.status,sourceDeleted:false},saved.warnings);
+                const after=await receipt();
+                if(!after.ok||!after.value.nativeBodyMigrated||after.value.backupId!==saved.value.backupId)
+                    return failure('RECOVERY_PENDING','migrate-legacy-backup',{requestId,backupId:saved.value.backupId,committed:true,cause:after.code});
+                return ok(after.value,saved.warnings);
             });
             if(result.ok&&!result.value.admissible)return failure('LEGACY_BODY_REJECTED','migrate-legacy-backup',result.value);
             return result;

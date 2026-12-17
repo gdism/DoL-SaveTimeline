@@ -188,16 +188,19 @@ test('disposing the module after staging aborts publication and DOM numeric erro
 });
 test('valid native save larger than ordinary config JSON limit is stored and read intact',async()=>{
     const e=setup();
-    const r=await run(e,async function(){
-        let seed=123456789, chunks=[];
+    let seed=123456789, chunks=[];
         for(let part=0;part<20;part++){
             const codes=[];
             for(let n=0;n<30000;n++){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;codes.push(0xe000+(seed>>>0)%8192);}
             chunks.push(String.fromCharCode(...codes));
         }
-        const encoded=codec.encode({id:Config.saves.id,state:{index:0,history:[{title:'large',variables:{blob:chunks.join('')}}]}},Story.domId);
-        if(!encoded.ok)return {encoded};
+    e.context.fixtureText=chunks.join('');
+    run(e,function(){
+        const encoded=codec.encode({id:Config.saves.id,state:{index:0,history:[{title:'large',variables:{blob:fixtureText}}]}},Story.domId);
+        if(!encoded.ok)throw Error(JSON.stringify(encoded));
         input.text=encoded.value.text;
+    });
+    const r=await run(e,async function(){
         const saved=await repo.save(input);
         const read=saved.ok?await repo.read(saved.value.backupId):null;
         return {encodedOk:true,length:input.text.length,saved,readOk:read?.ok,equal:read?.value.text===input.text};
@@ -481,12 +484,30 @@ test('legacy migration uses explicit consent, stable requests and refuses same I
      const {id,recordSha256,nativeSha256}=(await reader.page({backend})).value.entries[0];
      return {backend,id,recordSha256,nativeSha256};
    }
+   driver.legacyReceipt=async requestId=>{
+     const record=requests.get(requestId)?.record;
+     return {snapshot:record&&await driver.read(record.backupId),request:record&&{requestId,backupId:record.backupId,fingerprint:record.requestFingerprint}};
+   };
    const q=await select(),blocked=await reader.migrate(q,false,repo),before=records.size;
-   const first=await reader.migrate(q,true,repo),again=await reader.migrate(q,true,repo);
+   const initial=await reader.migrate(q,true,repo,null,true);
+   fault.publishConflict=true;
+   const interrupted=await reader.migrate(q,true,repo);
+   fault.publishConflict=false;
+   const staged=await reader.migrate(q,true,repo,null,true);
+   const first=await reader.migrate(q,true,repo);
+   const cold=createBackupRepository(host,driver,'required-unavailable');
+   fault.quota=true;
+   const again=await reader.migrate(q,true,cold);
+   fault.corrupt=true;
+   const damaged=await reader.migrate(q,true,cold,null,true);
+   fault.corrupt=false;
    record.days=3;
    const conflict=await reader.migrate(await select(),true,repo);
-   return {blocked,before,first,again,conflict,count:records.size};
+   return {blocked,before,first,again,conflict,initial,interrupted,staged,damaged,count:records.size};
  });
+ assert.equal(r.initial.value.status,'not-written');assert.equal(r.interrupted.ok,false);
+ assert.equal(r.staged.value.status,'staged');assert.equal(r.damaged.ok,false);
+ assert.equal(r.again.value.nativeBodyMigrated,true);
  assert.equal(r.blocked.code,'CONFIRMATION_REQUIRED');assert.equal(r.before,0);
  assert.equal(r.first.ok,true,JSON.stringify(r.first));assert.equal(r.again.value.backupId,r.first.value.backupId);
  assert.equal(r.conflict.code,'WRITE_CONFLICT');assert.equal(r.count,1);

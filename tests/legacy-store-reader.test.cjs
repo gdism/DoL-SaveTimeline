@@ -115,3 +115,12 @@ test('body inspection separates observation, decoding and version admission with
  }
  assert.equal(e.effects.onLoad+e.effects.onSave,0);
 });
+
+test('receipt lookup aborts first creation without initializing any target tables',async()=>{
+ let aborted=0;
+ const e=setup(null,()=>{const q={transaction:{abort(){aborted++;q.error={name:'AbortError'};queueMicrotask(()=>q.onerror());}}};
+ queueMicrotask(()=>q.onupgradeneeded({oldVersion:0}));return q;});
+ e.run(fs.readFileSync('src/backup/idb-store.js','utf8'));
+ assert.equal(await e.run("createBackupStore(host).legacyReceipt('test')"),null);
+ assert.equal(aborted,1);
+});

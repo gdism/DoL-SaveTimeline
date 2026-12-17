@@ -319,5 +319,18 @@ function createBackupRepository(host, store, attachmentState) {
             return ok(summary,signal?.aborted?[{code:'CANCEL_AFTER_COMMIT',reason:'All batch entries already deleted and verified'}]:[]);
         }catch(error){return failure(typeof error.code==='string'?error.code:'BACKUP_STORAGE_FAILED','delete-implicit-batch',{reason:error.message,summary:summary});}
     }
-    return Object.freeze({completeAttachment:completeAttachment,save:save,read:read,list:list,query:query,pin:pin,remove:remove,removeBatch:removeBatch});
+    async function inspectLegacyRequest(requestId,options){
+        try{
+            uuid(requestId);cancelled(options?.signal);
+            const {request,snapshot}=await store.legacyReceipt(requestId,options?.signal)||{};
+            cancelled(options?.signal);
+            if(!request)return ok(null);
+            if(request.deletionReceipt||request.requestId!==requestId)issue('WRITE_CONFLICT','Migration request removed or changed');
+            const {record}=await validate(snapshot,options?.signal);
+            if(record.requestId!==requestId||record.backupId!==request.backupId||record.requestFingerprint!==request.fingerprint||
+                record.sourceBackend!=='import')issue('WRITE_CONFLICT','Migration request differs from stored backup');
+            return ok(record);
+        }catch(e){return fail(e,'inspect-legacy-request');}
+    }
+    return Object.freeze({inspectLegacyRequest,completeAttachment:completeAttachment,save:save,read:read,list:list,query:query,pin:pin,remove:remove,removeBatch:removeBatch});
 }
