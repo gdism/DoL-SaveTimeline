@@ -73,7 +73,7 @@ async function selectedFrozenAttachment(host,api,record,budgets,signal){
     const a=result.value;
     if(!a.storedPreparedChainVerified||!a.immutable||typeof a.wire!=='string'||!a.wire)throw Error('ATTACHMENT_UNAVAILABLE');
     const storedRecord=createStoredAttachmentRecord(host).freeze({...a.record,recordSha256:a.recordSha256});
-    return {backupId:record.backupId,wire:a.wire,budgets,storedRecord};
+    return {backupId:record.backupId,wire:a.wire,budgets:createDataTools(host.JSON).nativeData(budgets),storedRecord};
 }
 
 async function selectedLiveLibrary(api,budgets,signal){
@@ -85,5 +85,5 @@ async function selectedLiveLibrary(api,budgets,signal){
     if(!proof.ok)throw Error(proof.code);
     if(proof.value.preparedLibraryVerified!==true||proof.value.scope!=='all-persisted-timelines-all-branches')
         throw Error('LIVE_TIMELINE_FORMAT_INVALID');
-    return {wire,budgets};
+    return {wire,budgets:createDataTools(JSON).nativeData(budgets)};
 }

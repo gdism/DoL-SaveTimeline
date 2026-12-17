@@ -79,10 +79,12 @@ test('attachment follows exact record, refuses pending and nonimmutable results'
 test('live selection requires proof of all persisted branches',async()=>{
  const c=vm.createContext({});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),c);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/shared/data.js'),'utf8'),c);
  let scope='one';
  const api={prepareConnectedLiveTimelineArchive:async()=>({ok:true,value:{wire:'live'}}),
  verifyLiveTimelineArchive:async wire=>({ok:true,value:{preparedLibraryVerified:wire==='live',scope}})};
  await assert.rejects(c.selectedLiveLibrary(api,{},{}),/LIVE_TIMELINE_FORMAT_INVALID/);
  scope='all-persisted-timelines-all-branches';
- assert.equal((await c.selectedLiveLibrary(api,{},{})).wire,'live');
+ const b=vm.runInContext('({audit:{maxMs:1}})',c),v=await c.selectedLiveLibrary(api,b,{});
+ assert.equal(v.wire,'live');assert.notEqual(v.budgets.audit,b.audit);
 });
