@@ -1,6 +1,6 @@
 # AutoBackup 模块化开发
 
-2.2 限定浏览器验收见 `aa8b179`，当前推进 2.3。2.1 的限定实测和剩余边界见整体规划。
+2.2 限定浏览器验收见 `aa8b179`，2.3 高级选择限定验证已过，当前推进 3.1。2.1 的限定实测和剩余边界见整体规划。
 
 近期关键分项文档（11-28 至 12-16）：[12-16 局部跨环境阶段验收](docs/repair-delivery-20261216.md)、[旧 1.0 库只读基础](docs/legacy-store-reader-20261204.md)、[高级配置与日志选择](docs/selected-components-20261204.md)、[普通文件原生加载](docs/native-file-load-20261204.md)、[单模块克隆](docs/single-module-clone-20261204.md)、[v13 物理附件与玩家往返](docs/physical-player-roundtrip-20261130.md)、[11-28 原包/七表 C 核对](docs/clone-loaded-archive-plan-20261128.md)。原包与槽位 C 是独立范围；其他 C 及七表实际移除未完成，全局 remove 仍禁用。未知/缺件如实报告，不丢步、不冒称完整。
 
