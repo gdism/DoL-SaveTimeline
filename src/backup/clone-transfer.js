@@ -200,8 +200,8 @@ function createCloneTransferFlow(host, api, ownerDisposed, recordEnvironment) {
             const r = await api.inspectCloneWorkflow(id), h = value(r).head; check();
             if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
             operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
-            environmentReport=null;selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
-            if(api.readCloneImportProtection&&api.inspectMods){
+            environmentReport=null;selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = h.phase==='state-verified'?'verified-history':'pending'; result = r;
+            if(phase==='pending'&&api.readCloneImportProtection&&api.inspectMods){
                 try{await refreshEnvironment();}catch(e){
                     result=failed(e,'resume-environment');return result;
                 }

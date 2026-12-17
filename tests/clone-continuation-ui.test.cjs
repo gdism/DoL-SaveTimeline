@@ -15,7 +15,7 @@ function fixture(){
  var id='11111111-1111-4111-8111-111111111111',protection='22222222-2222-4222-8222-222222222222';
  var api={createCloneTransfer:()=>createCloneTransferFlow(host,api,()=>false),
  inspectCloneTargetExtras:async(id,b,o)=>{calls.push('inventory');control.inventorySignal=o.signal;if(control.inventoryWait)await control.inventoryWait;return failure('CLONE_INVENTORY_FAILED','fixture',{reason:'Owned inventory check'});},
- inspectCloneWorkflow:async key=>{calls.push('inspect');if(control.lookupWait)await control.lookupWait;if(control.missing)return failure('CLONE_WORKFLOW_NOT_FOUND','fixture');return ok({head:{operationId:key,request:{protectionId:protection,budgets:{zipBudget:{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:120000}},loadedArchiveBudget:{maxDepth:8,maxBytes:268435456,maxMs:120000},executionBudget:{maxSteps:200,maxMs:600000,idlePollMs:100}},sourceArchiveSha256:'a'.repeat(64)}});},
+ inspectCloneWorkflow:async key=>{calls.push('inspect');if(control.lookupWait)await control.lookupWait;if(control.missing)return failure('CLONE_WORKFLOW_NOT_FOUND','fixture');return ok({head:{phase:control.completed?"state-verified":"prepared",operationId:key,request:{protectionId:protection,budgets:{zipBudget:{maxEntries:4096,maxArchiveBytes:134217728,maxEntryBytes:134217728,maxMs:120000}},loadedArchiveBudget:{maxDepth:8,maxBytes:268435456,maxMs:120000},executionBudget:{maxSteps:200,maxMs:600000,idlePollMs:100}},sourceArchiveSha256:'a'.repeat(64)}});},
  runCloneWorkflow:async(key,o)=>{calls.push('apply');control.entered?.();if(control.applyWait)await control.applyWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{reason:'Owned failure'});return ok({operationId:key,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,fullClone:false});},
  reviseCloneWorkflowExecutionBudget:async(key,b)=>{calls.push('revise');control.budget={...b};if(control.reviseFail)return failure('QUOTA_EXCEEDED','fixture');return ok({operationId:key,executionBudget:b,stateApplied:false,settingsApplied:false,executionBudgetRevised:true});},
  reviseCloneWorkflowAdmissionBudget:async(key,p)=>{calls.push('admission');control.patch=JSON.parse(JSON.stringify(p));if(control.admissionFail)return failure('QUOTA_EXCEEDED','fixture');const name=Object.keys(p)[0];return ok({operationId:key,component:name,budget:p[name],componentBudgetRevised:true,stateApplied:false,settingsApplied:false});},
@@ -79,4 +79,18 @@ test('component selector keeps missing values blank, invalid input does not call
 
 test('existing-operation inventory clears consent and close requests cancellation without starting continuation',async()=>{
  const e=fixture();await e.lookup();e.confirm();assert.equal(e.by('apply').disabled,false);let release;e.control.inventoryWait=new Promise(r=>release=r);e.by('inventory-read').click();assert.equal(e.by('confirm').checked,false);assert.equal(e.by('apply').disabled,true);e.by('close').click();assert.equal(e.control.inventorySignal.aborted,true);release();await e.flush();assert.deepEqual(e.calls,['inspect','inventory']);assert.ok(e.by('panel').dataset.operationId);assert.equal(e.by('apply').disabled,true);
+});
+
+test('verified history does not reapply; session undo requires new consent and a verified receipt',async()=>{
+ const e=fixture();e.control.completed=true;
+ e.run(`api.prepareCloneSessionUndo=async()=>{calls.push('protect');return ok({operationId:'undo',targetSha256:'target'});};
+ api.applySessionRestore=async()=>{calls.push('undo');return ok({targetSha256:'target',receiptVerified:true,stateApplied:true});};
+ api.releaseSafetyPreparation=()=>calls.push('release')`);
+ await e.lookup();assert.ok(e.by('confirm').disabled);
+ e.by('undo-prepare').click();await e.flush();assert.ok(e.by('undo-apply').disabled);
+ e.by('close').click();assert.deepEqual(e.calls,['inspect','protect','release']);
+ e.by('open').click();e.by('undo-prepare').click();await e.flush();
+ e.by('undo-confirm').checked=true;e.by('undo-confirm').dispatch('change');
+ e.by('undo-apply').click();await e.flush();
+ assert.match(e.by('undo-message').textContent,/已核验会话撤回/);assert.equal(e.calls.join(),'inspect,protect,release,protect,undo,release');
 });

@@ -16,6 +16,40 @@ function installCloneContinuationUI(host, api, parent) {
     identifier.id = 'ab2-clone-operation'; identifier.type = 'text'; identifier.maxLength = 36; identifier.autocomplete = 'off';
     const lookup = button('查看导入记录', panel, 'lookup', () => { void perform(() => flow.resume(identifier.value.trim())); });
     const identity = element('p', undefined, panel); identity.id = 'ab2-clone-identity';
+    const undoBox=element('div',undefined,panel);
+    element('p','撤回只恢复本次导入应用前的游戏会话。已导入的存档库、设置和日志保留，原生槽位不改写。会先保护你现在的进度。',undoBox);
+    let undo=null,undoController=null;
+    const prepareUndo=button('准备撤回当前会话',undoBox,'undo-prepare',()=>void runUndo(false));
+    const undoLabel=element('label',undefined,undoBox),undoAck=element('input',undefined,undoLabel);
+    undoAck.id='ab2-clone-undo-confirm';undoAck.type='checkbox';
+    element('span','我确认离开现在的进度，恢复导入前的会话',undoLabel);
+    const applyUndo=button('确认撤回当前会话',undoBox,'undo-apply',()=>void runUndo(true));
+    const undoMessage=element('p',undefined,undoBox);undoMessage.id='ab2-clone-undo-message';
+    listen(undoAck,'change',render);
+    function releaseUndo(){
+        undoAck.checked=false;
+        if(undo){api.releaseSafetyPreparation(undo.operationId);undo=null;}
+    }
+    async function runUndo(applying){
+        if(disposed||busy||undoController||undoBox.hidden||(applying&&(!undo||!undoAck.checked)))return;
+        busy=true;undoAck.checked=false;undoController=new host.AbortController();
+        const options={signal:undoController.signal},id=flow.inspect().operationId;
+        undoMessage.textContent=applying?'正在撤回当前会话。':'正在核验原回执并保护当前进度。';render();
+        try{
+            const r=await (applying?api.applySessionRestore(undo.operationId,options):api.prepareCloneSessionUndo(id,options));
+            if(!applying&&r.ok){
+                undo=r.value;
+                if(disposed||options.signal.aborted){releaseUndo();undoMessage.textContent='已取消准备。';return;}
+                undoMessage.textContent='当前进度已保护，尚未撤回。保护编号 '+undo.operationId;
+            }else{
+                const ref=undo?.operationId||r.details?.operationId||id;
+                const verified=applying&&r.ok&&r.value.stateApplied===true&&r.value.receiptVerified===true&&r.value.targetSha256===undo.targetSha256;
+                undoMessage.textContent=(verified?'已核验会话撤回。其他库和配置保留。':
+                    '撤回未完成或结果待核验。'+describe(r)+(r.details?.compensationVerified?' 已确认补偿。':' 请先核对当前状态和回执。'))+' 操作编号 '+ref;
+            }
+        }catch(e){undoMessage.textContent='结果待核验，操作编号 '+(undo?.operationId||id)+'。'+e.message;}
+        finally{if(applying)releaseUndo();busy=false;undoController=null;render();}
+    }
     const ackLabel = element('label', undefined, panel), ack = element('input', undefined, ackLabel);
     ack.id = 'ab2-clone-confirm'; ack.type = 'checkbox';
     element('span', '我确认继续此导入：核验并接收来源内容、恢复尚未应用的当前进度和配置。已确认应用的旧进度不会重放；原生存档槽不改写，mod不会自动安装。', ackLabel);
@@ -38,10 +72,12 @@ function installCloneContinuationUI(host, api, parent) {
     });
     const admissionEditor = installCloneAdmissionBudgetEditor(host,panel,flow,perform,()=>{ack.checked=false;localError=null;render();});
     const inventoryView = installCloneTargetInventoryUI(host,panel,api,flow,perform,()=>{ack.checked=false;localError=null;render();},'ab2-clone');
-    const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); flow.cancel(); render(); });
+    const cancel = button('请求取消当前操作', panel, 'cancel', () => { ack.checked = false; inventoryView.cancel(); undoController?.abort();flow.cancel(); render(); });
     const close = button('关闭', panel, 'close', hide);
     const message = element('p', undefined, panel); message.id = 'ab2-clone-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
     function hide() {
+        if(undoController){undoController.abort();return;}
+        if(undo){releaseUndo();undoMessage.textContent='撤回准备已取消，保护副本保留。';render();}
         ack.checked = false;
         inventoryView.cancel();
         if (busy || flow.inspect().active) { flow.cancel(); render(); return; }
@@ -58,6 +94,9 @@ function installCloneContinuationUI(host, api, parent) {
     function render() {
         if (disposed) return;
         const s = flow.inspect(), active = busy || s.active, r = s.result, facts = r?.ok ? r.value || {} : r?.details || {};
+        undoBox.hidden=!['verified-history','complete'].includes(s.phase)||!api.prepareCloneSessionUndo;
+        prepareUndo.disabled=active||!!undo;undoAck.disabled=active||!undo;
+        applyUndo.disabled=active||!undo||!undoAck.checked;
         panel.dataset.phase = s.phase; panel.dataset.operationId = s.operationId || '';
         panel.dataset.resultCode = r?.code || ''; panel.dataset.active = String(active);
         panel.dataset.coreVerified = String(facts.coreParticipantsVerified === true);
@@ -78,6 +117,7 @@ function installCloneContinuationUI(host, api, parent) {
         if (active) message.textContent = s.cancelRequested ? '已请求取消，正在等待真实结果；可能已有部分内容生效。' :
             s.phase === 'inspecting' ? '正在读取已有记录，尚未执行恢复。' : '正在核验或接续导入，请等待结果。';
         else if (localError) message.textContent = '未完成：' + localError + '。保留原数据、保护包和回执；检查原因后手动操作。';
+        else if(s.phase==='verified-history')message.textContent='导入历史回执已完成。不会重放原导入，可单独准备会话撤回。';
         else if (s.phase === 'complete') message.textContent = '本次支持范围内的导入已完成并核验，可以继续游戏。原生槽位未改写、mod未安装；完整跨设备克隆验收仍未完成。' +
             describeClonePhysicalAttachmentCoverage(facts.cloneCoverage?.physicalAttachmentCoverage) +
             (facts.needsFirstExportInquiry ? '来源缺首载询问记录，仍需按规则重新询问；本入口未自动导出。' : '') +
@@ -95,5 +135,5 @@ function installCloneContinuationUI(host, api, parent) {
     listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); hide(); } });
     const unsubscribe = flow.subscribe(render);
     render();
-    return { dispose() { if (disposed) return; disposed = true; unsubscribe(); admissionEditor.dispose(); inventoryView.dispose(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
+    return { dispose() { if (disposed) return; disposed = true; undoController?.abort();if(!undoController)releaseUndo();unsubscribe(); admissionEditor.dispose(); inventoryView.dispose(); flow.dispose(); for (const fn of cleanup) fn(); root.remove(); } };
 }
