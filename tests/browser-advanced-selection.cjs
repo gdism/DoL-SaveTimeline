@@ -16,7 +16,7 @@ module.exports=async function advancedSelection(){
  take(await r.completeNormalTimelineAttachment(binding(),b.attachmentBudgets));
  return id;
  }
- const id=await attach(),second='attachment:'+await attach();
+ const id=await attach(),id2=await attach(),second='attachment:'+id2,plain='implicit:'+id2;
  by('advanced').click();by('refresh').click();await wait(()=>!by('refresh').disabled);
  const side='attachment:'+id,keys=['current-session',side,'live-library','loaded-library'];
  for(const key of keys)ensure(row(key)&&!row(key).disabled,'unavailable '+key+' '+by('message').textContent);
@@ -28,7 +28,7 @@ module.exports=async function advancedSelection(){
  const create=URL.createObjectURL,results=[];let blob;
  try{
   URL.createObjectURL=function(v){if(v instanceof Blob)blob=v;return create.call(this,v);};
-  for(const subset of [...keys.map(k=>[k]),[...keys,second]]){
+  for(const subset of [...keys.map(k=>[k]),[...keys,second],[side,plain]]){
    by('refresh').click();await wait(()=>!by('refresh').disabled);
    for(const key of subset)row(key).click();
    blob=null;by('main').click();await wait(()=>!by('refresh').disabled);
@@ -38,7 +38,8 @@ module.exports=async function advancedSelection(){
    const flags=[!!v.currentSession,v.timelineAttachments?.length>0,!!v.liveTimeline,!!v.loadedLibrary];
    ensure(!v.confirmedCollection&&flags.every((yes,i)=>yes===subset.includes(keys[i])),'scope');
    const sides=subset.filter(k=>k.startsWith('attachment:')).length;
-   ensure(v.timelineAttachments.length===sides&&v.saves.length===Number(flags[0])+sides,'native count');
+   ensure(v.timelineAttachments.length===sides&&v.saves.length===Number(flags[0])+sides+Number(subset.includes(plain)),'native count');
+   if(subset.includes(plain))ensure(v.implicitRecords.length===2&&v.saves.find(s=>s.backupId===id2).nativeOnly&&by('message').textContent.includes('不能据此整组恢复'),'mixed metadata');
    results.push({flags,sha256:v.sha256,bytes:v.byteCount});
    by('all').click();by('all').click();
   }

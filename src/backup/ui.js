@@ -224,9 +224,9 @@ function installBackupUI(host, api) {
                         if (!result.ok) { missingItems.push({ kind: 'implicit', ref: item.backupId, code: result.code }); continue; }
                         const record=result.value.record,withSide=attachments.has(item.key);
                         if(!record||implicitChoiceRevision(record)!==item.revision)throw Error('隐式备份有变动，请刷新后重试');
-                        if(withSide){
+                        if(attachments.size){
                             const frozen=createArchiveImplicitRecord(host).freeze(record);
-                            timelineAttachments.push(await selectedFrozenAttachment(host,api,frozen,admission.budgets.attachmentBudgets,signal));
+                            if(withSide)timelineAttachments.push(await selectedFrozenAttachment(host,api,frozen,admission.budgets.attachmentBudgets,signal));
                             implicitRecords.push({backupId:item.backupId,record:frozen});
                         }
                         retainSave({kind:'implicit',text:result.value.text,backupId:item.backupId,nativeOnly:!withSide,
@@ -297,6 +297,7 @@ function installBackupUI(host, api) {
             say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
+                (warningCodes.includes('IMPLICIT_ATTACHMENT_NOT_INCLUDED')?'有隐式主体未附对应链，不能据此整组恢复到原备份库。':'')+
                 (warningCodes.length ? '警告：' + warningCodes.join('；') : ''));
         } catch (error) { if (!signal.aborted) say('准备失败：' + error.message); }
         finally { if (token === generation && !disposed) { busy = false; controller = null; render(); } }
