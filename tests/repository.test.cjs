@@ -467,3 +467,27 @@ function completionSetup(){const e=pinSetup();e.run(`repo=createBackupRepository
 test('private normal completion CAS binds immutable sidecar reference, survives native retry and works without rewind readers',async()=>{const e=completionSetup(),r=await run(e,async function(){const first=await repo.save(input),before=copy(records.get(first.value.backupId).payload),s=choose(first.value),completed=await repo.completeAttachment(s,ref(first.value)),record=completed.value.record,again=await repo.completeAttachment(choose(record),ref(record)),stale=await repo.completeAttachment(s,ref(record)),retry=await repo.save(input),native=await createBackupRepository(host,driver,'absent').read(record.backupId),deletion=await repo.remove({backupId:record.backupId,expectedRevision:record.revision,requestId:record.requestId,expectedRecordSha256:record.recordSha256});return {completed,again,stale,retry,native,deletion,payloadEqual:dataTools.stringify(before)===dataTools.stringify(records.get(record.backupId).payload)};});assert.equal(r.completed.ok,true,JSON.stringify(r));assert.equal(r.completed.value.record.status,'ready');assert.equal(r.completed.value.record.attachmentState,'stored-verified');assert.equal(r.completed.value.record.revision,2);assert.equal(r.again.value.alreadyComplete,true);assert.equal(r.again.value.committed,false);assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.retry.value.revision,2);assert.equal(r.native.ok,true);assert.ok(r.native.warnings.some(w=>w.code==='ATTACHMENT_READ_REQUIRED'));assert.equal(r.deletion.code,'DELETE_UNSUPPORTED');assert.equal(r.payloadEqual,true);});
 test('normal completion rejects precommit revision changes or priority and preserves postcommit cancellation truth',async()=>{for(const mode of ['cancel-before','priority','concurrent','cancel-after']){const e=completionSetup();e.context.completionMode=mode;const r=await run(e,async function(){const saved=await repo.save(input),s=choose(saved.value),c=new TestAbortController();if(completionMode==='cancel-before')c.abort();if(completionMode==='concurrent')fault.beforePin=()=>records.get(s.backupId).record.revision++;if(completionMode==='cancel-after')fault.afterCompletion=()=>c.abort();const result=await repo.completeAttachment(s,ref(saved.value),{signal:c.signal,check:()=>{if(completionMode==='priority')throw Object.assign(Error('priority'),{code:'OPERATION_BUSY'});}});return {result,record:records.get(s.backupId).record};});assert.equal(r.result.ok,false,mode);if(mode==='cancel-after'){assert.equal(r.result.code,'RECOVERY_PENDING');assert.equal(r.result.details.committed,true);assert.equal(r.record.attachmentState,'stored-verified');}else{assert.equal(r.result.details.committed,false);assert.equal(r.record.attachmentState,'required-unavailable');}}});
 test('completion reference cannot be changed and malformed bound references fail native reads even with updated checksum',async()=>{const e=completionSetup(),r=await run(e,async function(){const first=await repo.save(input),done=await repo.completeAttachment(choose(first.value),ref(first.value)),record=done.value.record;const changed={...ref(record),wireSha256:'c'.repeat(64)},replace=await repo.completeAttachment(choose(record),changed);const actual=records.get(record.backupId).record;actual.attachmentRef.normalPayloadSha256='d'.repeat(64);const immutable=Object.fromEntries(Object.entries(actual).filter(([k])=>!['status','verifiedAt','revision','recordSha256'].includes(k)));actual.recordSha256=await createByteTools(host).sha256(host.TextEncoder?new host.TextEncoder().encode(dataTools.stringify(immutable)):null);return {replace,read:await repo.read(record.backupId)};});assert.equal(r.replace.code,'ATTACHMENT_IMMUTABLE');assert.equal(r.read.code,'SCHEMA_UNSUPPORTED');});
+
+test('legacy migration uses explicit consent, stable requests and refuses same ID changes',async()=>{
+ const e=setup();
+ e.run(fs.readFileSync(path.join(root,'src/backup/legacy-store-reader.js'),'utf8'));
+ const r=await run(e,async function(){
+   host.StartConfig=StartConfig;host.Engine={isIdle:()=>true};
+   const text=codec.captureCurrent({historyDepth:'all'}).value.text;
+   const record={id:7,ts:1,days:null,passage:'two',saveName:'test',app:'1.0.0',mode:'implicit',size:text.length,text};
+   host.localStorage={getItem:()=>JSON._real_stringify([record])};
+   const backend='localStorage',reader=createLegacyBackupReader(host,()=>false);
+   async function select(){
+     const {id,recordSha256,nativeSha256}=(await reader.page({backend})).value.entries[0];
+     return {backend,id,recordSha256,nativeSha256};
+   }
+   const q=await select(),blocked=await reader.migrate(q,false,repo),before=records.size;
+   const first=await reader.migrate(q,true,repo),again=await reader.migrate(q,true,repo);
+   record.days=3;
+   const conflict=await reader.migrate(await select(),true,repo);
+   return {blocked,before,first,again,conflict,count:records.size};
+ });
+ assert.equal(r.blocked.code,'CONFIRMATION_REQUIRED');assert.equal(r.before,0);
+ assert.equal(r.first.ok,true,JSON.stringify(r.first));assert.equal(r.again.value.backupId,r.first.value.backupId);
+ assert.equal(r.conflict.code,'WRITE_CONFLICT');assert.equal(r.count,1);
+});

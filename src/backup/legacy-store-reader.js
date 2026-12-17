@@ -144,7 +144,7 @@ function createLegacyBackupReader(host,isDisposed) {
             return ok({backend:query.backend,entry:row,nativeBodiesVerified:false,migrationCompleted:false});
         }catch(e){return failure(e.code||'REQUEST_INVALID','reread-legacy-backup',{reason:e.message,persistentDataWritten:false});}
     }
-    async function inspectBody(input,options){
+    async function inspectBody(input,options,accept){
         const observed=await reread(input,options);
         if(!observed.ok)return observed;
         const {backend,entry}=observed.value;
@@ -158,7 +158,25 @@ function createLegacyBackupReader(host,isDisposed) {
         facts.sourceVersion=typeof version==='string'?version:null;
         if(version!=='0.5.12.13'||host.StartConfig?.version!==version||!host.Config?.saves?.id||!host.Story?.domId)
             return ok({...facts,problem:{code:'ENVIRONMENT_MISMATCH',reason:'Missing or unsupported game identity or version'}});
+        if(accept)return accept(facts,entry.record.text);
         return ok({...facts,admissible:true,problem:null,summary:checked.value.summary},checked.warnings);
     }
-    return Object.freeze({inspectBody,page:(input,options)=>read(input,options),reread});
+    async function migrate(input,confirmed,services,options){
+        if(confirmed!==true)return failure('CONFIRMATION_REQUIRED','migrate-legacy-backup');
+        try{
+            const result=await inspectBody(input,options,async(facts,text)=>{
+                const digest=await bytes.sha256(bytes.bytes('ab1-migration-v1:'+facts.backend+':'+facts.id));
+                const requestId=[digest.slice(0,8),digest.slice(8,12),'8'+digest.slice(13,16),'a'+digest.slice(17,20),digest.slice(20,32)].join('-');
+                if(isDisposed()||options?.signal?.aborted)return failure('CANCELLED','migrate-legacy-backup');
+                const saved=await services.save({requestId,text,profileRef:null,sourceBackend:'import',
+                    captureRevision:facts.recordSha256},options);
+                if(!saved.ok)return saved;
+                return ok({...facts,admissible:true,requestId,backupId:saved.value.backupId,
+                    status:saved.value.status,sourceDeleted:false},saved.warnings);
+            });
+            if(result.ok&&!result.value.admissible)return failure('LEGACY_BODY_REJECTED','migrate-legacy-backup',result.value);
+            return result;
+        }catch(e){return failure(e.code||'LEGACY_MIGRATION_FAILED','migrate-legacy-backup',{reason:e.message});}
+    }
+    return Object.freeze({migrate,inspectBody:(input,options)=>inspectBody(input,options),page:(input,options)=>read(input,options),reread});
 }
