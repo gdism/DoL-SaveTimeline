@@ -70,7 +70,7 @@ function installBackupUI(host, api) {
         const counts = prepared?.nativeCounts;
         summary.textContent = counts ? '已准备 ' + (counts.current + counts.slots + counts.implicit) + ' 份正常存档：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit +
             '；ZIP 实际 ' + prepared.byteCount + ' 字节。原勾选保持不变，修改选择会取消这个已准备包。' :
-            '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（估算，未含清单、mod 与 ZIP 开销）。';
+            '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（未计入大小待定的槽位及清单、mod 与 ZIP 开销）。';
         main.disabled = busy || (!prepared && !selected.length);
         main.textContent = prepared ? '下载 ZIP' : '备份';
         main.title = prepared ? '点击请求浏览器下载准备好的 ZIP' : !selected.length ? '请展开高级内容并选择可导出主体' : '准备本次所选内容的 ZIP';
@@ -98,7 +98,7 @@ function installBackupUI(host, api) {
                 if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
                 addImplicit(page.value.entries); cursor = page.value.nextCursor;
             } else {
-                const results = await Promise.allSettled([api.enumerateSlots(['idb', 'legacy']), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
+                const results = await Promise.allSettled([enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
                 if (token !== generation || disposed) return;
                 inventory = []; notices = []; cursor = null;
                 const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
@@ -110,7 +110,7 @@ function installBackupUI(host, api) {
                     for (const backend of slots.value.backends) if (backend.status !== 'available') notices.push('槽位后端不可用：' + backend.backend + ' [' + (backend.error?.code || backend.status) + ']');
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
                         group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id,
-                        available: item.status === 'readable', reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
+                        available: item.status === (typeof api.enumerateSlotRevisions==='function'?'observed':'readable'), reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
                         revision: item.revision, byteCount: item.byteCount });
                 } else notices.push('槽位枚举失败：' + describe(slots));
                 if (hidden.ok) { addImplicit(hidden.value.entries); cursor = hidden.value.nextCursor; }
@@ -189,7 +189,8 @@ function installBackupUI(host, api) {
                             if (result.code === 'SOURCE_CHANGED') { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
                             missingItems.push({ kind: 'slot', ref: item.label, code: result.code }); continue;
                         }
-                        retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: result.value.revision });
+                        if(result.value.revision!==item.revision){invalidate();say('槽位已变更，请刷新后重试。');return;}
+                        retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: item.revision });
                     } else if (item.group === 'implicit') {
                         const result = await api.readImplicit(item.backupId);
                         if (signal.aborted || disposed || token !== generation) return;
@@ -224,6 +225,15 @@ function installBackupUI(host, api) {
                     retryRequest = request; partial.hidden = false;
                 }
                 return;
+            }
+            if (!collected) {
+                let keep=false;
+                try {
+                    const unchanged=await verifySelectedSlotRevisions(api,request.saves);
+                    if (signal.aborted || token!==generation || disposed) return;
+                    if (!unchanged) { invalidate(); say('准备期间槽位已变更或无法复核，请刷新并重新选择。'); return; }
+                    keep=true;
+                } finally { if(!keep)api.releaseExport(result.value.handle); }
             }
             const counts = collected?.value.counts;
             if (savedOnly) {

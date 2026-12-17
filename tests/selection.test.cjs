@@ -41,3 +41,17 @@ test('unavailable groups are disabled and removing a source removes its choice',
     assert.equal(m.state('slots').disabled,true); assert.equal(m.has('slot:1'),false);
     assert.equal(m.choose('slot:bad',true),false); assert.equal(m.choose('missing',true),false);
 });
+
+test('advanced refresh and publication check revisions without converting slot bodies',async()=>{
+ const c=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),c);
+ const slotRef={backend:'idb',kind:'manual',id:'1'},selected=[{kind:'slot',slotRef,sourceRevision:'a'}];
+ let revision='a',calls=0;
+ const api={enumerateSlots(){throw Error('unexpected conversion');},enumerateSlotRevisions:async()=>{
+   calls++;return {ok:true,value:{slots:[{slotRef,status:'observed',nativeBodyVerified:false,revision}]}};
+ }};
+ await c.enumerateBackupChoices(api);
+ assert.equal(await c.verifySelectedSlotRevisions(api,selected),true);
+ revision='b';assert.equal(await c.verifySelectedSlotRevisions(api,selected),false);
+ assert.equal(calls,3);
+});

@@ -30,3 +30,21 @@ function createBackupSelection() {
             item.slotRef ? { slotRef: Object.assign({}, item.slotRef) } : {}))
     });
 }
+
+function enumerateBackupChoices(api){
+    const backends=['idb','legacy'];
+    return typeof api.enumerateSlotRevisions==='function'?
+        api.enumerateSlotRevisions(backends):api.enumerateSlots(backends);
+}
+async function verifySelectedSlotRevisions(api,saves){
+    const selected=saves.filter(s=>s.kind==='slot');
+    if(!selected.length)return true;
+    const result=await enumerateBackupChoices(api);
+    if(!result.ok)return false;
+    const key=ref=>JSON.stringify([ref.backend,ref.kind,ref.id]);
+    const slots=new Map(result.value.slots.map(row=>[key(row.slotRef),row]));
+    return selected.every(s=>{
+        const row=slots.get(key(s.slotRef));
+        return row?.status===(typeof api.enumerateSlotRevisions==='function'?'observed':'readable')&&!!s.sourceRevision&&row.revision===s.sourceRevision;
+    });
+}
