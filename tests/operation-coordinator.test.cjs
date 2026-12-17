@@ -68,3 +68,19 @@ test('active mutation is visible to peers only inside synchronous application an
  const f=setup(),x=await f.run(async function(){await a.apply(a.prepare('restore-current').value.ticket,'s',()=> 's',()=>{throw Error('failed');});return b.inspect().value;});
  assert.equal(x.activeMutation,null);assert.ok(x.recoveryPending);
 });
+
+test('denied lock lookup or request preserves read access and does not enter mutation',async()=>{
+ const f=setup(),r=await f.run(async function(){
+  let calls=0;const ticket=a.prepare('restore-current').value.ticket;
+  const apply=()=>a.apply(ticket,'s',()=> 's',()=>calls++);
+  host.navigator={get locks(){throw Error('blocked');}};
+  const mode=a.inspect().value.mutationMode,lookup=await apply();
+  host.navigator={locks:{request:async()=>{throw Error('denied');}}};
+  const denied=await apply();
+  return {mode,lookup,denied,calls,read:a.inspect().ok,valid:a.check(ticket).ok};
+ });
+ assert.equal(r.mode,'unsupported');assert.equal(r.calls,0);assert.ok(r.read&&r.valid);
+ for(const result of [r.lookup,r.denied]){
+  assert.equal(result.code,'OPERATION_LOCK_FAILED');assert.equal(result.details.applicationAttempted,false);
+ }
+});

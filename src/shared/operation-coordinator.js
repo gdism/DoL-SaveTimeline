@@ -27,7 +27,15 @@ function acquireOperationSession(host,moduleName){
             function onFullRestore(listener){if(!live()||typeof listener!=='function')return null;const item={owner,listener};fullRestoreListeners.add(item);return ()=>fullRestoreListeners.delete(item);}
             function notifyFullRestore(items,event){let accepted=0;const problems=[];for(const item of items){if(!owners.has(item.owner)||!fullRestoreListeners.has(item))continue;try{const r=item.listener(Object.freeze(event));if(r&&typeof r.then==='function'){r.catch?.(()=>{});throw Error('Synchronous restore observer required');}if(!r?.ok)problems.push({code:r?.code||'RESTORE_OBSERVATION_FAILED'});else accepted++;}catch(e){problems.push({code:e.code||'RESTORE_OBSERVATION_FAILED',reason:e.message});}}return {observers:accepted+problems.length,accepted,problems};}
             function settleFullRestore(ticket,verified){const entry=tickets.get(ticket);if(!live()||!entry||entry.owner!==owner||!entry.fullRestore||verified!==true||activeMutation||uncertain)return failure('OPERATION_INVALID','settle-complete-restore');if(entry.fullRestore.settled)return ok(entry.fullRestore.result);entry.fullRestore.settled=true;const result=notifyFullRestore(entry.fullRestore.listeners,{phase:'verified',operationId:ticket.operationId,source:Object.freeze(scope())});entry.fullRestore.result=result;return ok(result);}
-            function inspect(){return ok({ownerId:owner.id,disposed:!live(),source:scope(),mutationMode:typeof host.navigator?.locks?.request==='function'?'web-locks':'unsupported',activeMutation:activeMutation?Object.assign({},activeMutation):null,recoveryPending:uncertain?{operationId:uncertain.operationId,reason:uncertain.reason}:null});}
+            function lockRequest(){
+                const locks=host.navigator?.locks;
+                return typeof locks?.request==='function'?locks.request.bind(locks):null;
+            }
+            function lockMode(){
+                try{return lockRequest()?'web-locks':'unsupported';}
+                catch{return 'unsupported';}
+            }
+            function inspect(){return ok({ownerId:owner.id,disposed:!live(),source:scope(),mutationMode:lockMode(),activeMutation:activeMutation?Object.assign({},activeMutation):null,recoveryPending:uncertain?{operationId:uncertain.operationId,reason:uncertain.reason}:null});}
             function prepare(kind){
                 if(!live())return failure('MODULE_DISPOSED','prepare-operation');
                 if(activeMutation)return failure('OPERATION_BUSY','prepare-operation',{operationId:activeMutation.operationId});
@@ -47,9 +55,12 @@ function acquireOperationSession(host,moduleName){
             async function apply(ticket,expectedSignature,readSignature,mutate,options){
                 const first=check(ticket);if(!first.ok)return first;
                 if(typeof expectedSignature!=='string'||typeof readSignature!=='function'||typeof mutate!=='function')return failure('REQUEST_INVALID','apply-operation');
-                const locks=host.navigator?.locks;if(typeof locks?.request!=='function')return failure('ENGINE_UNSUPPORTED','apply-operation',{reason:'Web Locks unavailable; dangerous modification refused'});
+
                 let attempted=false;
-                try{return await locks.request('AutoBackup2.game.'+first.value.namespace,{mode:'exclusive',ifAvailable:true},lock=>{
+                try{
+                    const request=lockRequest();
+                    if(!request)return failure('ENGINE_UNSUPPORTED','apply-operation',{applicationAttempted:false,reason:'Web Locks unavailable; cross-tab state change refused'});
+                    return await request('AutoBackup2.game.'+first.value.namespace,{mode:'exclusive',ifAvailable:true},lock=>{
                     if(!lock)return failure('OPERATION_BUSY','apply-operation');
                     const current=check(ticket);if(!current.ok)return current;
                     if(options?.signal?.aborted)return failure('CANCELLED','apply-operation');
