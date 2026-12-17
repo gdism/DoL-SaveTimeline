@@ -112,7 +112,7 @@ const exerciseRecoverySafety = process.argv.includes('--recovery-safety');
 const exerciseRestoreSemantics = process.argv.includes('--restore-semantics');
 const exerciseArchiveNativeRestore = process.argv.includes('--archive-native-restore');
 const exerciseNativeSaveRestoreUI = process.argv.includes('--native-save-restore-ui');
-const exerciseNativeSaveRestore = process.argv.includes('--native-save-restore') || exerciseNativeSaveRestoreUI || exerciseArchiveNativeRestore;
+const exerciseNativeSaveRestore = process.argv.includes('--legacy-migration') || process.argv.includes('--native-save-restore') || exerciseNativeSaveRestoreUI || exerciseArchiveNativeRestore;
 const exerciseSessionRestore = process.argv.includes('--session-restore') || exerciseNativeSaveRestore;
 const exerciseMomentDelta = process.argv.includes('--moment-delta');
 const exerciseWindowCache = process.argv.includes('--window-cache');
@@ -601,7 +601,7 @@ async function check(profile, html) {
             if(report.momentDelta?.status!=='passed')throw Error('Real moment delta checks failed');save();
         }
         if(exerciseSessionRestore){
-            report.stage='session-restore';save();const exercise=require(exerciseNativeSaveRestore?'../tests/browser-native-save-restore.cjs':'../tests/browser-session-restore.cjs'),mode=exerciseArchiveNativeRestore?'archive':exerciseNativeSaveRestoreUI?'ui':process.argv.includes('--receipt-failure')?'receipt':'flow';
+            report.stage='session-restore';save();const exercise=require(exerciseNativeSaveRestore?'../tests/browser-native-save-restore.cjs':'../tests/browser-session-restore.cjs'),mode=process.argv.includes('--legacy-migration')?'legacy':exerciseArchiveNativeRestore?'archive':exerciseNativeSaveRestoreUI?'ui':process.argv.includes('--receipt-failure')?'receipt':'flow';
             report.sessionRestore=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('start')+',null,'+JSON.stringify(mode)+')');
             if(report.sessionRestore?.status!=='passed')throw Error('Protected session restoration failed');save();
             const previous=(await client.send('Page.getFrameTree')).frameTree.frame.loaderId;await client.send('Page.reload',{ignoreCache:true});
@@ -609,6 +609,34 @@ async function check(profile, html) {
             await waitFor(client,'document.readyState==="complete" && !!(window.AutoBackup2Rewind||window.AutoBackup2Backup)?.prepareSessionRestore && typeof JSON._real_stringify==="function"',45);
             report.sessionRestoreResume=await client.evaluate('('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report.sessionRestore)+','+JSON.stringify(mode)+')');
             if(report.sessionRestoreResume?.status!=='passed')throw Error('Persistent recovery guard failed after reload');save();
+            if(mode==='legacy'){
+                const outFile=path.join(folder,'migrated.save'),item=report.sessionRestoreResume.exported;
+                fs.writeFileSync(outFile,item.body,{flag:'wx'});
+                if(digest(fs.readFileSync(outFile))!==item.sha256)throw Error('Migration export mismatch');
+                delete item.body;
+                if(profile==='combined'){
+                    const source=record.profiles.find(p=>p.profile==='backup-only');
+                    if(source.browserProfile.path===report.browserProfile.path||source.origin===report.origin)throw Error('Independent migration target required');
+                    const file=fs.readFileSync(path.join(out,'backup-only','migrated.save'),'utf8');
+                    const expected=source.sessionRestoreResume.exported;
+                    if(digest(file)!==expected.sha256)throw Error('Migration source changed');
+                    async function loadMigrated(text,expected){
+                        const api=window.AutoBackup2Backup,{State,Engine,Save}=SugarCube;
+                        const prep=await api.prepareNativeSaveRestore(text);
+                        if(!prep.ok||!(await api.readSafetyCopy(prep.value.operationId)).value?.usable)throw Error('Migration safety unavailable');
+                        const result=await api.applySessionRestore(prep.value.operationId);
+                        if(!result.ok||!result.value.receiptVerified||result.value.targetSha256!==expected.sha256||
+                            State.variables.ab2MigratedStep!==expected.marker||State.activeIndex!==expected.index)throw Error('Migration cross-profile identity mismatch');
+                        Engine.play(State.passage);
+                        const index=State.activeIndex,next=Save.serialize();
+                        State.variables.ab2MigratedStep='pre-load sentinel';
+                        if(!next||Save.deserialize(next)===null||State.activeIndex!==index||State.variables.ab2MigratedStep!==expected.marker)throw Error('Migration resave failed');
+                        return {status:'passed',operationId:prep.value.operationId,sourceSha256:expected.sha256};
+                    }
+                    report.crossMigration=await client.evaluate('('+loadMigrated.toString()+')('+JSON.stringify(file)+','+JSON.stringify(expected)+')');
+                }
+                save();
+            }
         }
         if(exerciseRestoreSemantics){
             report.stage='restore-semantics';save();const exercise=require('../tests/browser-restore-semantics.cjs');

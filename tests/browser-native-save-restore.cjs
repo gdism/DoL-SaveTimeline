@@ -1,6 +1,6 @@
 // Owned healthy native file; reference parsing below is the game's parser on our generated test bytes only.
 module.exports=async function nativeSaveRestore(phase,previous,mode){
- const api=window.AutoBackup2Backup,sc=window.SugarCube;if(!api)return {status:'passed',backupAbsent:true};const S=sc.State,E=sc.Engine,pause=ms=>new Promise(r=>setTimeout(r,ms)),ensure=(v,m)=>{if(!v)throw Error(m);},text=JSON._real_stringify.bind(JSON),hash=async w=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(w))),b=>b.toString(16).padStart(2,'0')).join(''),cap=()=>{const r=api.captureSessionSnapshot();ensure(r.ok,'Complete capture failed '+text(r));return r.value.wire;},mark=stage=>window.__ab2EntryRestoreProgress={stage,at:performance.now()};
+ const api=window.AutoBackup2Backup,sc=window.SugarCube;if(!api&&mode==='legacy')throw Error('Backup module missing');if(!api)return {status:'passed',backupAbsent:true};const S=sc.State,E=sc.Engine,pause=ms=>new Promise(r=>setTimeout(r,ms)),ensure=(v,m)=>{if(!v)throw Error(m);},text=JSON._real_stringify.bind(JSON),hash=async w=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(w))),b=>b.toString(16).padStart(2,'0')).join(''),cap=()=>{const r=api.captureSessionSnapshot();ensure(r.ok,'Complete capture failed '+text(r));return r.value.wire;},mark=stage=>window.__ab2EntryRestoreProgress={stage,at:performance.now()};
  async function prepareArchive(file){
   // Owned standard ZIP STORE fixture, separate from the product's ZIP writer.
   const encoder=new TextEncoder(),entryId=crypto.randomUUID(),raw=JSON._real_parse(window.LZString.decompressFromBase64(file)),game=api.inspectGame().value,mods=await api.inspectMods();ensure(mods.ok,'Owned loader metadata unavailable');const nativeSha256=await hash(file),path='saves/current/'+entryId+'.save',manifest={packageVersion:1,producerVersion:'owned-fixture',createdAt:new Date().toISOString(),requestId:crypto.randomUUID(),selection:{saves:[{kind:'current'}],mods:null},completion:'complete',coverage:{scope:'selected-content',fullClone:false},continuity:{state:'not-provided',path:null},environment:{gameVersion:game.gameVersion,engineVersion:game.engineVersion,loaderVersion:mods.value.loaderVersion},entries:[{entryId,kind:'current-save',path,bytes:encoder.encode(file).length,sha256:nativeSha256,formatVersion:'dol-native-save-v1',historyCount:(raw.state.history||raw.state.delta).length,activeIndex:raw.state.index}],warnings:[],missingItems:[]};
@@ -22,10 +22,35 @@ module.exports=async function nativeSaveRestore(phase,previous,mode){
  }
  window.AutoBackup2Rewind?.cancelAutomaticTimelineRecording();for(let i=0;i<1000&&window.AutoBackup2Rewind?.inspectReadPriority().value?.realtimeBusy;i++)await pause(10);
  E.play('Start2');for(let i=0;i<4;i++)E.play('Orphanage Intro');for(let i=0;i<100&&!S.variables.weatherObj?.starSeed;i++)await pause(20);ensure(E.isIdle()&&!document.querySelector('#passages .error'),'Healthy native source unavailable');
- if(phase==='resume'){
-  const receipt=await api.inspectRecoveryJob(previous.successOperationId);ensure(receipt.ok&&receipt.value.job.phase==='application-applied','Applied receipt missing after page reload');const p=await prepareFile(previous.nativeText);ensure(p.ok,'Reload native prepare failed '+text(p));const safe=await api.readSafetyCopy(p.value.operationId);ensure(safe.ok&&safe.value.usable,'Reload protection unavailable');const applied=await applyFile(p.value.operationId),current=cap(),currentSha=await hash(current);ensure(applied.ok&&applied.value.stateApplied&&applied.value.receiptVerified&&applied.value.targetSha256===previous.targetSha&&S.variables.ab2NativeTarget===11&&S.history.length===previous.nativeHistoryCount&&S.activeIndex===previous.nativeIndex&&currentSha===applied.value.appliedSnapshotSha256,'Reload native target comparison '+text({applied,expectedTargetSha:previous.targetSha,currentSha,currentChars:current.length,marker:S.variables.ab2NativeTarget,currentNativeSha:p.value.targetNativeSha256,expectedNativeSha:await hash(previous.nativeText)}));return {status:'passed',pageReloadReceiptVerified:true,newPreparationRequired:true,protectedNativeApply:true,synchronousCompleteTargetVerified:true,exactStateAfterAwait:currentSha===applied.value.appliedSnapshotSha256,currentSha,sourceNativeSha256:p.value.targetNativeSha256};
+ async function migrated(file,resume){
+  const key='dolAutoBackup.backups.v1',backend='localStorage';
+  const raw=text([{id:1,ts:1,days:null,passage:'Start',saveName:'owned',app:'1.0.0',mode:'implicit',size:file.length,text:file}]);
+  if(!resume){ensure(localStorage.getItem(key)===null,'legacy source exists');localStorage.setItem(key,raw);}
+  ensure(localStorage.getItem(key)===raw,'legacy source changed');
+  for(let n=0;n<3000&&window.AutoBackup2Rewind?.inspectReadPriority().value.realtimeBusy;n++)await pause(20);
+  const page=await api.readLegacyBackupPage({backend});ensure(page.ok,'legacy page '+page.code);
+  const {id,recordSha256,nativeSha256}=page.value.entries[0],q={backend,id,recordSha256,nativeSha256};
+  const initial=await api.inspectLegacyMigration(q);
+  ensure(initial.ok&&initial.value.nativeBodyMigrated===resume,'legacy receipt '+text(initial).slice(0,240));
+  const saved=await api.migrateLegacyBackup(q,true);
+  ensure(saved.ok&&saved.value.nativeBodyMigrated,'migration '+text(saved).slice(0,240));
+  if(resume)ensure(previous.migration.backupId===saved.value.backupId,'duplicate migration');
+  const read=await api.readImplicit(saved.value.backupId);
+  ensure(read.ok&&read.value.text===file&&localStorage.getItem(key)===raw,'migration readback');
+  return {file:read.value.text,receipt:saved.value};
  }
- mark('native-file-reference');for(let i=0;i<4;i++)E.play(S.passage);S.goTo(S.history.length-2);E.show();S.variables.ab2NativeTarget=11;E.play(S.passage);E.play(S.passage);S.goTo(S.history.length-2);E.show();const file=sc.Save.serialize();ensure(window.LZString.decompressFromBase64(file).includes('ab2NativeTarget'),'Owned marker never entered native file');
+ if(phase==='resume'){
+  const reread=mode==='legacy'?await migrated(previous.nativeText,true):null;
+  if(reread)for(const key of ['requestId','backupId','recordSha256','nativeSha256'])ensure(reread.receipt[key]===previous.migration[key],'migration identity '+key);
+  const receipt=await api.inspectRecoveryJob(previous.successOperationId);ensure(receipt.ok&&receipt.value.job.phase==='application-applied','Applied receipt missing after page reload');const p=await prepareFile(reread?.file??previous.nativeText);ensure(p.ok,'Reload native prepare failed '+text(p));const safe=await api.readSafetyCopy(p.value.operationId);ensure(safe.ok&&safe.value.usable,'Reload protection unavailable');const applied=await applyFile(p.value.operationId),current=cap(),currentSha=await hash(current);ensure(applied.ok&&applied.value.stateApplied&&applied.value.receiptVerified&&applied.value.targetSha256===previous.targetSha&&S.variables.ab2NativeTarget===11&&S.history.length===previous.nativeHistoryCount&&S.activeIndex===previous.nativeIndex&&currentSha===applied.value.appliedSnapshotSha256,'Reload native target comparison '+text({applied,expectedTargetSha:previous.targetSha,currentSha,currentChars:current.length,marker:S.variables.ab2NativeTarget,currentNativeSha:p.value.targetNativeSha256,expectedNativeSha:await hash(previous.nativeText)}));let exported;
+  if(reread){
+   S.variables.ab2MigratedStep=crypto.randomUUID();E.play(S.passage);
+   const body=sc.Save.serialize();
+   exported={body,marker:S.variables.ab2MigratedStep,index:S.activeIndex,sha256:await hash(body)};
+  }
+  return {status:'passed',exported,pageReloadReceiptVerified:true,newPreparationRequired:true,protectedNativeApply:true,synchronousCompleteTargetVerified:true,exactStateAfterAwait:currentSha===applied.value.appliedSnapshotSha256,currentSha,sourceNativeSha256:p.value.targetNativeSha256};
+ }
+ mark('native-file-reference');for(let i=0;i<4;i++)E.play(S.passage);S.goTo(S.history.length-2);E.show();S.variables.ab2NativeTarget=11;E.play(S.passage);E.play(S.passage);S.goTo(S.history.length-2);E.show();const original=sc.Save.serialize(),migration=mode==='legacy'?await migrated(original,false):null,file=migration?.file??original;ensure(window.LZString.decompressFromBase64(file).includes('ab2NativeTarget'),'Owned marker never entered native file');
  // Independent reference uses the game's ordinary loader on our generated file.
  const native=JSON._real_parse(window.LZString.decompressFromBase64(file)),history=native.state.history||native.state.delta,index=native.state.index;
  ensure(sc.Save.deserialize(file)!==null,'Independent native reference failed');
@@ -60,6 +85,6 @@ module.exports=async function nativeSaveRestore(phase,previous,mode){
    }
   }finally{sc.Save.onLoad.delete(hold);}
   ensure(saveCount===0&&loadCount===4,'Native loads must run once each and must not run save hooks');
-  return {status:'passed',archiveSelectionUsed:mode==='archive',playerUIUsed:mode==='ui',playerReadyCancelVerified:mode==='ui',successOperationId:p.value.operationId,nativeText:file,targetSha,nativeHistoryCount:history.length,nativeIndex:index,fullNativeHistory:true,targetMatchesIndependentNativeReference:true,completeProtectionVerified:true,nativeContinuationEqual:true,protectedUndoVerified:true,staleRefused:true,cancelled:true,nativeSaveCallbacks:saveCount,nativeLoadCallbacks:loadCount,nativeMetadataVariants:variants,scope:'Reviewed current-version QC1 ordinary native load with onLoad; page reload is not a new process'};
+  return {status:'passed',migration:migration?.receipt,archiveSelectionUsed:mode==='archive',playerUIUsed:mode==='ui',playerReadyCancelVerified:mode==='ui',successOperationId:p.value.operationId,nativeText:file,targetSha,nativeHistoryCount:history.length,nativeIndex:index,fullNativeHistory:true,targetMatchesIndependentNativeReference:true,completeProtectionVerified:true,nativeContinuationEqual:true,protectedUndoVerified:true,staleRefused:true,cancelled:true,nativeSaveCallbacks:saveCount,nativeLoadCallbacks:loadCount,nativeMetadataVariants:variants,scope:'Reviewed current-version QC1 ordinary native load with onLoad; page reload is not a new process'};
  }finally{sc.Save.onSave.delete(save);sc.Save.onLoad.delete(load);}
 };
