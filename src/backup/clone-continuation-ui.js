@@ -16,6 +16,21 @@ function installCloneContinuationUI(host, api, parent) {
     identifier.id = 'ab2-clone-operation'; identifier.type = 'text'; identifier.maxLength = 36; identifier.autocomplete = 'off';
     const lookup = button('查看导入记录', panel, 'lookup', () => { void perform(() => flow.resume(identifier.value.trim())); });
     const identity = element('p', undefined, panel); identity.id = 'ab2-clone-identity';
+    const pendingMessage=element('p',undefined,panel);pendingMessage.id='ab2-clone-pending-result';
+    const pendingButton=button('只读查询未确认的恢复操作',panel,'pending',async()=>{
+        if(busy||disposed)return;
+        busy=true;ack.checked=false;undoAck.checked=false;render();
+        try{
+            const response=await api.inspectPendingRecovery();
+            if(!response.ok){pendingMessage.textContent='查询失败。'+describe(response);return;}
+            const rows=response.value.pending;
+            pendingMessage.textContent=rows.length?'以下操作的应用结果未确认，请保留保护副本，勿重复执行。'+
+                rows.map(row=>row.module+' / '+row.phase+' / '+row.operationId).join('；'):
+                '当前游戏的已知恢复库没有待核验操作。这不证明所有导入都已完成。';
+        }catch(error){pendingMessage.textContent='查询失败。'+error.message;}
+        finally{busy=false;render();}
+    });
+    pendingButton.hidden=!api.inspectPendingRecovery;
     const undoBox=element('div',undefined,panel);
     element('p','撤回只恢复本次导入应用前的游戏会话。已导入的存档库、设置和日志保留，原生槽位不改写。会先保护你现在的进度。',undoBox);
     let undo=null,undoController=null;
@@ -42,10 +57,15 @@ function installCloneContinuationUI(host, api, parent) {
                 if(disposed||options.signal.aborted){releaseUndo();undoMessage.textContent='已取消准备。';return;}
                 undoMessage.textContent='当前进度已保护，尚未撤回。保护编号 '+undo.operationId;
             }else{
-                const ref=undo?.operationId||r.details?.operationId||id;
+                const ref=undo?.operationId||r.details?.operationId||'尚未生成';
+                const pendingIds=r.details?.pending?.map(row=>row.operationId).join('、');
                 const verified=applying&&r.ok&&r.value.stateApplied===true&&r.value.receiptVerified===true&&r.value.targetSha256===undo.targetSha256;
+                const outcome=r.details?.compensationVerified?'已核验补偿，当前会话已恢复到撤回操作前。':
+                    r.details?.stateApplied===false&&!r.details?.applicationAttempted?'本次没有应用会话。':
+                    '当前会话结果待核验，请勿重放，重启后可查询未确认的恢复操作。';
                 undoMessage.textContent=(verified?'已核验会话撤回。其他库和配置保留。':
-                    '撤回未完成或结果待核验。'+describe(r)+(r.details?.compensationVerified?' 已确认补偿。':' 请先核对当前状态和回执。'))+' 操作编号 '+ref;
+                    '撤回未完成。'+describe(r)+'。'+outcome+'原导入的库和设置不随本次撤回改变。')+
+                    ' 原导入编号 '+id+'，本次操作编号 '+ref+(pendingIds?'。待核验编号 '+pendingIds:'');
             }
         }catch(e){undoMessage.textContent='结果待核验，操作编号 '+(undo?.operationId||id)+'。'+e.message;}
         finally{if(applying)releaseUndo();busy=false;undoController=null;render();}
@@ -94,6 +114,7 @@ function installCloneContinuationUI(host, api, parent) {
     function render() {
         if (disposed) return;
         const s = flow.inspect(), active = busy || s.active, r = s.result, facts = r?.ok ? r.value || {} : r?.details || {};
+        pendingButton.disabled=active;
         undoBox.hidden=!['verified-history','complete'].includes(s.phase)||!api.prepareCloneSessionUndo;
         prepareUndo.disabled=active||!!undo;undoAck.disabled=active||!undo;
         applyUndo.disabled=active||!undo||!undoAck.checked;

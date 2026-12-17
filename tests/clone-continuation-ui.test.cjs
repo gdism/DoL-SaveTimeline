@@ -94,3 +94,17 @@ test('verified history does not reapply; session undo requires new consent and a
  e.by('undo-apply').click();await e.flush();
  assert.match(e.by('undo-message').textContent,/已核验会话撤回/);assert.equal(e.calls.join(),'inspect,protect,release,protect,undo,release');
 });
+
+test('pending operation lookup is read only and an uncertain undo does not claim compensation',async()=>{
+ const e=fixture();e.control.completed=true;
+ e.run(`api.prepareCloneSessionUndo=async()=>ok({operationId:'undo',targetSha256:'target'});
+ api.applySessionRestore=async()=>failure('RECOVERY_PENDING','apply',{stateApplied:null,applicationAttempted:true});
+ api.releaseSafetyPreparation=()=>calls.push('release');
+ api.inspectPendingRecovery=async()=>ok({pending:[{operationId:'undo',phase:'recovery-pending',module:'backup'}]});`);
+ await e.lookup();e.by('undo-prepare').click();await e.flush();e.by('undo-confirm').checked=true;e.by('undo-confirm').dispatch('change');
+ e.by('undo-apply').click();await e.flush();
+ assert.match(e.by('undo-message').textContent,/待核验.*undo/);
+ assert.doesNotMatch(e.by('undo-message').textContent,/已核验补偿/);
+ e.by('pending').click();await e.flush();assert.match(e.by('pending-result').textContent,/recovery-pending.*undo/);
+ assert.equal(e.calls.join(),'inspect,release');
+});

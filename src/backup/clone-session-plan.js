@@ -25,12 +25,20 @@ async function prepareCloneSessionUndo(api,workflowId,options){
         const child=take(await api.inspectCloneSessionApplication(childId));check();
         const plan=child.plan;
         if(!child.childReceiptVerified||child.stateApplied!==true||plan.operationId!==childId||
-            plan.parentProtectionId!==head.request.protectionId||plan.sourceArchiveSha256!==head.sourceArchiveSha256)
+            plan.parentProtectionId!==head.request.protectionId||plan.sourceArchiveSha256!==head.sourceArchiveSha256||
+            !head.parentHeaderSha256||plan.parentHeaderSha256!==head.parentHeaderSha256||
+            !head.sourceSessionSha256||plan.sourceSessionSha256!==head.sourceSessionSha256)
             fail('CLONE_PLAN_INVALID','Applied session does not belong to this import');
         const {copy}=take(await api.readSafetyCopy(childId,options));check();
         if(copy.operationId!==childId||copy.module!=='backup'||copy.payloadSha256!==plan.childSafetySha256)
             fail('HASH_MISMATCH','Original session protection differs');
-        const prepared=take(await api.prepareSessionRestore(copy.wire,options));
+        const result=await api.prepareSessionRestore(copy.wire,options);
+        if(!result.ok){
+            const id=result.details?.operationId;
+            if(id&&id!==childId&&id!==workflowId)api.releaseSafetyPreparation(id);
+            return failure(result.code,'prepare-clone-session-undo',{...result.details,workflowId,childId,stateApplied:false});
+        }
+        const prepared=result.value;
         preparedId=prepared.operationId;check();
         if(!preparedId||!prepared.prepared||!prepared.safetyReady||prepared.stateApplied!==false||
             prepared.targetSha256!==plan.childSafetySha256)fail('CLONE_PARTICIPANT_UNVERIFIED','New session protection not verified');
