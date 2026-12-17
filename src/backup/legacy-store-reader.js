@@ -15,7 +15,7 @@ function createLegacyBackupReader(host,isDisposed) {
             throw issue('REQUEST_INVALID','Finite legacy page, encoded bytes and time budgets required');
         return v;
     }
-    async function page(input,options) {
+    async function read(input,options,exact) {
         let q,used=0;
         const started=Date.now(),environment=data.stringify([host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]);
         function check() {
@@ -87,7 +87,7 @@ function createLegacyBackupReader(host,isDisposed) {
                             throw issue('SCHEMA_UNSUPPORTED','Unknown legacy backup store');
                         tx.oncomplete=()=>finish(null,{rows,hasMore,sourcePresent:true});
                         tx.onabort=()=>finish(problem||tx.error||issue('LEGACY_READ_FAILED','Legacy transaction aborted'));tx.onerror=()=>{};
-                        const range=q.after===null?undefined:host.IDBKeyRange.lowerBound(q.after,true),cursor=store.openCursor(range);
+                        const range=exact?host.IDBKeyRange.only(exact):q.after===null?undefined:host.IDBKeyRange.lowerBound(q.after,true),cursor=store.openCursor(range);
                         cursor.onerror=()=>{problem=cursor.error||issue('LEGACY_READ_FAILED','Legacy cursor failed');finish(problem);};
                         cursor.onsuccess=()=>{
                             try{check();const c=cursor.result;if(!c)return;if(rows.length===q.limit){hasMore=true;return;}
@@ -112,7 +112,7 @@ function createLegacyBackupReader(host,isDisposed) {
                 const id=Object.getOwnPropertyDescriptor(row||{},'id')?.value;
                 if(!Number.isSafeInteger(id)||id<1||ids.has(id))throw issue('LEGACY_RECORD_INVALID','Unknown or duplicate legacy localStorage identity');
                 ids.add(id);return {id,row};
-            }).sort((a,b)=>a.id-b.id).filter(row=>q.after===null||row.id>q.after);
+            }).sort((a,b)=>a.id-b.id).filter(row=>exact?row.id===exact:q.after===null||row.id>q.after);
             const rows=[];
             for(const {id,row} of ordered.slice(0,q.limit)){check();if(!append(rows,id,row))break;}
             return {rows,hasMore:ordered.length>rows.length,sourcePresent:true};
@@ -131,5 +131,18 @@ function createLegacyBackupReader(host,isDisposed) {
         }catch(error){return failure(typeof error.code==='string'?error.code:'LEGACY_READ_FAILED','read-legacy-backups',
             {reason:error.message,recordId:error.recordId??null,causeName:error.name||null,backend:q?.backend||null,persistentDataWritten:false,stateApplied:false,migrationCompleted:false});}
     }
-    return Object.freeze({page});
+    async function reread(input,options){
+        try{
+            const {id,recordSha256,nativeSha256,...query}=data.parsePlain(data.stringify(data.nativeData(input)),4096);
+            if(!Number.isSafeInteger(id)||id<1||[recordSha256,nativeSha256].some(v=>typeof v!=='string'||!/^[a-f0-9]{64}$/.test(v))||
+                Object.hasOwn(query,'after')||Object.hasOwn(query,'limit'))throw issue('REQUEST_INVALID','Exact legacy identity required');
+            const result=await read({...query,limit:1},options,id);
+            if(!result.ok)return result;
+            const row=result.value.entries[0];
+            if(row?.id!==id||row.status!=='observed'||row.recordSha256!==recordSha256||row.nativeSha256!==nativeSha256)
+                throw issue('SOURCE_CHANGED','Legacy record changed or disappeared; refresh the observation');
+            return ok({backend:query.backend,entry:row,nativeBodiesVerified:false,migrationCompleted:false});
+        }catch(e){return failure(e.code||'REQUEST_INVALID','reread-legacy-backup',{reason:e.message,persistentDataWritten:false});}
+    }
+    return Object.freeze({page:(input,options)=>read(input,options),reread});
 }
