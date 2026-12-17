@@ -47,6 +47,7 @@ function installBackupUI(host, api) {
         if (!inventory.some(item => item.group === 'current')) checkbox('当前进度（请刷新来源检查可用性）', currentGroup).disabled = true;
         const groups = { current: currentGroup, slots: group('已有游戏存档 · 选择槽位', 'slots'), implicit: group('隐式备份 · 仅正常存档主体', 'implicit') };
         element('p', '全量共用清单：' + backupContentDescription('full') + '。首载由首次询问发起，强制全量；上方按项选择只导出勾选范围。', list);
+        groups.session = currentGroup;
         groups.info = list;
         groups.components = group('AutoBackup配置与操作日志 · 按模块选择', 'components');
         groups.mods = group('可取得的 mod 本体 · 选择与详情', 'mods');
@@ -106,6 +107,8 @@ function installBackupUI(host, api) {
                 const [slots, hidden, mods, current] = values;
                 inventory.push({ key: 'current', group: 'current', label: '当前进度' + (current.ok ? ' · 全部原生历史 ' + current.value.historyCount + ' 帧' : ''),
                     available: current.ok, reason: current.ok ? '' : describe(current), revision: current.ok ? current.value.token : null });
+                inventory.push({key:'current-session',group:'session',requires:'current',label:'当前完整会话（同时勾选当前进度）',
+                    available:current.ok&&typeof api.captureSessionSnapshot==='function',reason:'当前会话不可用',revision:current.ok?current.value.token:null});
                 if (slots.ok) {
                     for (const backend of slots.value.backends) if (backend.status !== 'available') notices.push('槽位后端不可用：' + backend.backend + ' [' + (backend.error?.code || backend.status) + ']');
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
@@ -175,10 +178,18 @@ function installBackupUI(host, api) {
                     saves.push(save);
                 }
                 const current = selected.find(item => item.group === 'current');
+                let currentSession;
                 if (current) {
+                    const capturedAt=new Date().toISOString();
+                    const session=selected.some(i=>i.key==='current-session')?api.captureSessionSnapshot():null;
+                    if(session&&!session.ok){say('完整会话采集失败：'+describe(session));return;}
                     const captured = api.captureNativeSave({ historyDepth: 'all', token: current.revision }, { signal: signal });
                     if (!captured.ok) { say('当前进度采集失败，请刷新并重新选择：' + describe(captured)); return; }
                     retainSave({ kind: 'current', text: captured.value.text });
+                    if(session){
+                        const bytes=createByteTools(host);
+                        currentSession={wire:session.value.wire,capturedAt,nativeSha256:await bytes.sha256(bytes.bytes(captured.value.text))};
+                    }
                 }
                 for (const item of selected) {
                     if (signal.aborted || disposed) return;
@@ -201,6 +212,7 @@ function installBackupUI(host, api) {
                 const info = selected.find(item => item.key === 'mod-info');
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                if(currentSession)request.currentSession=currentSession;
                 const componentKeys=selected.filter(item=>item.group==='components').map(item=>item.key);
                 if(componentKeys.length) {
                     const components=await collectSelectedBackupComponents(host,api,request.requestId,componentKeys,

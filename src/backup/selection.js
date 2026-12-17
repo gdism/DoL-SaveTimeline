@@ -6,12 +6,17 @@ function createBackupSelection() {
         selected = new Set(next.filter(item => item.available && selected.has(item.key) &&
             previous.get(item.key)?.revision === item.revision).map(item => item.key));
         items = next.slice();
+        for(const item of items)if(item.requires&&!selected.has(item.requires))selected.delete(item.key);
         if (!selected.has('mod-info')) for (const item of items) if (item.group === 'mods') selected.delete(item.key);
     }
     function choose(key, value) {
         const item = items.find(item => item.key === key);
         if (!item?.available) return false;
-        if (value) selected.add(key); else selected.delete(key);
+        if(value&&item.requires&&!choose(item.requires,true))return false;
+        if (value) selected.add(key); else {
+            selected.delete(key);
+            for(const child of items)if(child.requires===key)selected.delete(child.key);
+        }
         if (value && item.group === 'mods') selected.add('mod-info');
         if (key === 'mod-info' && !value) for (const body of items) if (body.group === 'mods') selected.delete(body.key);
         return true;

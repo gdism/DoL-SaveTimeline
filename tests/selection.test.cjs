@@ -55,3 +55,12 @@ test('advanced refresh and publication check revisions without converting slot b
  revision='b';assert.equal(await c.verifySelectedSlotRevisions(api,selected),false);
  assert.equal(calls,3);
 });
+
+test('session requires current body and loses selection on body revision change',()=>{
+ const {m}=setup(),body={key:'current',available:true,revision:'1'},session={key:'current-session',available:true,requires:'current'};
+ m.replace([body,session]);m.choose(session.key,true);assert.equal(m.state().checked,true);
+ m.choose(body.key,false);assert.equal(m.snapshot().length,0);
+ m.choose(body.key,true);assert.equal(m.has(session.key),false);
+ m.chooseAll(true);m.replace([{...body,revision:'2'},session]);assert.equal(m.snapshot().length,0);
+ m.replace([session]);assert.equal(m.choose(session.key,true),false);
+});
