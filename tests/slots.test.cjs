@@ -146,20 +146,23 @@ test('unsafe, broken and duplicate baddies paths fail individually without evalu
     });
     assert.equal(r.ok,false);
 });
-test('invalid references, unsupported values and missing SHA fail visibly',async()=>{
+test('invalid references and unsupported values fail, missing crypto preserves slot revision',async()=>{
     const e=setup();
     const r=await run(e,async function(){
         const badRef=await reader.read({backend:'idb',kind:'manual',id:'0'});
         const badList=await reader.enumerate(['idb','idb']);
         base.state.history[0].variables.fn=function(){};
         const unsupported=await reader.read(ref);delete base.state.history[0].variables.fn;
+        const native=await reader.read(ref);
         host.crypto=null;
-        const noHash=await reader.read(ref);
-        return {badRef,badList,unsupported,noHash};
+        const portable=await reader.read(ref);
+        return {badRef,badList,unsupported,native,portable};
     });
     assert.equal(r.badRef.ok,false);assert.equal(r.badList.ok,false);
     assert.equal(r.unsupported.code,'CODEC_UNSUPPORTED_TYPE');assert.match(r.unsupported.details.path,/variables.fn/);
-    assert.equal(r.noHash.ok,false);assert.match(r.noHash.details.reason,/SHA-256/);
+    assert.ok(r.native.ok&&r.portable.ok);
+    assert.equal(r.portable.value.revision,r.native.value.revision);
+    assert.equal(r.portable.value.text,r.native.value.text);
 });
 
 test('reviewed iMod methods in native legacy slot preserve native wrappers without executing source or adding internal prototype wrappers',async()=>{
