@@ -3,7 +3,7 @@ function setup(){const e=timelineFixture();e.evaluate(fs.readFileSync('src/share
 var control={},calls=[],applications=0,sourceHash=null,protection=host.crypto.randomUUID(),workflow=host.crypto.randomUUID(),dead=false;
 var configuration={budgets:{zipBudget:{maxArchiveBytes:128},attachmentBudgets:{},liveTimelineBudgets:{},runtimeLogBudget:{maxEntries:10,maxBytes:10000},storageBudget:{maxMs:60000},loadedSaveBudget:{maxEntries:10}},loadedArchiveBudget:{maxDepth:8},executionBudget:{maxSteps:10,maxMs:60000,idlePollMs:1}};
 var api={
- prepareCloneImportProtection:async(input,selection,b,o)=>{calls.push('protect');control.started?.();sourceHash=selection.archiveSha256;if(control.wait)await control.wait;if(o.signal.aborted)return failure('CANCELLED','fixture');return ok({operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:sourceHash,stateApplied:false});},
+ prepareCloneImportProtection:async(input,selection,b,o)=>{calls.push('protect');control.started?.();sourceHash=selection.archiveSha256;if(control.wait)await control.wait;if(o.signal.aborted)return failure('CANCELLED','fixture');return ok({environmentReport:control.report||null,operationId:protection,phase:'protection-ready',supportedTargetContentProtected:true,sourceArchiveSha256:sourceHash,stateApplied:false});},
  prepareCloneWorkflow:async(r,o)=>{calls.push('prepare');control.request=copy(r);return ok({operationId:workflow,phase:'prepared',journalWritten:true,stateApplied:false});},
  inspectCloneWorkflow:async id=>{calls.push('inspect');return ok({head:{operationId:id,request:{protectionId:protection},sourceArchiveSha256:sourceHash}});},
  runCloneWorkflow:async(id,o)=>{calls.push('run');if(control.runWait)await control.runWait;if(control.fail)return failure('RECOVERY_PENDING','fixture',{cause:'CLONE_REPREPARATION_REQUIRED'});applications++;if(control.lateCancel)flow.cancel();return ok({operationId:id,phase:'state-verified',coreParticipantsVerified:true,continuityPublished:true,needsFirstExportInquiry:true,fullClone:false});},
@@ -232,4 +232,15 @@ test('preview compares shared relative order independently from missing and extr
  assert.equal(r.second.value.environment.orderChanged,true);
  assert.equal(r.third.value.environment.targetKnown,false);assert.equal(r.third.value.environment.sourceOnly.length,0);
  assert.equal(r.cancel.code,'CANCELLED');assert.equal(r.calls.length,0);
+});
+
+test('direct preparation exposes detached protection-time comparison without preview or application',async()=>{
+ const x=await setup().run(async function(){
+  configured();control.report={sourceOnly:['example']};
+  const prepared=await flow.prepare(policy);
+  const v=flow.inspect();v.environmentReport.sourceOnly.length=0;
+  return {prepared,s:flow.inspect(),calls};
+ });
+ assert.equal(x.prepared.ok,true);assert.equal(x.s.environmentReport.sourceOnly.join(),'example');
+ assert.equal(x.calls.join(),'protect,prepare');
 });

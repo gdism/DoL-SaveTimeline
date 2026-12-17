@@ -4,6 +4,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
     const data = createDataTools(host.JSON), bytes = createByteTools(host);
     const defaults = cloneTransferDefaults();
     const listeners = new Set(), uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+    let environmentReport=null;
     let configuration = null, selected = null, phase = 'idle', operationId = null, protectionId = null,
         sourceArchiveSha256 = null, retainedExecutionBudget = null, retainedAdmissionBudgets = null, result = null, controller = null, cancelRequested = false, disposed = false;
     const gone = () => disposed || ownerDisposed?.();
@@ -12,6 +13,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
     function inspect() {
         const active = !!controller;
         return { phase: gone() ? 'disposed' : phase, active, cancelRequested, operationId, protectionId, sourceArchiveSha256,
+            environmentReport:environmentReport?data.nativeData(environmentReport):null,
             selection: selected ? { name: selected.name, byteCount: selected.bytes.length } : null,
             configured: !!configuration, maxFileBytes: configuration?.maxFileBytes ?? defaults.maxFileBytes,
             protectionStorageBudget: configuration ? data.nativeData(configuration.budgets.storageBudget) : null,
@@ -98,7 +100,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
                     input.length > (configuration?.maxFileBytes ?? defaults.maxFileBytes) || typeof name !== 'string' || !name.trim() || name.length > 512))
                 issue('REQUEST_INVALID', 'A named ZIP within the configured file limit is required');
             selected = input === null ? null : { bytes: new Uint8Array(input), name };
-            protectionId = null; sourceArchiveSha256 = null; result = null; phase = selected ? 'selected' : 'idle'; cancelRequested = false;
+            environmentReport=null; protectionId = null; sourceArchiveSha256 = null; result = null; phase = selected ? 'selected' : 'idle'; cancelRequested = false;
             notify(); return ok({ selected: !!selected, byteCount: selected?.bytes.length || 0 });
         } catch (e) { return failed(e, 'select-clone-transfer'); }
     }
@@ -153,6 +155,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             if (!uuid(operationId) || v.phase !== 'prepared' || v.journalWritten !== true || v.stateApplied !== false)
                 issue('CLONE_PARTICIPANT_UNVERIFIED', 'Workflow preparation receipt differs');
             // A late cancellation retains the actual durable preparation, without starting application.
+            environmentReport=protectedValue.environmentReport||null;
             result = prepared; phase = 'ready'; return prepared;
         } catch (e) { result = failed(e, 'prepare-clone-transfer'); phase = operationId ? 'pending' : 'error'; return result; }
         finally { controller = null; notify(); }
@@ -164,7 +167,7 @@ function createCloneTransferFlow(host, api, ownerDisposed) {
             const r = await api.inspectCloneWorkflow(id), h = value(r).head; check();
             if (h.operationId !== id || !uuid(h.request?.protectionId)) issue('CLONE_WORKFLOW_INVALID', 'Workflow identity differs');
             operationId = id; protectionId = h.request.protectionId; sourceArchiveSha256 = h.sourceArchiveSha256;
-            selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
+            environmentReport=null;selected = null; configuration = null; retainedAdmissionBudgets = data.nativeData({budgets:h.request.budgets||{},loadedArchiveBudget:h.request.loadedArchiveBudget||{}}); retainedExecutionBudget = h.request.executionBudget ? data.nativeData(h.request.executionBudget) : null; phase = 'pending'; result = r;
             return ok({ operationId, protectionId, sourceArchiveSha256, historicalReceiptOnly: true, stateApplied: false, fullClone: false });
         } catch (e) { result = failed(e, 'resume-clone-transfer'); phase = 'error'; return result; }
         finally { controller = null; notify(); }
