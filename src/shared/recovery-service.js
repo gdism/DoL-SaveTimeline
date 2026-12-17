@@ -2,7 +2,7 @@
 function createNativeSessionApplication(host,codec){
     function issue(code,message){throw Object.assign(new Error(message),{code:code});}
     function prepare(wire){
-        if(host?.engineVersion!=='2.36.1+34'||host?.StartConfig?.version!=='0.5.12.13')return failure('ENGINE_UNSUPPORTED','prepare-session-restore',{reason:'Native application semantics not reviewed for this version'});
+        if(host?.engineVersion!==dolTarget.engineVersion||host?.StartConfig?.version!==dolTarget.gameVersion)return failure('ENGINE_UNSUPPORTED','prepare-session-restore',{reason:'Native application semantics not reviewed for this version'});
         const decoded=codec.decode(wire);if(!decoded.ok)return decoded;
         if(typeof host.State?.unmarshalForSave!=='function'||typeof host.Engine?.show!=='function'||typeof host.Engine?.isIdle!=='function'||!host.Engine.isIdle())return failure('ENGINE_NOT_READY','prepare-session-restore');
         if(decoded.value.nativeState.idx!==1||host.State.qc!==1)return failure('SESSION_QC_UNSUPPORTED','prepare-session-restore',{reason:'Only the reviewed native QC=1 path can be applied'});

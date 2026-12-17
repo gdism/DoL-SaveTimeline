@@ -14,7 +14,7 @@ function createCloneLegacySlotImport(host,api,isDisposed) {
                 if(document!==host.document||storage!==host.storage||!same(environment,[host.Config?.saves?.id,host.StartConfig?.version,host.engineVersion]))issue('ENVIRONMENT_MISMATCH','Legacy target environment changed');
                 if(!host.Engine?.isIdle?.())issue('OPERATION_BUSY','Game has priority');const p=host.rewindReadPriority;if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))issue('PRIORITY_UNAVAILABLE','Known realtime priority required');if(p?.value.realtimeBusy)issue('OPERATION_BUSY','Realtime recording has priority');}
             check();
-            if(environment[1]!=='0.5.12.13'||environment[2]!=='2.36.1+34'||host.Story?.domId!=='degrees-of-lewdity'||environment[0]!==host.Story.domId||
+            if(environment[1]!==dolTarget.gameVersion||environment[2]!==dolTarget.engineVersion||host.Story?.domId!=='degrees-of-lewdity'||environment[0]!==host.Story.domId||
                     !storage||storage.name==='cookie'||typeof storage.get!=='function'||typeof storage.set!=='function'||
                     !Number.isSafeInteger(host.Save?.slots?.length)||host.Save.slots.length<0||host.Save.slots.length>10000)
                 issue('ENGINE_UNSUPPORTED','Audited non-split legacy storage and current game/engine required');

@@ -3,7 +3,7 @@ function createNativeHistorySource(host){
     const raw=createDataTools(host.JSON),typed=createDataTools(host.JSON,createKnownGameMethods(host)),codec=createNativeSaveCodec(host),moments=createMomentCodec(host);
     function prepare(text,budget){
         try{
-            if(host.StartConfig?.version!=='0.5.12.13'||host.engineVersion!=='2.36.1+34')return failure('ENGINE_UNSUPPORTED','native-history-source',{reason:'Native history adapter requires reviewed game and engine versions'});
+            if(host.StartConfig?.version!==dolTarget.gameVersion||host.engineVersion!==dolTarget.engineVersion)return failure('ENGINE_UNSUPPORTED','native-history-source',{reason:'Native history adapter requires reviewed game and engine versions'});
             const decoded=codec.decode(text,host.Config?.saves?.id,host.Story?.domId,{requireExpanded:true});if(!decoded.ok)return decoded;
             const native=decoded.value.normalizedNativeEnvelope||decoded.value.nativeEnvelope,state=native.state;
             if(state.loadedVersion!==host.StartConfig.version)return failure('ENVIRONMENT_MISMATCH','native-history-source',{reason:'Native state.loadedVersion is missing or differs; migrations are not executed'});

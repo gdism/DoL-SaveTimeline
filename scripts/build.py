@@ -9,6 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = [
     "src/shared/result.js",
+    "src/adapters/game/target.js",
     "src/shared/data.js",
     "src/shared/normal-library-access.js",
     "src/adapters/game/known-methods.js",

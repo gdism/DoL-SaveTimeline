@@ -186,7 +186,7 @@ function createFullArchiveInspector(host){
                 if(!valid.ok){problem(valid.code);continue;}
                 const {summary,nativeEnvelope}=valid.value;
                 if(e.historyCount!==summary.historyCount||e.activeIndex!==summary.activeIndex){problem('HASH_MISMATCH');continue;}
-                if(nativeEnvelope.state.loadedVersion!=='0.5.12.13'||host.StartConfig?.version!=='0.5.12.13'){
+                if(nativeEnvelope.state.loadedVersion!==dolTarget.gameVersion||host.StartConfig?.version!==dolTarget.gameVersion){
                     problem('ENVIRONMENT_MISMATCH');continue;
                 }
                 matched.add(key);

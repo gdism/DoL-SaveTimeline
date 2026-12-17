@@ -4,7 +4,7 @@ function createNativeEntryApplication(host,snapshotCodec){
     function issue(code,reason){throw Object.assign(Error(reason),{code:code});}
     function fields(v,names){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==names.length||Object.keys(v).some(k=>!names.includes(k)))issue('REPLAY_WINDOW_INVALID','Unexpected entry window fields');}
     function check(decoded){
-        if(host.engineVersion!=='2.36.1+34'||host.StartConfig?.version!=='0.5.12.13')issue('ENGINE_UNSUPPORTED','Native entry application not reviewed for this version');
+        if(host.engineVersion!==dolTarget.engineVersion||host.StartConfig?.version!==dolTarget.gameVersion)issue('ENGINE_UNSUPPORTED','Native entry application not reviewed for this version');
         if(decoded.environment.namespace!==host.Config?.saves?.id||decoded.environment.gameVersion!==host.StartConfig.version||decoded.environment.engineVersion!==host.engineVersion)issue('ENVIRONMENT_MISMATCH','Entry environment differs from current game');
         if(decoded.nativeState.idx!==1||host.State?.qc!==1)issue('SESSION_QC_UNSUPPORTED','Only reviewed numeric QC=1 entry semantics supported');
         if(typeof host.State?.unmarshalForSave!=='function'||typeof host.Engine?.show!=='function'||!host.Engine?.isIdle?.())issue('ENGINE_NOT_READY','Idle native application unavailable');

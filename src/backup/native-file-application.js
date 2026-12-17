@@ -5,7 +5,7 @@ function createNativeFileApplication(host, snapshotCodec) {
     const issue = (code, reason) => { throw Object.assign(new Error(reason), {code}); };
     function prepare(text) {
         try {
-            if (host.engineVersion !== '2.36.1+34' || host.StartConfig?.version !== '0.5.12.13')
+            if (host.engineVersion !== dolTarget.engineVersion || host.StartConfig?.version !== dolTarget.gameVersion)
                 issue('ENGINE_UNSUPPORTED','Native file loading requires the reviewed game and engine');
             const checked = validator.verify(text);
             if (!checked.ok) return checked;

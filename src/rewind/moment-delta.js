@@ -3,7 +3,7 @@
 function createMomentDeltaCodec(host){
     const raw=createDataTools(host.JSON),moments=createMomentCodec(host),format='ab2-native-delta-v1',maxChars=32*1024*1024,maxArrayLength=1000000;
     function issue(reason){throw Object.assign(new Error(reason),{code:'DELTA_FORMAT_INVALID'});}
-    function available(){if(host.engineVersion!=='2.36.1+34'||typeof host.State?.deltaEncode!=='function'||typeof host.State?.deltaDecode!=='function')throw Object.assign(Error('Native delta version not reviewed or unavailable'),{code:'ENGINE_UNSUPPORTED'});}
+    function available(){if(host.engineVersion!==dolTarget.engineVersion||typeof host.State?.deltaEncode!=='function'||typeof host.State?.deltaDecode!=='function')throw Object.assign(Error('Native delta version not reviewed or unavailable'),{code:'ENGINE_UNSUPPORTED'});}
     function key(value){if(typeof value!=='string'||['__proto__','constructor','prototype'].includes(value))issue('Reserved or invalid delta key');}
     function read(wire){
         if(typeof wire!=='string'||wire.length>maxChars)issue('Moment/delta parser limit exceeded');

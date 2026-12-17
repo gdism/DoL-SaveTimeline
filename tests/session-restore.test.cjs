@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{webcrypto}=require('node:crypto');
 const root=path.resolve(__dirname,'..');
 function setup(){const context=vm.createContext({webcrypto,TextEncoder,AbortController});
+ vm.runInContext(fs.readFileSync(path.join(root,'src/adapters/game/target.js'),'utf8'),context);
  for(const file of ['result','data','bytes','operation-coordinator','recovery-repository','recovery-service'])vm.runInContext(fs.readFileSync(path.join(root,'src/shared/'+file+'.js'),'utf8'),context);
  vm.runInContext(`var events=new Set(),fault={},copies=new Map(),jobs=new Map(),calls=0,lockHeld=false;
  var host={JSON,crypto:webcrypto,TextEncoder,AbortController,document:{},Config:{saves:{id:'dol'}},StartConfig:{version:'fixed'},engineVersion:'fixed',State:{history:[{title:'Start',variables:{value:1}}],activeIndex:0,variables:{value:1}},

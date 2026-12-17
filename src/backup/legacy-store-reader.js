@@ -156,7 +156,7 @@ function createLegacyBackupReader(host,isDisposed) {
         const version=envelope.state.loadedVersion;
         facts.parsed=true;
         facts.sourceVersion=typeof version==='string'?version:null;
-        if(version!=='0.5.12.13'||host.StartConfig?.version!==version||!host.Config?.saves?.id||!host.Story?.domId)
+        if(version!==dolTarget.gameVersion||host.StartConfig?.version!==version||!host.Config?.saves?.id||!host.Story?.domId)
             return ok({...facts,problem:{code:'ENVIRONMENT_MISMATCH',reason:'Missing or unsupported game identity or version'}});
         if(accept)return accept(facts,entry.record.text);
         return ok({...facts,admissible:true,problem:null,summary:checked.value.summary},checked.warnings);
