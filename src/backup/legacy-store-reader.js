@@ -3,13 +3,14 @@ function createLegacyBackupReader(host,isDisposed) {
     const data=createDataTools(host.JSON),bytes=createByteTools(host),
         issue=(code,reason)=>Object.assign(new Error(reason),{code});
     function limits(input) {
-        const q=data.parsePlain(data.stringify(data.nativeData(input)),4096),allowed=['backend','after','limit','maxBytes','maxMs'];
+        const q=data.parsePlain(data.stringify(data.nativeData(input)),4096),allowed=['backend','after','limit','maxBytes','maxDocumentBytes','maxMs'];
         if(!q||Object.keys(q).some(k=>!allowed.includes(k))||!['idb','localStorage'].includes(q.backend))
             throw issue('REQUEST_INVALID','Explicit legacy backend required');
-        const v={after:null,limit:10,maxBytes:16*1024*1024,maxMs:120000,...q};
+        const v={after:null,limit:10,maxDocumentBytes:16*1024*1024,maxBytes:16*1024*1024,maxMs:120000,...q};
         if(v.after!==null&&(!Number.isSafeInteger(v.after)||v.after<1)||
             !Number.isSafeInteger(v.limit)||v.limit<1||v.limit>100||
             !Number.isSafeInteger(v.maxBytes)||v.maxBytes<1||v.maxBytes>64*1024*1024||
+            !Number.isSafeInteger(v.maxDocumentBytes)||v.maxDocumentBytes<1||v.maxDocumentBytes>64*1024*1024||
             !Number.isSafeInteger(v.maxMs)||v.maxMs<1||v.maxMs>600000)
             throw issue('REQUEST_INVALID','Finite legacy page, encoded bytes and time budgets required');
         return v;
@@ -28,6 +29,14 @@ function createLegacyBackupReader(host,isDisposed) {
             if(p!=null&&(!p.ok||p.value?.version!==1||typeof p.value.realtimeBusy!=='boolean'))
                 throw issue('PRIORITY_UNAVAILABLE','Known realtime priority required');
             if(p?.value.realtimeBusy)throw issue('OPERATION_BUSY','Realtime recording has priority');
+        }
+        function append(rows,id,value){
+            try{rows.push(classify(id,value));return true;}
+            catch(e){
+                if(e.code!=='LEGACY_READ_BUDGET_EXCEEDED')throw e;
+                if(rows.length)return false;
+                throw Object.assign(e,{recordId:id});
+            }
         }
         function classify(key,value) {
             if(!Number.isSafeInteger(key)||key<1)throw issue('LEGACY_RECORD_INVALID','Legacy primary key is not a positive timestamp');
@@ -82,7 +91,7 @@ function createLegacyBackupReader(host,isDisposed) {
                         cursor.onerror=()=>{problem=cursor.error||issue('LEGACY_READ_FAILED','Legacy cursor failed');finish(problem);};
                         cursor.onsuccess=()=>{
                             try{check();const c=cursor.result;if(!c)return;if(rows.length===q.limit){hasMore=true;return;}
-                                rows.push(classify(c.primaryKey,c.value));c.continue();
+                                if(append(rows,c.primaryKey,c.value))c.continue();else hasMore=true;
                             }catch(e){problem=e;finish(e);}
                         };
                     }catch(e){finish(e);}
@@ -93,7 +102,7 @@ function createLegacyBackupReader(host,isDisposed) {
             if(typeof host.localStorage?.getItem!=='function')throw issue('ENGINE_UNSUPPORTED','Legacy localStorage unavailable');
             const raw=host.localStorage.getItem('dolAutoBackup.backups.v1');check();
             if(raw===null)return {rows:[],hasMore:false,sourcePresent:false};
-            if(typeof raw!=='string'||raw.length>q.maxBytes||bytes.bytes(raw).length>q.maxBytes)
+            if(typeof raw!=='string'||raw.length>q.maxDocumentBytes||bytes.bytes(raw).length>q.maxDocumentBytes)
                 throw issue('LEGACY_READ_BUDGET_EXCEEDED','Whole legacy localStorage document exceeds byte budget');
             // Raw parser never revives code; .save text is opaque data, including literal markers.
             const all=data.parse(raw);
@@ -104,8 +113,9 @@ function createLegacyBackupReader(host,isDisposed) {
                 if(!Number.isSafeInteger(id)||id<1||ids.has(id))throw issue('LEGACY_RECORD_INVALID','Unknown or duplicate legacy localStorage identity');
                 ids.add(id);return {id,row};
             }).sort((a,b)=>a.id-b.id).filter(row=>q.after===null||row.id>q.after);
-            const rows=ordered.slice(0,q.limit).map(({id,row})=>{check();return classify(id,row);});
-            return {rows,hasMore:ordered.length>q.limit,sourcePresent:true};
+            const rows=[];
+            for(const {id,row} of ordered.slice(0,q.limit)){check();if(!append(rows,id,row))break;}
+            return {rows,hasMore:ordered.length>rows.length,sourcePresent:true};
         }
         try {
             q=limits(input);check();const result=q.backend==='idb'?await database():local();check();
@@ -119,7 +129,7 @@ function createLegacyBackupReader(host,isDisposed) {
                 sourceNamespace:null,nativeBodiesVerified:false,sourceDeleted:false,persistentDataWritten:false,stateApplied:false,
                 consistency:'one-backend-page-observation',migrationCompleted:false});
         }catch(error){return failure(typeof error.code==='string'?error.code:'LEGACY_READ_FAILED','read-legacy-backups',
-            {reason:error.message,causeName:error.name||null,backend:q?.backend||null,persistentDataWritten:false,stateApplied:false,migrationCompleted:false});}
+            {reason:error.message,recordId:error.recordId??null,causeName:error.name||null,backend:q?.backend||null,persistentDataWritten:false,stateApplied:false,migrationCompleted:false});}
     }
     return Object.freeze({page});
 }

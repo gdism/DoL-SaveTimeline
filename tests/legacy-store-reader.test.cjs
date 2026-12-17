@@ -34,6 +34,10 @@ test('legacy IndexedDB cursor is readonly and page continuation observes one ext
  function emit(){let continued=false;cur.result=i<0||i>=list.length?null:{primaryKey:list[i].id,get value(){if(i===2)extraReads++;return list[i];},continue(){continued=true;i++;queueMicrotask(emit);}};cur.onsuccess();if(!continued)queueMicrotask(()=>tx.oncomplete());}
  queueMicrotask(emit);return cur;}};},abort(){queueMicrotask(()=>tx.onabort());}};return tx;}}};queueMicrotask(()=>q.onsuccess());return q;});
  const r=await e.run("reader.page({backend:'idb',limit:2})");assert.equal(r.ok,true);assert.equal(mode,'readonly');assert.equal(r.value.hasMore,true);assert.deepEqual(Array.from(r.value.entries,x=>x.id),[1,2]);assert.equal(extraReads,0);assert.equal(closed,1);
+ const page=await e.run("reader.page({backend:'idb',maxBytes:"+r.value.pageEncodedBytes+"})");
+ assert.equal(page.value.after,2);assert.equal(page.value.hasMore,true);
+ const next=await e.run("reader.page({backend:'idb',after:2})");
+ assert.equal(next.value.entries[0].id,3);assert.equal(next.value.hasMore,false);
 });
 test('cancel timeout and late database success cannot publish a page or leak a connection',async()=>{
  let q,closed=0;const e=setup(null,()=>q={});const p=e.run("var c=new AbortController();var p=reader.page({backend:'idb'},{signal:c.signal});c.abort();p");
@@ -52,4 +56,21 @@ test('opaque legacy records larger than the new parser limit remain observable w
  assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.value.entries[0].status,'observed');assert.equal(r.value.entries[0].record.size,9*1024*1024);assert.equal(r.value.nativeBodiesVerified,false);
  const bad=setup(JSON.stringify([{...row(1),app:'unknown'}])),v=await bad.run("reader.page({backend:'localStorage'})");
  assert.ok(v.value.pageEncodedBytes>0);assert.match(v.value.byteAccounting,/invalid-diagnostics/);
+});
+
+test('local document budget is independent and oversized next record stays pending',async()=>{
+ const e=setup(JSON.stringify([1,2,3,4].map(i=>row(i,'x'.repeat((i===1?5:4)*1048576-512)))));
+ const a=await e.run("reader.page({backend:'localStorage',maxDocumentBytes:20000000})");
+ assert.equal(a.value.after,3);assert.equal(a.value.hasMore,true);
+ const b=await e.run("reader.page({backend:'localStorage',after:3,maxDocumentBytes:20000000})");
+ assert.equal(b.value.entries[0].id,4);assert.equal(b.value.hasMore,false);
+ const c=await e.run("reader.page({backend:'localStorage',maxDocumentBytes:20000000,maxBytes:1})");
+ assert.equal(c.details.recordId,1);
+ assert.equal((await e.run("reader.page({backend:'localStorage'})")).code,'LEGACY_READ_BUDGET_EXCEEDED');
+});
+
+test('five MiB document fits separate two MiB pages',async()=>{
+ const e=setup(JSON.stringify([1,2,3,4,5].map(i=>row(i,'x'.repeat(1048000)))));
+ const r=await e.run("reader.page({backend:'localStorage',maxDocumentBytes:5242880,maxBytes:2097152})");
+ assert.equal(r.value.after,2);assert.equal(r.value.hasMore,true);
 });
