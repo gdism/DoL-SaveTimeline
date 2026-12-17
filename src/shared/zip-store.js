@@ -77,7 +77,7 @@ function createZipStore(host) {
         return {bytes:output,entryCount:entries.length,byteCount:output.length,sha256:sha256,formatVersion:'zip32-store-utf8-v1'};
     }
     // Read only our explicit ZIP32 STORE layout. No extraction, execution, or persistence.
-    async function read(input,inputBudget,options){
+    async function decode(input,inputBudget,options,partial){
         const d=Object.getOwnPropertyDescriptors(inputBudget||{}),keys=['maxEntries','maxArchiveBytes','maxEntryBytes','maxMs'];
         if(Reflect.ownKeys(d).length!==4||keys.some(k=>!d[k]||d[k].get||d[k].set||!Number.isSafeInteger(d[k].value)||d[k].value<1||d[k].value>(k==='maxEntries'?limits.entries:k==='maxMs'?600000:limits.totalBytes)))issue('ZIP_BUDGET_INVALID','Explicit finite ZIP read budgets required');
         const b=Object.fromEntries(keys.map(k=>[k,d[k].value])),now=()=>host.performance?.now?.()??Date.now(),started=now();
@@ -90,6 +90,84 @@ function createZipStore(host) {
         if(!host.TextDecoder||typeof host.setTimeout!=='function')issue('ENGINE_UNSUPPORTED','Strict UTF-8 decoding and task yielding required');
         const decoder=new host.TextDecoder('utf-8',{fatal:true}),files=[],seen=new Set();let offset=central,localOffset=0;
         async function crc(body){let value=0xffffffff;for(let start=0;start<body.length;start+=262144){check();const stop=Math.min(start+262144,body.length);for(let i=start;i<stop;i++)value=table[(value^body[i])&255]^(value>>>8);await task();}check();return (value^0xffffffff)>>>0;}
+        if(partial){
+            const rows=[],duplicates=new Set(),problems=[];
+            const names=new host.TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+            let consumed=0;
+            for(let index=0;index<count;index++){
+                check();
+                if(offset+46>end||u32(offset)!==0x02014b50||u16(offset+34)!==0)issue('ZIP_FORMAT_INVALID','Invalid directory entry');
+                const name=u16(offset+28),extra=u16(offset+30),comment=u16(offset+32);
+                const next=offset+46+name+extra+comment;
+                if(next>end)issue('ZIP_FORMAT_INVALID','Invalid directory extent');
+                const raw=bytes.subarray(offset+46,offset+46+name),flags=u16(offset+8);
+                let path,directory;
+                try{
+                    if(!name||name>limits.nameBytes||(!(flags&2048)&&raw.some(c=>c>=128)))throw Error();
+                    path=names.decode(raw);directory=path.endsWith('/');
+                    pathBytes(directory?path.slice(0,-1):path);
+                }catch(_){
+                    problems.push({index,code:'ZIP_PATH_INVALID'});
+                    rows.push({invalid:true,local:u32(offset+42)});offset=next;continue;
+                }
+                if(seen.has(path))duplicates.add(path);
+                seen.add(path);
+                rows.push({path,directory,raw,flags,method:u16(offset+10),packed:u32(offset+20),size:u32(offset+24),
+                    expected:u32(offset+16),local:u32(offset+42)});
+                offset=next;
+            }
+            if(offset!==end)issue('ZIP_FORMAT_INVALID','Directory size mismatch');
+            rows.sort((a,b)=>a.local-b.local);
+            for(const [i,row] of rows.entries()){
+                check();
+                if(row.invalid)continue;
+                const {path,directory,raw,flags,method,packed,size,expected,local}=row;
+                const stop=rows[i+1]?.local??central;
+                const reject=code=>problems.push({path,code});
+                if(duplicates.has(path)){reject('ZIP_DUPLICATE');continue;}
+                if(local+30>stop||stop>central||u32(local)!==0x04034b50||u16(local+6)!==flags||
+                    u16(local+8)!==method||u16(local+26)!==raw.length||
+                    !raw.every((v,n)=>bytes[local+30+n]===v)){reject('ZIP_FORMAT_INVALID');continue;}
+                const start=local+30+raw.length+u16(local+28);
+                if(start+packed>stop||u32(local+14)!==expected||u32(local+18)!==packed||u32(local+22)!==size){
+                    reject('ZIP_FORMAT_INVALID');continue;
+                }
+                if(![0,8].includes(method)||(flags&~(method===8?2054:2048))){reject('ZIP_UNSUPPORTED');continue;}
+                if(size>b.maxEntryBytes||size>b.maxArchiveBytes-consumed){reject('ZIP_BUDGET_EXCEEDED');continue;}
+                const inputBody=bytes.subarray(start,start+packed);
+                let body=inputBody;
+                if(method===8){
+                    if(!host.Blob||!host.DecompressionStream){reject('ENGINE_UNSUPPORTED');continue;}
+                    let stream;
+                    try{stream=new host.Blob([inputBody]).stream().pipeThrough(new host.DecompressionStream('deflate-raw')).getReader();}
+                    catch(_){reject('ENGINE_UNSUPPORTED');continue;}
+                    const chunks=[];let length=0,broken=false;
+                    try{
+                        for(;;){
+                            check();
+                            let part;
+                            try{part=await stream.read();}catch(_){broken=true;break;}
+                            if(part.done)break;
+                            length+=part.value.length;consumed+=part.value.length;
+                            if(consumed>b.maxArchiveBytes)issue('ZIP_BUDGET_EXCEEDED','Expanded ZIP exceeds budget');
+                            if(length>b.maxEntryBytes||length>size){broken=true;break;}
+                            chunks.push(part.value);
+                        }
+                    }finally{await stream.cancel().catch(()=>{});check();}
+                    if(broken||length!==size){reject(length>b.maxEntryBytes?'ZIP_BUDGET_EXCEEDED':'ZIP_FORMAT_INVALID');continue;}
+                    body=new Uint8Array(size);let at=0;
+                    for(const chunk of chunks){body.set(chunk,at);at+=chunk.length;}
+                }else{
+                    if(packed!==size){reject('ZIP_FORMAT_INVALID');continue;}
+                    consumed+=size;
+                }
+                if(await crc(body)!==expected){reject('HASH_MISMATCH');continue;}
+                if(directory){if(size)reject('ZIP_FORMAT_INVALID');continue;}
+                files.push({path,bytes:body,sha256:await byteTools.sha256(body)});
+            }
+            const sha256=await byteTools.sha256(bytes);check();
+            return {files,problems,sha256,entryCount:count,expandedBytes:consumed,sourceAuthenticated:false,persistentDataWritten:false};
+        }
         for(let index=0;index<count;index++){
             check();if(offset+46>end||u32(offset)!==0x02014b50||u16(offset+4)!==20||u16(offset+6)!==20||u16(offset+8)!==0x800||u16(offset+10)!==0||u16(offset+30)!==0||u16(offset+32)!==0||u16(offset+34)!==0||u16(offset+36)!==0||u32(offset+38)!==0)issue('ZIP_FORMAT_INVALID','Unsupported ZIP entry flags/layout');
             const size=u32(offset+24),nameLength=u16(offset+28),local=u32(offset+42),expectedCrc=u32(offset+16);
@@ -103,5 +181,5 @@ function createZipStore(host) {
         if(offset!==end||localOffset!==central)issue('ZIP_FORMAT_INVALID','Unexpected ZIP directory extent');const sha256=await byteTools.sha256(bytes);check();
         return {files,sha256,byteCount:bytes.length,entryCount:count,formatVersion:'zip32-store-utf8-v1',sourceAuthenticated:false,persistentDataWritten:false};
     }
-    return Object.freeze({build:build,read:read,pathBytes:pathBytes,limits:limits});
+    return Object.freeze({build:build,read:(input,b,o)=>decode(input,b,o,false),readPartial:(input,b,o)=>decode(input,b,o,true),pathBytes:pathBytes,limits:limits});
 }
