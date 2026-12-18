@@ -14,7 +14,7 @@ function createBackupModule(adapter, services, host, options) {
     function recoveryFor(operationId){return nativeRecoveryService?.ownsPrepared(operationId)?nativeRecoveryService:recovery();}
     const ordinaryCurrent=host?createCurrentCapture(host,adapter.createSaveCodec(),true):null;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
-    const manual = host ? createManualCurrentBackup(host, current, services) : null;
+    const manual = host ? createManualCurrentBackup(host, current, services, ordinaryCurrent) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
     function runtimeStartup(){return runtimeConfigurationStartup||(runtimeConfigurationStartup=createRuntimeConfigurationStartup(host||{},api,()=>disposed,d=>services.recordRuntimeConfigurationStartup(d)));}
     function activeRuntime(){return runtimeActivation||(runtimeActivation=createRuntimeConfigurationActivation(host||{},'backup',()=>services.runtimeSettingsSnapshot(),api,()=>disposed));}

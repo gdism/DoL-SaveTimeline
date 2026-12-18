@@ -98,3 +98,21 @@ test('dispose while hashing blocks publication and subsequent methods; hashing f
 });
 
 test('capture time is fixed at synchronous capture entry and preserved across manual retries after later game steps',async()=>{const e=setup(),r=await run(e,async function(){let atEntry=null;const timed=createManualCurrentBackup(host,{capture:(p,o)=>{atEntry=new Date().toISOString();return current.capture(p,o);}},{save:(r,o)=>write(r,o)});fault.result=failure('QUOTA_EXCEEDED','save');const first=await timed.save({historyDepth:'all'}),pending=timed.status().value;State.create('later');fault.result=null;const retry=await timed.retry();return {first,retry,atEntry,pending,requests};});assert.equal(r.first.code,'QUOTA_EXCEEDED');assert.equal(r.requests.length,2);assert.equal(r.requests[0].capturedAt,r.pending.capturedAt);assert.equal(r.requests[0].capturedAt,r.requests[1].capturedAt);assert.equal(r.requests[0].requestId,r.requests[1].requestId);assert.ok(Date.parse(r.requests[0].capturedAt)<=Date.parse(r.atEntry));});
+
+test('ordinary implicit retry keeps capture warnings and explicit tokens still bind the strict reader',async()=>{
+ const e=setup(),r=await run(e,async function(){
+  const ordinary=createCurrentCapture(host,codec,true);
+  const save=createManualCurrentBackup(host,current,{save:write},ordinary);
+  State.history[0].variables.colors=[1,,3];
+  fault.throw=true;
+  const failed=await save.save({historyDepth:'all'});
+  fault.throw=false;delete State.history[0].variables.colors;
+  const retry=await save.retry();
+  const token=current.inspect().value.token;
+  const bound=await save.save({historyDepth:'all',token});
+  return {failed,retry,bound,same:requests[0].text===requests[1].text};
+ });
+ assert.equal(r.failed.ok,false);assert.ok(r.same);assert.ok(r.retry.ok);
+ assert.ok(r.retry.warnings.some(w=>w.code==='NATIVE_ARRAY_PROJECTED'));
+ assert.equal(r.bound.ok,true);assert.equal(r.bound.warnings.length,0);
+});

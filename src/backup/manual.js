@@ -1,5 +1,5 @@
 // One explicit manual action; no startup work and no inferred timeline identity.
-function createManualCurrentBackup(host, current, services) {
+function createManualCurrentBackup(host, current, services, ordinary=current) {
     const bytes = createByteTools(host);
     let job = null, busy = false, disposed = false, controller = null;
     const unavailable = () => failure('MODULE_DISPOSED', 'manual-current');
@@ -30,7 +30,10 @@ function createManualCurrentBackup(host, current, services) {
                 profileRef: null, sourceBackend: 'current', captureRevision: target.sha256, capturedAt: target.capturedAt }, { signal: signal });
             // The repository distinguishes an aborted write from a verified commit.
             // Do not turn a commit into "nothing saved" just because the page closed.
-            if (result.ok) { job = null; return result; }
+            if (result.ok) {
+                job = null;
+                return {...result,warnings:[...(result.warnings||[]),...target.warnings]};
+            }
             return Object.assign({}, result, { details: Object.assign({}, result.details, { requestId: target.requestId }) });
         } catch (error) {
             return failure(error.code || 'MANUAL_BACKUP_FAILED', 'manual-current', { reason: error.message, requestId: target.requestId });
@@ -49,9 +52,11 @@ function createManualCurrentBackup(host, current, services) {
         try {
             // Capture before the first await; subsequent game steps cannot alter this body.
             const capturedAt = new Date().toISOString();
-            const captured = current.capture(policy, options);
+            // Explicit tokens remain bound to the original inspection API.
+            const capture=policy?.token===undefined?ordinary:current;
+            const captured = capture.capture(policy, options);
             if (!captured.ok) { busy = false; return Promise.resolve(captured); }
-            job = { requestId: host.crypto.randomUUID(), text: captured.value.text,
+            job = { requestId: host.crypto.randomUUID(), text: captured.value.text, warnings:captured.warnings||[],
                 capturedAt: capturedAt, phase: 'captured', sha256: null };
             return execute(options);
         } catch (error) {

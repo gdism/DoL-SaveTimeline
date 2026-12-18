@@ -131,7 +131,7 @@ function installImplicitManager(host, api, parent) {
             if(!result.ok){showRecord(null);say('删除未确认完成，请重新读取列表/详情：'+describe(result)+(result.details?.committed?'；事务已经提交，但回读未确认，不能据此认为没有删除。':''));return;}
             entries=entries.filter(entry=>entry.backupId!==input.backupId);if(queryMode)queryDirty=true;showRecord(null);
             say('条目已删除并回读确认。'+(result.value.payloadRemoved?'无其他引用的正常主体已回收。':'正常主体仍有其他或不确定引用，已保留。')+
-                (queryMode?'请重新查询更新全库结果。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
+                (queryMode?'请重新查询更新全库结果。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.reason?item.reason+' '+(item.path||''):item.code).join('；'):''));
         }catch(error){if(alive(ticket)){showRecord(null);say('删除异常，请刷新核对实际结果：'+error.message);}}
         finally{finish(ticket);}
     }
@@ -184,7 +184,7 @@ function installImplicitManager(host, api, parent) {
             const saved=result.value;if(queryMode)queryDirty=true;else entries=[saved].concat(entries.filter(entry=>entry.backupId!==saved.backupId)).slice(0,500);
             showRecord(saved);
             say((saved.status==='pending-attachment'?'正常存档主体已保存并回读验证；链附件待补，不能称为完整含链备份。':'完整正常存档已保存并回读验证。')+
-                '未修改原生槽位，尚未请求下载。'+(queryMode?'请重新查询以更新列表。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.code).join('；'):''));
+                '未修改原生槽位，尚未请求下载。'+(queryMode?'请重新查询以更新列表。':'')+(result.warnings?.length?'提示：'+result.warnings.map(item=>item.reason?item.reason+' '+(item.path||''):item.code).join('；'):''));
         }catch(e){if(alive(ticket))say('隐式保存异常：'+e.message+'。请检查待重试请求和列表，不能据此认定没有写入。');}
         finally{finish(ticket);if(!disposed&&isOpen())controls();}
     }
