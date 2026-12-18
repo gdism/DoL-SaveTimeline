@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function setup(){
+function setup(extra={}){
  const nodes=[];
  function createElement(tag){
   const n={tag,dataset:{},style:{},children:[],appendChild(child){this.children.push(child);},
@@ -18,6 +18,7 @@ function setup(){
   readSlot:async ref=>state.missing&&ref.id==='2'?no:ok({revision:state.revision,text:'body'}),
   prepareFullExport:async request=>{requests.push(request);if(state.change)state.revision='b';return ok({handle:'h',byteCount:42});},
   releaseExport:h=>released.push(h)};
+ Object.assign(api,extra);
  context.installBackupUI(host,api);
  const by=id=>nodes.find(n=>n.id==='ab2-backup-'+id);
  return {by,state,requests,released,api,nodes};
@@ -53,4 +54,19 @@ test('metadata-only observation is never substituted for a frozen revision',asyn
  by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
  by('main').click();await settle();assert.equal(requests[0].saves[0].sourceRevision,'a');
  assert.equal(by('main').textContent,'下载 ZIP');
+});
+
+test('external original selection is independent and stale reads cannot enable download',async()=>{
+ const pending=[];
+ const {nodes,requests}=setup({prepareOriginalFile:(file,o)=>new Promise(resolve=>pending.push({resolve,o}))});
+ const by=id=>nodes.find(n=>n.id==='ab2-original-'+id);
+ const choose=()=>{by('file').files=[{}];return by('file').change();};
+ const a=choose(),b=choose();
+ assert.equal(pending[0].o.signal.aborted,true);
+ const result={ok:true,value:{receipt:{byteCount:2,sha256:'abc'}}};
+ pending[0].resolve(result);await a;assert.equal(by('download').disabled,true);
+ pending[1].resolve(result);await b;assert.equal(by('manifest').disabled,false);
+ assert.match(by('status').textContent,/2 字节/);
+ by('clear').click();assert.equal(by('download').disabled,true);
+ assert.equal(requests.length,0);
 });

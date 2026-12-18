@@ -6,6 +6,53 @@ function installBackupUI(host, api) {
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI, shell;
     let recordButton,recordCopy;
     let inventory = [], notices = [], showEmptyLegacy = false;
+    function originalFileControls(parent){
+        const box=element('details',undefined,parent);
+        element('summary','单独保留外部文件原件',box);
+        element('p','仅核对原始字节，不解析、不导入。原件与清单需分别下载。请自行确认文件已落盘。',box);
+        const label=element('label','选择 .save 或 ZIP（最多 128 MiB）',box);
+        const input=element('input',undefined,label);
+        input.type='file';input.id='ab2-original-file';input.accept='.save,.zip';
+        const status=element('p','尚未选择文件。',box);
+        status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.id='ab2-original-status';
+        const copy=button('下载原件',box,'ab2-original-download',()=>download(false));
+        const manifest=button('下载核对清单',box,'ab2-original-manifest',()=>download(true));
+        let active,ready;
+        function reset(){
+            active?.abort();active=null;ready=null;
+            copy.disabled=manifest.disabled=true;
+        }
+        function download(info){
+            if(!ready||input.files?.[0]!==ready.file)return;
+            const item=ready.value;
+            try{
+                const link=doc.createElement('a');
+                link.download=item.filename+(info?'.json':'');
+                const url=host.URL.createObjectURL(info?item.manifest:item.blob);
+                try{link.href=url;link.click();}
+                finally{host.setTimeout(()=>host.URL.revokeObjectURL(url),4000);}
+            }catch{status.textContent='下载请求失败，请检查浏览器设置后重试。';}
+        }
+        button('清除选择',box,'ab2-original-clear',()=>{
+            reset();input.value='';status.textContent='已清除选择。';
+        });
+        reset();cleanup.push(reset);
+        listen(input,'change',async()=>{
+            reset();
+            const file=input.files?.[0];
+            if(!file){status.textContent='尚未选择文件。';return;}
+            const op=active=new host.AbortController();
+            status.textContent='正在核对文件字节…';
+            const r=await api.prepareOriginalFile(file,{signal:op.signal});
+            if(disposed||op!==active||file!==input.files?.[0])return;
+            if(!r.ok){status.textContent='未能留存原件。'+describe(r);return;}
+            ready={file,value:r.value};
+            copy.disabled=manifest.disabled=false;
+            const receipt=r.value.receipt;
+            status.textContent=(receipt.byteCount?'原件副本已核对':'注意，所选文件为空')+' · '+receipt.byteCount+
+                ' 字节 · SHA-256 '+receipt.sha256+'。尚未验证是否可读档。';
+        });
+    }
     function plainReason(raw) {
         const text = String(raw || '').trim();
         if (!text) return '暂不可用';
@@ -376,6 +423,7 @@ function installBackupUI(host, api) {
         element('p', '请为本次备份选择内容。默认勾选和跨次记忆策略待确认；本界面不写入选择设置。', panel);
         all = checkbox('全选可用内容', panel); all.id = 'ab2-backup-all'; all.onchange = () => { model.chooseAll(all.checked); changed(); };
         refresh = button('刷新来源', panel, 'ab2-backup-refresh', () => { void refreshSources(false); });
+        if(api.prepareOriginalFile)originalFileControls(panel);
         if(api.prepareIDBRecordCopy){
             recordButton=button('另存勾选的 IDB 结构副本',panel,'ab2-idb-copy',async()=>{
                 if(busy||disposed)return;
