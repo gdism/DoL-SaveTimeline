@@ -12,6 +12,11 @@ function createBackupModule(adapter, services, host, options) {
         return nativeRecoveryService;
     }
     function recoveryFor(operationId){return nativeRecoveryService?.ownsPrepared(operationId)?nativeRecoveryService:recovery();}
+    function backupSlotReader(){
+        const name=host?.idb?.dbName;
+        const readPair=name&&host.indexedDB?id=>readBackupSlotPair(host,id,name):null;
+        return adapter.createSlotReader({passiveLegacy:true,readPair});
+    }
     const ordinaryCurrent=host?createCurrentCapture(host,adapter.createSaveCodec(),true):null;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services, ordinaryCurrent) : null;
@@ -143,17 +148,17 @@ function createBackupModule(adapter, services, host, options) {
         prepareLegacyTextCopy:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-legacy-text')):prepareLegacyTextCopy(host,options),
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
-        listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):adapter.createSlotReader({passiveLegacy:true}).listChoices(()=>readBackupSlotKeys(host)),
+        listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host)),
         checkSlotRevision:(ref,expected)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','check-slot-revision')):
-            adapter.createSlotReader({passiveLegacy:true}).readRevision(ref,expected),
-        readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):adapter.createSlotReader({passiveLegacy:true}).readListed(ref,listed),
+            backupSlotReader().readRevision(ref,expected),
+        readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):backupSlotReader().readListed(ref,listed),
         enumerateSlotRevisions: backends => disposed ? Promise.resolve(failure('MODULE_DISPOSED','enumerate-slot-revisions')) :
-            adapter.createSlotReader({passiveLegacy:true}).enumerateRevisions(backends),
+            backupSlotReader().enumerateRevisions(backends),
         enumerateSlots: function (backends) {
-            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : adapter.createSlotReader({passiveLegacy:true}).enumerate(backends);
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : backupSlotReader().enumerate(backends);
         },
         readSlot: function (slotRef, expectedRevision) {
-            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : adapter.createSlotReader({passiveLegacy:true}).read(slotRef, expectedRevision);
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : backupSlotReader().read(slotRef, expectedRevision);
         },
         inspectMods: function () { return services.inspectMods(); },
         collectMods: function (request, options) { return services.collectMods(request, options); },

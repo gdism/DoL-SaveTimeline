@@ -22,6 +22,6 @@ function createGameAdapter(host) {
     return Object.freeze({
         probe: probe,
         createSaveCodec: function () { return createNativeSaveCodec(host); },
-        createSlotReader: function (options) { return createSlotReader(host,options?.passiveLegacy===true); }
+        createSlotReader: function (options) { return createSlotReader(host,options?.passiveLegacy===true,options?.readPair); }
     });
 }

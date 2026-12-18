@@ -19,7 +19,7 @@ function readLegacySourceText(host){
     return store._engine.getItem(store._prefix+'saves');
 }
 
-function createSlotReader(host,passiveLegacy=false) {
+function createSlotReader(host,passiveLegacy=false,readPair) {
     // Only native-compatible audited methods; internal ab2 prototype/array wrappers stay disabled.
     const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
     const codec = createNativeSaveCodec(host);
@@ -146,6 +146,10 @@ function createSlotReader(host,passiveLegacy=false) {
     }
     async function readSource(slotRef,frozen) {
         if (slotRef.backend === 'idb') {
+            if(readPair){
+                const id=Number(slotRef.id),[item,detail]=await readPair(id);
+                return idbSource(item,detail?[detail]:[],id);
+            }
             if (typeof host.idb?.getItem !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB reader unavailable');
             const item = await host.idb.getItem(Number(slotRef.id));
             const details = await host.idb.getSaveDetails();

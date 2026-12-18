@@ -545,3 +545,18 @@ test('passive legacy inventory reads the entire stored range once and never fall
  assert.equal(r.count,1);assert.equal(r.list.value.slots[1].status,'observed');assert.ok(r.tail.ok);
  assert.equal(r.stale.value.backends[0].error.code,'SOURCE_CHANGED');assert.equal(r.stale.value.slots.length,0);
 });
+
+test('pair reader never mixes two host getter results and rejects a change between transactions',async()=>{
+ const r=await run(setup(),async function(){
+  let reads=0;
+  host.idb.getItem=host.idb.getSaveDetails=()=>{throw Error('mixed reads');};
+  const atomic=createSlotReader(host,true,async id=>{
+   if(id!==1)throw Error('unexpected key');
+   if(++reads===4)detail.data.title='new title';
+   return [stored,detail];
+  });
+  const good=await atomic.read(ref),changed=await atomic.readRevision(ref,good.value.revision);
+  return {good,changed,reads};
+ });
+ assert.ok(r.good.ok);assert.equal(r.changed.code,'SOURCE_CHANGED');assert.equal(r.reads,4);
+});

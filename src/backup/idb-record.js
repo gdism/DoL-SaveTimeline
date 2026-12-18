@@ -67,6 +67,28 @@ async function readBackupSlotKeys(host){
     }finally{db.close();}
 }
 
+function readSlotPairs(db,ids){
+    return new Promise((resolve,reject)=>{
+        const t=db.transaction(['saves','details'],'readonly');
+        const saves=t.objectStore('saves'),details=t.objectStore('details');
+        const requests=ids.map(id=>[saves.get(id),details.get(id)]);
+        t.onabort=()=>reject(Error('存档快照中断'));
+        t.oncomplete=()=>resolve(requests.map(pair=>pair.map(q=>q.result)));
+    });
+}
+
+// The game exposes two separate asynchronous getters. Use their underlying
+// object stores together so the title cannot come from a different write.
+async function readBackupSlotPair(host,id,name){
+    if(!name||host.idb?.dbName!==name)throw Error('游戏存档库已变化');
+    const db=await openExistingSlotDatabase(host,name);
+    try{
+        const [pair]=await readSlotPairs(db,[id]);
+        if(host.idb?.dbName!==name)throw Error('游戏存档库已变化');
+        return pair;
+    }finally{db.close();}
+}
+
 async function prepareIDBRecordCopy(host,ids,signal,listed){
     const data=createDataTools(host.JSON),bytes=createByteTools(host);
     const check=()=>{if(signal?.aborted)throw Error('已取消');};
@@ -81,12 +103,7 @@ async function prepareIDBRecordCopy(host,ids,signal,listed){
         const db=await openExistingSlotDatabase(host,name);
         async function collect(){
             check();
-            const rows=await new Promise((resolve,reject)=>{
-                const t=db.transaction(['saves','details'],'readonly');
-                const requests=selected.map(id=>[t.objectStore('saves').get(id),t.objectStore('details').get(id)]);
-                t.onabort=()=>reject(Error('存档快照中断'));
-                t.oncomplete=()=>resolve(requests.map(pair=>pair.map(q=>q.result)));
-            });
+            const rows=await readSlotPairs(db,selected);
             check();
             const missing=[];
             rows.forEach(([save,detail],i)=>{
