@@ -31,6 +31,8 @@ function encodeIDBRecordGraph(value,limit=1000000){
         else if(proto===Set.prototype)slot.push('set',Array.from(Set.prototype.values.call(v),child));
         else if(proto===RegExp.prototype)slot.push('regexp',v.source,v.flags,v.lastIndex);
         else if(proto===ArrayBuffer.prototype){
+            // v1 cannot distinguish length-tracking views from fixed views on a resizable buffer.
+            if(v.resizable)throw Error('结构副本 v1 无法保留可变长度缓冲区及其视图');
             if(v.byteLength>remaining)throw Error('结构副本二进制预算不足');
             remaining-=v.byteLength;
             slot.push('bytes',Array.from(new Uint8Array(v)));

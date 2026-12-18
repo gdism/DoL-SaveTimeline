@@ -49,3 +49,17 @@ test('copy rejects changed listing metadata and newly missing bodies',async()=>{
   assert.equal(r.ok,false);assert.match(r.details.reason,/已变化/);
  }
 });
+
+test('v1 distinguishes fixed views from unsupported resizable buffer graphs',()=>{
+ const fixed=vm.runInNewContext(code+`
+ const buf=new ArrayBuffer(4);
+ JSON.stringify(encodeIDBRecordGraph([buf,new Uint8Array(buf),new DataView(buf)]))`);
+ const nodes=JSON.parse(fixed)[1];
+ assert.deepEqual(nodes[1],['bytes',[0,0,0,0]]);
+ for(const i of [2,3])assert.deepEqual(nodes[i][2],['ref',1]);
+ if('resizable' in ArrayBuffer.prototype){
+  for(const expr of ['buf','new Uint8Array(buf)','new DataView(buf)']){
+   assert.throws(()=>vm.runInNewContext(code+';const buf=new ArrayBuffer(4,{maxByteLength:16});encodeIDBRecordGraph('+expr+')'),/可变长度/);
+  }
+ }
+});
