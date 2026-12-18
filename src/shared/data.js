@@ -13,6 +13,7 @@ function createDataTools(json, methods) {
     }
     function nativeData(value) {
         const seen = new WeakMap();
+        let projectedHoles = 0;
         function visit(v, path, depth) {
             if (depth > maxDepth) reject(path, 'maximum nesting exceeded');
             if (v === null || typeof v === 'boolean') return v;
@@ -64,6 +65,29 @@ function createDataTools(json, methods) {
                 if(Object.getPrototypeOf(v)!==Array.prototype)reject(path,'unsupported Array prototype');
                 const dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
                 if(!dense){
+                    if (methods?.slotArrays && /\.variables(?:\.|\[|$)/.test(path)) {
+                        if (v.length > 1000000) reject(path, 'slot array length limit');
+                        projectedHoles += v.length - keys.filter(k => Number.isInteger(+k) && +k>=0 && +k<v.length && String(+k)===k).length;
+                        if (projectedHoles > 1000000) reject(path,'slot array expansion limit');
+                        // Keep the exact enumerable structure in the revision, never in the .save.
+                        const projected = new Array(v.length);
+                        const extras = [], indices = [];
+                        for (const key of keys) {
+                            checkKey(key, path + '.' + key);
+                            const index = Number(key);
+                            if (Number.isInteger(index) && index >= 0 && index < v.length && String(index) === key) {
+                                indices.push(index);
+                                projected[index] = visit(descriptors[key].value, path+'['+key+']', depth+1);
+                            } else {
+                                extras.push([key, visit(descriptors[key].value, path+'.'+key, depth+1)]);
+                            }
+                        }
+                        if (typeof projected[0] === 'string' && projected[0].startsWith('(revive:'))
+                            reject(path,'ambiguous sparse revival marker');
+                        for (let i=0;i<v.length;i++) if (!Object.hasOwn(projected,i)) projected[i]=null;
+                        methods.slotArrays.push({path,indices,extras});
+                        return projected;
+                    }
                     if(!methods?.extendedArrays)reject(path,'sparse or extended array');
                     if(v.length>1000000)reject(path,'internal array length limit');
                     return ['(revive:ab2-array-props)',{length:v.length,entries:keys.map(key=>{checkKey(key,path+'.'+key);return [key,visit(v[key],path+'.'+key,depth+1)];})}];

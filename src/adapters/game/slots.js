@@ -4,7 +4,6 @@ function createSlotReader(host) {
     const codec = createNativeSaveCodec(host);
     const maxSlots = 10000;
     function error(code, reason) { const e = new Error(reason); e.code = code; throw e; }
-    function cloneValue(value) { return data.fromNativeData(data.nativeData(value)); }
     function ref(backend, id) {
         if (!Number.isSafeInteger(id) || id < 0 || id >= maxSlots) error('SLOT_READ_FAILED', 'invalid slot id');
         return { backend: backend, kind: backend === 'idb' && id === 0 ? 'auto' : 'manual', id: String(id) };
@@ -56,9 +55,16 @@ function createSlotReader(host) {
     async function snapshot(source) {
         if (source === null) return {status:'empty'};
         if (source === undefined) error('SLOT_READ_FAILED', 'slot read returned undefined');
-        const frozen = cloneValue(source);
-        const revision = await bytes.sha256(bytes.bytes(data.stringify(data.nativeData(frozen))));
-        return {status:'readable', frozen, revision};
+        const slotArrays = [];
+        const projection = createDataTools(host.JSON, {
+            encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays
+        });
+        const frozen = projection.nativeData(source);
+        const fingerprint = slotArrays.length ? [frozen,slotArrays] : frozen;
+        const revision = await bytes.sha256(bytes.bytes(data.stringify(fingerprint)));
+        const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
+            count:slotArrays.length,reason:'按普通存档格式转换数组，空位转为 null，额外属性不写入。'}] : [];
+        return {status:'readable', frozen, revision, warnings};
     }
     async function normalize(slotRef, selected) {
         if (selected.status === 'empty') return {slotRef:slotRef, status:'empty'};
@@ -69,7 +75,7 @@ function createSlotReader(host) {
         const state = envelope.state;
         const hasHistory = Object.hasOwn(state, 'history'), hasDelta = Object.hasOwn(state, 'delta');
         if (hasHistory === hasDelta) error('SLOT_READ_FAILED', 'ambiguous/missing history');
-        const wire = data.nativeData(envelope);
+        const wire = envelope; // Already detached before the asynchronous revision hash.
         const payload = wire.state;
         const frames = hasDelta ? payload.delta : payload.history;
         if (!Array.isArray(frames) || !frames.length || frames.length > 10000) error('SLOT_READ_FAILED', 'invalid history');
@@ -87,7 +93,7 @@ function createSlotReader(host) {
         const encodedBytes = bytes.bytes(encoded.value.text);
         return {slotRef:slotRef, status:'readable', revision:revision,
             text:encoded.value.text, byteCount:encodedBytes.length, sha256:await bytes.sha256(encodedBytes),
-            summary:encoded.value.summary, warnings:encoded.warnings};
+            summary:encoded.value.summary, warnings:[...selected.warnings,...(encoded.warnings||[])]};
     }
     function idbSource(item, details, id) {
         if (item === undefined) error('SLOT_READ_FAILED', 'IDB item missing/undefined');
@@ -127,7 +133,7 @@ function createSlotReader(host) {
                 error('SOURCE_CHANGED', 'game identity changed during slot read');
             if (first.status !== second.status || first.revision !== second.revision ||
                 expectedRevision !== undefined && first.revision !== expectedRevision) error('SOURCE_CHANGED', 'slot changed since selection/during read');
-            if(revisionOnly)return ok(first.status==='empty'?{slotRef,status:'empty'}:{slotRef,status:'observed',revision:first.revision,nativeBodyVerified:false});
+            if(revisionOnly)return ok(first.status==='empty'?{slotRef,status:'empty'}:{slotRef,status:'observed',revision:first.revision,nativeBodyVerified:false,warnings:observed.warnings},observed.warnings);
             return ok(first, first.warnings);
         } catch (e) { return asFailure(e, 'read-slot', slotRef); }
     }

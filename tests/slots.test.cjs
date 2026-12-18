@@ -297,3 +297,36 @@ test('legacy compact native dates and sets survive real deserialize',async()=>{
  });
  assert.deepEqual({...r},{representation:'delta',time:2000,has:true});
 });
+
+test('mod arrays bind holes and extra attributes but emit only ordinary native values',async()=>{
+ const r=await run(setup(),async function(){
+  const a=[1,,3];a.extra='a';base.state.history[0].variables.mod=a;
+  const inventory=await reader.enumerateRevisions(['idb']),item=inventory.value.slots[0];
+  const save=await reader.read(ref,item.revision);
+  const wire=codec.decode(save.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+  const intact=!(1 in a)&&a.extra==='a';
+  a.extra='b';const changed=await reader.read(ref,item.revision);
+  a.extra='a';a[1]=null;const hole=await reader.read(ref,item.revision);
+  return {item,save,wire,intact,changed,hole,calls};
+ });
+ assert.equal(r.item.status,'observed');assert.equal(r.item.warnings[0].code,'NATIVE_ARRAY_PROJECTED');
+ assert.equal(r.save.warnings[0].count,1);assert.equal(r.intact,true);
+ assert.equal(JSON.stringify(r.wire.state.history[0].variables.mod),'[1,null,3]');
+ assert.doesNotMatch(JSON.stringify(r.wire),/ab2-|extra/);
+ assert.equal(r.changed.code,'SOURCE_CHANGED');assert.equal(r.hole.code,'SOURCE_CHANGED');
+ assert.equal(r.calls.writes+r.calls.loads,0);
+});
+
+test('structural holes, reserved array keys and accessors are still refused',async()=>{
+ const r=await run(setup(),async function(){
+  const vars=base.state.history[0].variables;
+  vars.mod=[1];Object.defineProperty(vars.mod,'constructor',{value:1,enumerable:true});
+  const reserved=await reader.read(ref);
+  let touched=false;vars.mod=[];Object.defineProperty(vars.mod,'x',{get(){touched=true;}});
+  const accessor=await reader.read(ref);
+  delete vars.mod;delete base.state.history[1];const frame=await reader.read(ref);
+  return {reserved,accessor,frame,touched};
+ });
+ for(const k of ['reserved','accessor','frame'])assert.equal(r[k].code,'CODEC_UNSUPPORTED_TYPE');
+ assert.equal(r.touched,false);
+});
