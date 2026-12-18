@@ -150,6 +150,19 @@ const relative = path.relative(workspace, out);
 if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Output must be inside this task workspace');
 if (fs.existsSync(out)) throw new Error('Refusing existing output');
 fs.mkdirSync(out, { recursive: true });
+function builtScript(root,profile){
+    const folder=path.join(root,profile);
+    const declared=JSON.parse(fs.readFileSync(path.join(folder,'boot.json'),'utf8')).scriptFileList;
+    const expected='script/AutoBackup2-'+profile+'.js';
+    if(declared?.length!==1||declared[0]!==expected)throw Error('Unexpected boot script for '+profile);
+    const file=path.join(folder,expected);
+    if(fs.existsSync(file))return fs.readFileSync(file);
+    // Old evidence directories stored the same bytes under a different filename.
+    const proof=JSON.parse(fs.readFileSync(path.join(root,'build-report.json'),'utf8')).find(v=>v.profile===profile);
+    const bytes=fs.readFileSync(path.join(folder,'script/entry.js'));
+    if(proof?.scriptSha256!==digest(bytes))throw Error('Legacy build source differs');
+    return bytes;
+}
 const digest = value => createHash('sha256').update(value).digest('hex');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const record = { startedAt: new Date().toISOString(), status: 'running', profiles: [],
@@ -295,7 +308,7 @@ async function check(profile, html) {
         const name='AutoBackup2-'+profile;
         report.packageSha256=digest(packageBytes);
         const split=exerciseSplitModules&&profile==='rewind-only',packages=[{name,base64:packageBytes.toString('base64')}];
-        if(split){const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));packages[exerciseReverseSplitModules?'push':'unshift']({name:'AutoBackup2-backup-only',base64:extra.toString('base64')});report.splitModules={requestedOrder:packages.map(p=>p.name),reverseRequested:exerciseReverseSplitModules,backupPackageSha256:digest(extra),expectedBackupSourceSha256:digest(fs.readFileSync(path.join(build,'backup-only/script/entry.js')))};}
+        if(split){const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));packages[exerciseReverseSplitModules?'push':'unshift']({name:'AutoBackup2-backup-only',base64:extra.toString('base64')});report.splitModules={requestedOrder:packages.map(p=>p.name),reverseRequested:exerciseReverseSplitModules,backupPackageSha256:digest(extra),expectedBackupSourceSha256:digest(builtScript(build,'backup-only'))};}
         const persistExpression='(async()=>{const c=modUtils.getModLoadController();if((await c.listModIndexDB()).length || (await c.loadHiddenModList()).length)throw Error("Origin not empty");const packages='+JSON.stringify(packages)+';for(const p of packages){const boot=await c.checkModZipFileIndexDB(p.base64);if(boot.name!==p.name)throw Error("Wrong mod package");await c.addModIndexDB(p.name,p.base64);}return (await c.listModIndexDB()).length===packages.length;})()';
         report.stage='persist';save();
         if(!await client.evaluate(persistExpression))throw new Error('Mod write not confirmed');
@@ -313,7 +326,7 @@ async function check(profile, html) {
             (split?'extra:modUtils.getModAndFromInfo("AutoBackup2-backup-only").mod.cache.scriptFileItems.items,orderedModules:modUtils.getModListNameNoAlias(),':'')+
             'backupStatus:window.AutoBackup2Backup?.status(),rewindStatus:window.AutoBackup2Rewind?.status()};})()';
         const loaded=await client.evaluate(checkExpression);
-        const expectedSource=fs.readFileSync(path.join(build,profile,'script/entry.js')),expectedScript=JSON.parse(fs.readFileSync(path.join(build,profile,'boot.json'),'utf8')).scriptFileList[0];
+        const expectedSource=builtScript(build,profile),expectedScript=JSON.parse(fs.readFileSync(path.join(build,profile,'boot.json'),'utf8')).scriptFileList[0];
         if(!Array.isArray(loaded.source)||loaded.source.length!==1||loaded.source[0].name!==expectedScript||
             JSON.stringify(loaded.declaredScripts)!==JSON.stringify([expectedScript]))throw new Error('Unexpected loaded script list');
         loaded.sourceSha256=digest(loaded.source[0].content);
@@ -1438,7 +1451,7 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             report.stage='module-removal';save();
             const standalone={name:'AutoBackup2-backup-only',
                 base64:fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip')).toString('base64'),
-                sha:digest(fs.readFileSync(path.join(build,'backup-only','script/entry.js')))};
+                sha:digest(builtScript(build,'backup-only'))};
             report.moduleRemoval=await require('../tests/browser-module-removal.cjs')({
                 client,waitFor,digest,combined:{...packages[0],sha:digest(expectedSource)},standalone});
             save();

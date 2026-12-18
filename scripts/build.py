@@ -68,7 +68,7 @@ def main():
     for profile in PROFILES:
         folder = out / profile
         (folder / "script").mkdir(parents=True)
-        entry = folder / "script" / "entry.js"
+        entry = folder / script_path(profile)
         code = bundle(profile)
         entry.write_text(code, encoding="utf-8", newline="\n")
         subprocess.run(["node", "--check", str(entry)], check=True)
@@ -89,7 +89,8 @@ def main():
             archive.writestr(script_path(profile), code.encode("utf-8"))
         with zipfile.ZipFile(package) as archive:
             assert set(archive.namelist()) == {"boot.json", script_path(profile)}
-            assert archive.read(script_path(profile)) == entry.read_bytes()
+            assert archive.read("boot.json") == (folder / "boot.json").read_bytes()
+            assert archive.read(boot["scriptFileList"][0]) == entry.read_bytes()
         reports.append({
             "profile": profile,
             "package": package.name,
