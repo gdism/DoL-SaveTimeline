@@ -15,10 +15,30 @@ function createLoadedSlotRestoreFlow(host,api,notify){
  function cancel(){if(phase==='applying'){controller?.abort();return ok({cancelRequested:true,inFlight:true});}if(blocked)return ok({cancelled:false,resultRetained:true});revision++;controller?.abort();controller=null;release(operationId);operationId=null;phase='idle';selected=null;changed();return ok({cancelled:true});}
  return {inspect,select,prepare,apply,cancel,dispose(){if(disposed)return;cancel();disposed=true;}};
 }
+// Only repeat metadata reads. No mutation or restore callback enters this loop.
+async function readLoadedSlotPage(host, api, budgets, after, options, onBusy, delayMs=100){
+ const {signal}=options;
+ while(!signal.aborted){
+  const overrides=await api.listLoadedSlotOverrides(budgets.workingSlotBudget,options);
+  if(signal.aborted)return null;
+  const originals=overrides.ok?await api.listLoadedSaves({after,limit:50},budgets,options):null;
+  if(signal.aborted)return null;
+  const problem=!overrides.ok?overrides:!originals.ok?originals:null;
+  if(problem?.code!=='OPERATION_BUSY')return {overrides,originals,problem};
+  onBusy();
+  if(signal.aborted)return null;
+  await new Promise(resolve=>{
+   const finish=()=>{host.clearTimeout(timer);signal.removeEventListener('abort',finish);resolve();};
+   const timer=host.setTimeout(finish,delayMs);
+   signal.addEventListener('abort',finish,{once:true});
+  });
+ }
+ return null;
+}
 function installLoadedSlotsUI(host,api,fallback){
  const doc=host.document;if(!doc?.createElement||!doc.body||doc.getElementById('ab2-loaded-panel'))return {dispose(){}};
  const cleanup=[],el=(tag,text,parent)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;parent?.appendChild(n);return n;},on=(n,t,f)=>{n.addEventListener(t,f);cleanup.push(()=>n.removeEventListener(t,f));};
- let disposed=false,busy=false,token=0,abort=null,config=null,parameters=null,metadata=new Map(),cursor=null,hasMore=false,page=0,pendingAction=null,lastResult=null;
+ let disposed=false,busy=false,listing=false,token=0,abort=null,config=null,parameters=null,metadata=new Map(),cursor=null,hasMore=false,page=0,pendingAction=null,lastResult=null;
  const menu=el('li'),toggle=el('button','已载入存档',menu);toggle.type='button';toggle.id='ab2-loaded-open';
  const panel=el('section',undefined,doc.body);panel.id='ab2-loaded-panel';panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label','已载入存档');toggle.setAttribute('aria-controls',panel.id);toggle.setAttribute('aria-expanded','false');
  const style=el('style',undefined,panel);style.textContent='#ab2-loaded-panel{position:fixed;inset:6vh 4vw;z-index:10050;background:#222;color:#eee;border:1px solid #aaa;padding:1em;overflow:auto;text-align:left}#ab2-loaded-panel[hidden]{display:none!important}#ab2-loaded-panel .savesListRow{min-width:42em;border-bottom:1px solid #555;padding:.4em}#ab2-loaded-panel .saveGroup{display:grid;grid-template-columns:2em 10em minmax(8em,1fr) minmax(10em,2fr) 4em;gap:.5em}#ab2-loaded-panel .saveName,#ab2-loaded-panel .saveDetails{overflow-wrap:anywhere}#ab2-loaded-panel button{margin:.2em;font:inherit}#ab2-loaded-panel label{display:block;margin:.5em 0}#ab2-loaded-panel :focus-visible{outline:2px solid currentColor}';
@@ -34,14 +54,32 @@ function installLoadedSlotsUI(host,api,fallback){
  function render(){if(disposed)return;const s=flow.inspect();panel.dataset.phase=busy?'working':s.phase;panel.dataset.blocked=String(!!s.blocked);toggle.disabled=false;refresh.disabled=busy||s.phase==='applying'||!!s.blocked;create.disabled=busy||!config||!allowed()||!!s.blocked||s.phase==='applying';more.disabled=busy||!config||!hasMore||!!s.blocked||s.phase==='applying';prev.disabled=busy||page===0;next.disabled=busy||(page+1)*10>=metadata.size;commit.disabled=busy||!ack.checked||(!pendingAction&&!s.canApply)||!!s.blocked;confirmBox.hidden=!pendingAction&&!['preparing','ready','applying'].includes(s.phase);if(s.result)message.textContent=describe(s.result)+(s.result.ok&&s.phase==='done'?'；实际应用及回执已核验。':s.blocked?'；保留保护材料和操作编号 '+s.operationId+'，等待人工处理。':'');}
  function clear(){pendingAction=null;ack.checked=false;flow.cancel();render();}
  function configure(){const r=parameters.read();if(!r.ok)throw Object.assign(Error(describe(r)),{code:r.code});const f=api.createCloneTransfer();try{const q=f.configure(r.value.configuration);if(!q.ok)throw Object.assign(Error(describe(q)),{code:q.code});const view=f.inspect().admissionBudgets;return {budgets:view.budgets,nested:view.loadedArchiveBudget};}finally{f.dispose();}}
- async function refreshRows(append=false){if(busy||flow.inspect().blocked)return;clear();const t=++token;abort=new host.AbortController();busy=true;render();try{config=null;config=configure();const b=config.budgets,o={signal:abort.signal,loadedArchiveBudget:config.nested},overrides=await api.listLoadedSlotOverrides(b.workingSlotBudget,o),originals=await api.listLoadedSaves({after:append?cursor:null,limit:50},b,o);if(!overrides.ok||!originals.ok)throw Object.assign(Error(describe(!overrides.ok?overrides:originals)),{code:(!overrides.ok?overrides:originals).code});if(disposed||t!==token)return;if(!append){metadata.clear();page=0;}for(const row of originals.value.entries)metadata.set(row.loadedSaveId,{slotId:row.loadedSaveId,recordSha256:row.recordSha256,title:row.kind+' / '+(row.slotRef?row.slotRef.backend+':'+row.slotRef.id:row.entryId),updatedAt:row.format==='ab2-partial-save-v1'?'部分导入普通档，读取时复核原包和正文摘要':'来源原包',status:'saved'});for(const row of overrides.value.entries)metadata.set(row.slotId,row);cursor=originals.value.after;hasMore=originals.value.hasMore;draw();message.textContent='已读取 '+metadata.size+' 条独立槽记录（含空标记）'+(hasMore?'；仍有来源，请继续读取。':'。');}catch(e){message.textContent=(e.code||'LIST_FAILED')+'：'+e.message;}finally{if(!disposed){busy=false;abort=null;render();}}}
+ async function refreshRows(append=false){
+  if(busy||flow.inspect().blocked||flow.inspect().phase==='applying')return;
+  clear();
+  const t=++token;
+  abort=new host.AbortController();
+  busy=listing=true;
+  config=null;
+  message.textContent='正在读取独立槽位…';
+  render();
+  try{
+   const nextConfig=configure();
+   const result=await readLoadedSlotPage(host,api,nextConfig.budgets,append?cursor:null,
+    {signal:abort.signal,loadedArchiveBudget:nextConfig.nested},
+    ()=>{if(t===token)message.textContent='游戏或实时记录正忙，空闲后继续读取。';});
+   if(!result||disposed||t!==token)return;
+   const {overrides,originals,problem}=result;
+   if(problem)throw Object.assign(Error(describe(problem)),{code:problem.code});
+   config=nextConfig;
+   if(!append){metadata.clear();page=0;}for(const row of originals.value.entries)metadata.set(row.loadedSaveId,{slotId:row.loadedSaveId,recordSha256:row.recordSha256,title:row.kind+' / '+(row.slotRef?row.slotRef.backend+':'+row.slotRef.id:row.entryId),updatedAt:row.format==='ab2-partial-save-v1'?'部分导入普通档，读取时复核原包和正文摘要':'来源原包',status:'saved'});for(const row of overrides.value.entries)metadata.set(row.slotId,row);cursor=originals.value.after;hasMore=originals.value.hasMore;draw();message.textContent='已读取 '+metadata.size+' 条独立槽记录（含空标记）'+(hasMore?'；仍有来源，请继续读取。':'。');}catch(e){if(t===token)message.textContent=(e.code||'LIST_FAILED')+'：'+e.message;}finally{if(!disposed&&t===token){listing=busy=false;abort=null;render();}}}
  function choose(kind,row){if(busy||!config||flow.inspect().blocked||flow.inspect().phase==='applying')return;clear();if(kind==='load'){flow.select({slotId:row.slotId,recordSha256:row.recordSha256},config.budgets,config.nested);prompt.textContent='准备该槽位的完整保护；准备成功后仍需勾选确认并点击“确认执行”。';void flow.prepare();}else{pendingAction={kind,row};prompt.textContent=kind==='save'?'确认保存当前完整进度到独立槽位 '+row.slotId+'？已有内容会被覆盖，原始来源ZIP保留。':'确认清空独立槽位 '+row.slotId+'？不会删除来源ZIP或原生存档。';}ack.checked=false;render();}
  function draw(){list.replaceChildren();const rows=[...metadata.values()].sort((a,b)=>a.slotId.localeCompare(b.slotId)),header=el('div',undefined,list);header.className='savesListRow';const group=el('div',undefined,header);group.className='saveGroup';for(const text of ['#','保存/读取','ID/名称','说明/日期','删除'])el('div',text,group);
   for(const [offset,row]of rows.slice(page*10,page*10+10).entries()){const n=el('div',undefined,list);n.className='savesListRow';n.dataset.slotId=row.slotId;const g=el('div',undefined,n);g.className='saveGroup';el('div',String(page*10+offset+1),g).className='saveId';const actions=el('div',undefined,g);actions.className='saveButton';const save=button('保存','save-'+row.slotId,actions,()=>choose('save',row));save.disabled=!allowed();const load=button('读取','load-'+row.slotId,actions,()=>choose('load',row));load.disabled=row.status==='deleted';el('div',row.slotId,g).className='saveName';el('div',(row.status==='deleted'?'空槽位（已清空）':row.title||'完整存档')+' / '+row.updatedAt,g).className='saveDetails';const remove=button('删除','delete-'+row.slotId,g,()=>choose('delete',row));remove.disabled=row.status==='deleted';}
  }
  const refresh=button('刷新列表','refresh',controls,()=>void refreshRows()),create=button('保存到新的独立位置','new',controls,()=>{if(config)choose('save',{slotId:host.crypto.randomUUID(),recordSha256:null});}),more=button('继续读取来源','more',controls,()=>void refreshRows(true)),prev=button('上一页','prev',controls,()=>{page--;clear();draw();}),next=button('下一页','next',controls,()=>{page++;clear();draw();});
  const commit=button('确认执行','commit',confirmBox,async()=>{if(busy||!ack.checked||flow.inspect().blocked)return;if(!pendingAction){if(flow.inspect().canApply)await flow.apply();render();return;}const action=pendingAction,c=config,titleAtClick=title.value,actionToken=++token;pendingAction=null;ack.checked=false;busy=true;abort=new host.AbortController();render();try{if(action.kind==='save'&&!allowed())throw Object.assign(Error('当前游戏不允许保存'),{code:'SAVES_NOT_ALLOWED'});const selection={slotId:action.row.slotId,recordSha256:action.row.recordSha256},o={signal:abort.signal,loadedArchiveBudget:c.nested};lastResult=action.kind==='save'?await api.saveLoadedSlot(selection,titleAtClick,c.budgets.workingSlotBudget,c.budgets,o):await api.deleteLoadedSlot(selection,c.budgets.workingSlotBudget,c.budgets,o);if(disposed||actionToken!==token)return;message.textContent=describe(lastResult)+(lastResult?.details?.committed?'；已有写入，需重新读取核对。':'');if(lastResult.ok){metadata.set(lastResult.value.slotId,{...action.row,...lastResult.value,title:action.kind==='save'?titleAtClick:'',updatedAt:new Date().toISOString()});draw();}}catch(e){if(!disposed)message.textContent=(e.code||'OPERATION_FAILED')+'：'+e.message;}finally{busy=false;abort=null;render();}});
- on(ack,'change',render);function close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');if(busy){token++;abort?.abort();}flow.cancel();pendingAction=null;ack.checked=false;render();toggle.focus();}button('取消当前操作','cancel',confirmBox,()=>{clear();});button('关闭','close',panel,close);
- on(toggle,'click',()=>{panel.hidden=false;toggle.setAttribute('aria-expanded','true');if(!parameters)parameters=createCloneImportParameterForm(host,budgetParent,true);message.textContent=lastResult?describe(lastResult):'核对预算并刷新列表；保存限制遵循游戏当前状态。';refresh.focus();render();});on(panel,'keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});
+ on(ack,'change',render);function close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');if(busy){token++;abort?.abort();if(listing){listing=busy=false;abort=null;}}flow.cancel();pendingAction=null;ack.checked=false;render();toggle.focus();}button('取消当前操作','cancel',confirmBox,()=>{clear();});button('关闭','close',panel,close);
+ on(toggle,'click',()=>{if(!panel.hidden)return;panel.hidden=false;toggle.setAttribute('aria-expanded','true');if(!parameters)parameters=createCloneImportParameterForm(host,budgetParent,true);message.textContent=lastResult?describe(lastResult):'核对预算并刷新列表；保存限制遵循游戏当前状态。';refresh.focus();render();if(!pendingAction&&!flow.inspect().blocked)void refreshRows();});on(panel,'keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});
  mount();if(host.jQuery){const target=host.jQuery(doc),event=':storyready.ab2LoadedSlotsMenu';target.on(event,mount);cleanup.push(()=>target.off(event,mount));}render();return {dispose(){if(disposed)return;disposed=true;token++;abort?.abort();flow.dispose();for(const fn of cleanup)fn();menu.remove();panel.remove();}};
 }

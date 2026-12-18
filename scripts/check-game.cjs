@@ -1456,6 +1456,35 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
                 client,waitFor,digest,combined:{...packages[0],sha:digest(expectedSource)},standalone});
             save();
         }
+        if(process.argv.includes('--slot-first-save')&&profile==='combined'){
+            const seed=async()=>{
+                SugarCube.Engine.play('Start2');
+                for(let i=0;i<4;i++)SugarCube.Engine.play('Orphanage Intro');
+                for(let i=0;i<200&&!SugarCube.State.variables.weatherObj?.starSeed;i++)await new Promise(r=>setTimeout(r,20));
+                if(await idb.saveState(2,'Owned first page fixture')!==true)throw Error('Fixture slot unavailable');
+            };
+            await client.evaluate('('+seed.toString()+')()');
+            const probe=require('../tests/browser-loaded-slots-ui.cjs');
+            report.firstPageSave=await observedProbe(client,'('+probe.toString()+')(null,null)',report,'firstPageSave',300);
+            if(report.firstPageSave.status!=='passed')throw Error('First page save failed');
+            save();
+        }
+        if(process.argv.includes('--slot-first-page')&&profile!=='rewind-only'){
+            const check=async()=>{
+                const by=id=>document.getElementById('ab2-loaded-'+id);
+                by('open').click();by('close').click();by('open').click();
+                for(let n=0;n<600;n++){
+                    if(by('panel').dataset.phase!=='working')break;
+                    await new Promise(f=>setTimeout(f,50));
+                }
+                if(!by('message').textContent.includes('已读取'))throw Error('No automatic list '+by('message').textContent);
+                by('close').click();
+                return {status:'passed',closed:by('panel').hidden};
+            };
+            report.firstPage=await client.evaluate('('+check.toString()+')()');
+            if(!report.firstPage.closed)throw Error('Independent slot list did not close');
+            save();
+        }
         if(process.argv.includes('--installation-check')){
             report.stage='installation-check';save();
             const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));
