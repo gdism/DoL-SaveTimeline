@@ -77,3 +77,15 @@ test('loaded file export binds the selected record and retains exact text withou
  assert.equal(r.text,'ab2+/=');assert.equal(r.changed.code,'TARGET_CHANGED');
  assert.equal(r.hash,require('node:crypto').createHash('sha256').update(r.text).digest('hex'));
 });
+
+test('only prepared native text goes to clipboard and permission errors allow a download retry',async()=>{
+ const copy=vm.runInNewContext(fs.readFileSync('src/backup/loaded-slots-ui.js','utf8')+';copyPreparedLoadedText');
+ const calls=[],file={text:'ordinary',wire:'session'};
+ const host={navigator:{clipboard:{writeText:v=>calls.push(v)}}};
+ assert.match(await copy(host,null),/先准备/);
+ const task=copy(host,file);
+ assert.deepEqual(calls,['ordinary']);assert.match(await task,/已复制/);
+ host.navigator.clipboard.writeText=async()=>{throw Error('permission');};
+ assert.match(await copy(host,file),/未允许/);assert.equal(file.text,'ordinary');
+ assert.match(await copy({},file),/不支持/);
+});

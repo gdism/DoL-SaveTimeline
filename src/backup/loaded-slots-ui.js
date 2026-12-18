@@ -38,6 +38,16 @@ function createLoadedSlotRestoreFlow(host,api,notify){
  function cancel(){if(phase==='applying'){controller?.abort();return ok({cancelRequested:true,inFlight:true});}if(blocked)return ok({cancelled:false,resultRetained:true});revision++;controller?.abort();controller=null;release(operationId);operationId=null;phase='idle';selected=null;changed();return ok({cancelled:true});}
  return {inspect,select,prepare,apply,cancel,dispose(){if(disposed)return;cancel();disposed=true;}};
 }
+async function copyPreparedLoadedText(host,prepared){
+ if(!prepared?.text)return '请先准备普通存档。';
+ try{
+  const clipboard=host.navigator?.clipboard;
+  if(typeof clipboard?.writeText!=='function')return '浏览器不支持写入剪贴板，请下载 .save。';
+  await clipboard.writeText(prepared.text);
+  return '普通存档正文已复制，请注意剪贴板隐私。';
+ }catch{return '浏览器未允许复制，请重试或下载 .save。';}
+}
+
 async function prepareLoadedSlotFile(host,api,config,row,signal){
  const ref={slotId:row.slotId,recordSha256:row.recordSha256};
  const result=await api.readLoadedSlot(ref,config.budgets.workingSlotBudget,config.budgets,
@@ -120,6 +130,12 @@ function installLoadedSlotsUI(host,api,fallback){
     message.textContent='已请求下载，请检查文件是否落盘。';
    }finally{host.setTimeout(()=>host.URL.revokeObjectURL(url),4000);}
   }catch{message.textContent='下载失败，请检查浏览器设置后重试。';}
+ });
+ button('复制普通存档正文','copy',output,async()=>{
+  const selected=preparedFile;
+  if(!selected)return;
+  const status=await copyPreparedLoadedText(host,selected);
+  if(!disposed&&preparedFile===selected)message.textContent=status;
  });
  function stopPreviews(){
   previews?.abort();previews=null;exportJob?.abort();exportJob=null;preparedFile=null;output.hidden=true;
