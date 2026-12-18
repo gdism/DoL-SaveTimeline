@@ -1159,7 +1159,7 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             report.crossSource=source.meta;
             await feedPhysicalCloneSource(client,source);
             const probe=require('../tests/browser-cross-modules.cjs');
-            const input={profile,sha:source.meta.sourceSha256,origin:source.meta.sourceOrigin};
+            const input={profile,faults:process.argv.includes('--cross-faults'),sha:source.meta.sourceSha256,origin:source.meta.sourceOrigin};
             report.crossModules=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(input)+')',report,'crossModules',600);
             if(report.crossModules.status!=='passed')throw Error('Module crossing failed');
             save();

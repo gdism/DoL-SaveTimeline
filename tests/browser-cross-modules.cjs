@@ -33,6 +33,25 @@ module.exports=async function crossModules(input){
   take(flow.configure({budgets:{},executionBudget:{}}));take(flow.select(bytes,'cross.zip'));
   stage('cross-preview');const preview=take(await flow.preview());
   ensure(preview.environment.sourceOnly.includes(combined?'AutoBackup2-backup-only':'AutoBackup2-combined'),'source module mismatch');
+  if(input.faults&&!combined){
+   stage('cross-protection-read-fault');
+   const proto=IDBObjectStore.prototype,get=proto.get;
+   let denied=false,failed;
+   try{
+    proto.get=function(...args){
+     if(!denied&&this.transaction.db.name==='AutoBackup2.CloneRecovery'&&this.name==='artifacts'&&this.transaction.mode==='readonly'){
+      denied=true;throw Error('isolated protection read failure');
+     }
+     return get.apply(this,args);
+    };
+    failed=await flow.prepare({extraRecords:'keep',collisionPolicy:'reject-different'});
+   }finally{proto.get=get;}
+   const state=flow.inspect(),d=failed.details;
+   ensure(denied&&!failed.ok&&d.committed&&d.cloneProtectionStage==='verify-persisted-protection'&&
+     d.stateApplied===false&&state.protectionId&&!state.operationId&&!state.canApply,'protection guard '+J(d));
+   ensure(take(b.captureSessionSnapshot()).wire===current&&await inventory()===native,'failed protection changed target');
+   return {status:'passed',readFailure:failed.code,stage:d.cloneProtectionStage,protectionId:state.protectionId,applied:false,nativeUnchanged:true};
+  }
   stage('cross-protect');const plan=await flow.prepare({extraRecords:'keep',collisionPolicy:'reject-different'}),state=flow.inspect();
   ensure(state.sourceArchiveSha256===input.sha&&state.protectionId&&take(b.captureSessionSnapshot()).wire===current,'source/protection mismatch '+plan.code);
   if(!combined){
@@ -40,13 +59,23 @@ module.exports=async function crossModules(input){
    ensure(await inventory()===native,'refused import changed native slots');
    return {status:'passed',direction:'combined-to-backup',protectionId:state.protectionId,refusal:plan.code,applied:false,nativeUnchanged:true};
   }
-  take(plan);stage('cross-apply');const done=take(await flow.apply());
+  take(plan);stage('cross-apply');const proto=IDBObjectStore.prototype,add=proto.add;
+  let lateCancel=null,done;
+  try{
+   if(input.faults)proto.add=function(value,...args){
+    if(this.transaction.db.name==='AutoBackup2.CloneExecution'&&this.name==='events'&&value.stage==='continuity-verified')
+     this.transaction.addEventListener('complete',()=>{lateCancel=flow.cancel();},{capture:true,once:true});
+    return add.call(this,value,...args);
+   };
+   done=take(await flow.apply());
+  }finally{if(input.faults)proto.add=add;}
+  if(input.faults)ensure(lateCancel?.value?.inFlight&&lateCancel.value.operationId===state.operationId&&flow.inspect().phase==='complete','late cancellation '+J(lateCancel));
   ensure(done.coreParticipantsVerified&&done.continuityPublished&&sc.State.variables.ab2CloneMarker==='source-20261204','source progress missing');
   await drain();sc.Engine.play(sc.State.passage);await drain();
   const save=take(b.captureNativeSave({historyDepth:'all',token:take(b.inspectCurrentProgress()).token}));
   ensure(save.text.length&&await inventory()===native,'resave/native');
   ensure(await persistent()===settings&&take(await r.readTimelineNode(nodeId)).resultSha256===nodeHash,'target rewind changed');
   return {status:'passed',direction:'backup-to-combined',operationId:state.operationId,protectionId:state.protectionId,
-    applied:true,continued:true,resaved:true,nativeUnchanged:true,rewindConfigurationAndNodePreserved:true};
+    lateCancel:lateCancel?.value,applied:true,continued:true,resaved:true,nativeUnchanged:true,rewindConfigurationAndNodePreserved:true};
  }finally{flow.dispose();}
 };
