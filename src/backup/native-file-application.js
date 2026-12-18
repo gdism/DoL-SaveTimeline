@@ -3,6 +3,13 @@ function createNativeFileApplication(host, snapshotCodec) {
     const validator = createNativeSaveValidator(host), raw = createDataTools(host.JSON);
     const compensation = createNativeSessionApplication(host, snapshotCodec);
     const issue = (code, reason) => { throw Object.assign(new Error(reason), {code}); };
+    // Inspect inert JSON only. A native deserialize may execute SugarCube expressions.
+    function containsExecutable(value) {
+        if (typeof value==='string') return value.startsWith('@@revive@@');
+        if (!value || typeof value!=='object') return false;
+        if (Array.isArray(value) && value[0]==='(revive:eval)') return true;
+        return Object.keys(value).some(key=>containsExecutable(value[key]));
+    }
     function prepare(text) {
         try {
             if (host.engineVersion !== dolTarget.engineVersion || host.StartConfig?.version !== dolTarget.gameVersion)
@@ -24,12 +31,15 @@ function createNativeFileApplication(host, snapshotCodec) {
             if (typeof loader !== 'function' || typeof onLoad?.add !== 'function' ||
                     typeof onLoad?.delete !== 'function' || !(onLoad.handlers instanceof Set))
                 issue('ENGINE_UNSUPPORTED','Reviewed native deserialize and onLoad registry required');
-            return ok({text,loader,onLoad,historyCount:checked.value.summary.historyCount,
+            const loadRestricted=checked.value.typedSupported===false &&
+                (containsExecutable(envelope)||envelope!==checked.value.nativeEnvelope&&containsExecutable(checked.value.nativeEnvelope));
+            return ok({text,loader,onLoad,loadRestricted,historyCount:checked.value.summary.historyCount,
                 environment:{namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion},
                 active:{random:{enabled:Object.hasOwn(state,'seed')}}});
         } catch (error) { return failure(typeof error.code==='string'?error.code:'SAVE_FORMAT_INVALID','prepare-native-file',{reason:error.message}); }
     }
     function apply(decoded) {
+        if(decoded.loadRestricted)issue('NATIVE_LOAD_RESTRICTED','Unverified revival expressions retained for backup only');
         const registry = decoded.onLoad, handlers = registry.handlers;
         if (host.Save?.deserialize !== decoded.loader || host.Save?.onLoad !== registry)
             issue('SOURCE_CHANGED','Native loader changed after preparation');

@@ -80,6 +80,8 @@ function createRecoveryService(host,moduleName,snapshotCodec,getSession,provided
         if(nativeSave&&typeof application.compensate!=='function')return failure('ENGINE_UNSUPPORTED','prepare-native-save',{reason:'Native save application requires an independent full-session compensation method'});
         const owner=getSession();if(!owner.ok)return owner;const local=owner.value.inspect().value.recoveryPending;if(local)return failure('RECOVERY_PENDING','prepare-session-restore',local);
         const target=application.prepare(wire);if(!target.ok)return target;
+        if(nativeSave&&target.value.loadRestricted)return failure('NATIVE_LOAD_RESTRICTED','prepare-native-save',
+            {reason:'存档含未核验的还原表达式，可保留备份，不能安全加载。',stateApplied:false});
         const frozenWire=wire,bytes=createByteTools(host),sha256=await bytes.sha256(bytes.bytes(frozenWire));
         if(nativeEntry&&await bytes.sha256(bytes.bytes(target.value.selectedWire))!==target.value.reference.resultSha256)return failure('HASH_MISMATCH','prepare-native-entry',{reason:'Entry wire does not match its selected node result SHA'});
         const guard=await pending();

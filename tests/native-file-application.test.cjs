@@ -65,7 +65,9 @@ test('preview retains unknown revival wire without executing it or registering a
   obj.state.history[0].variables.extra=['(revive:eval)','untrusted()'];
   var text=codec.encodeNativeEnvelope(obj,Story.domId).value.text,size=Save.onLoad.handlers.size;
   var p=application.prepare(text);`);
- assert.equal(e.run('p.ok'),true);assert.equal(e.run('invoked'),0);
+ assert.equal(e.run('p.ok'),true);assert.equal(e.run('p.value.loadRestricted'),true);
+ assert.throws(()=>e.run('application.apply(p.value)'),e=>e.code==='NATIVE_LOAD_RESTRICTED');
+ assert.equal(e.run('invoked'),0);
  assert.equal(e.run('Save.onLoad.handlers.size===size'),true);assert.equal(e.effects.onLoad,0);
 });
 
