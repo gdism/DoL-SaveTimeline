@@ -19,7 +19,7 @@ function readLegacySourceText(host){
     return store._engine.getItem(store._prefix+'saves');
 }
 
-function createSlotReader(host,passiveLegacy=false,readPair) {
+function createSlotReader(host,passiveLegacy=false,readPair,inventoryKeys) {
     // Only native-compatible audited methods; internal ab2 prototype/array wrappers stay disabled.
     const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
     const codec = createNativeSaveCodec(host);
@@ -238,19 +238,26 @@ function createSlotReader(host,passiveLegacy=false,readPair) {
                 try {
                     let references,raw,frozen;
                     if (backend === 'idb') {
-                        if (typeof host.idb?.getAllSaves !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB enumeration unavailable');
-                        const all = await host.idb.getAllSaves();
-                        const details = await host.idb.getSaveDetails();
-                        if (!Array.isArray(all) || !Array.isArray(details) || all.length > maxSlots || details.length > maxSlots) error('SLOT_READ_FAILED', 'invalid IDB inventory');
-                        const slotId = value => {
-                            const descriptor = value && Object.getOwnPropertyDescriptor(value, 'slot');
-                            if (!descriptor || descriptor.get || descriptor.set) error('SLOT_READ_FAILED', 'invalid inventory slot property');
-                            return descriptor.value;
-                        };
-                        const saveIds = all.map(slotId), detailIds = details.map(slotId);
+                        let saveIds,detailIds;
+                        if(inventoryKeys){
+                            [saveIds,detailIds]=await inventoryKeys();
+                            if(!Array.isArray(saveIds)||!Array.isArray(detailIds)||saveIds.length>maxSlots||detailIds.length>maxSlots)
+                                error('SLOT_READ_FAILED','invalid IDB key inventory');
+                        }else{
+                            if (typeof host.idb?.getAllSaves !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB enumeration unavailable');
+                            const all = await host.idb.getAllSaves();
+                            const details = await host.idb.getSaveDetails();
+                            if (!Array.isArray(all) || !Array.isArray(details) || all.length > maxSlots || details.length > maxSlots) error('SLOT_READ_FAILED', 'invalid IDB inventory');
+                            const slotId = value => {
+                                const descriptor = value && Object.getOwnPropertyDescriptor(value, 'slot');
+                                if (!descriptor || descriptor.get || descriptor.set) error('SLOT_READ_FAILED', 'invalid inventory slot property');
+                                return descriptor.value;
+                            };
+                            saveIds=all.map(slotId);detailIds=details.map(slotId);
+                        }
                         const ids = saveIds.concat(detailIds);
                         references = [...new Set(ids)].map(id => ref('idb', id));
-                        if (new Set(saveIds).size !== all.length || new Set(detailIds).size !== details.length) error('SLOT_READ_FAILED', 'duplicate IDB slot');
+                        if (new Set(saveIds).size !== saveIds.length || new Set(detailIds).size !== detailIds.length) error('SLOT_READ_FAILED', 'duplicate IDB slot');
                     } else {
                         const slots = host.Save?.slots;
                         if (!slots || typeof slots.get !== 'function' || !Number.isSafeInteger(slots.length) || slots.length < 0 || slots.length > maxSlots) error('ENGINE_UNSUPPORTED', 'legacy enumeration unavailable');

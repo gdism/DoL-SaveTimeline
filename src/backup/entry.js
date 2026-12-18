@@ -13,9 +13,15 @@ function createBackupModule(adapter, services, host, options) {
     }
     function recoveryFor(operationId){return nativeRecoveryService?.ownsPrepared(operationId)?nativeRecoveryService:recovery();}
     function backupSlotReader(){
-        const name=host?.idb?.dbName;
-        const readPair=name&&host.indexedDB?id=>readBackupSlotPair(host,id,name):null;
-        return adapter.createSlotReader({passiveLegacy:true,readPair});
+        const options={passiveLegacy:true};
+        try{
+            const name=host?.idb?.dbName;
+            if(name&&host.indexedDB){
+                options.readPair=id=>readBackupSlotPair(host,id,name);
+                options.readKeys=()=>readBackupSlotKeys(host,true,name);
+            }
+        }catch{ /* A restricted IDB host must not prevent legacy access. */ }
+        return adapter.createSlotReader(options);
     }
     const ordinaryCurrent=host?createCurrentCapture(host,adapter.createSaveCodec(),true):null;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;

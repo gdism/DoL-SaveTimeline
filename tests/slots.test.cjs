@@ -560,3 +560,16 @@ test('pair reader never mixes two host getter results and rejects a change betwe
  });
  assert.ok(r.good.ok);assert.equal(r.changed.code,'SOURCE_CHANGED');assert.equal(r.reads,4);
 });
+
+test('full inventory discovers both native key sets, never bulk-reads saves or hides missing halves',async()=>{
+ const r=await run(setup(),async function(){
+  let bulk=0;
+  host.idb.getAllSaves=host.idb.getSaveDetails=()=>{bulk++;throw Error('bulk');};
+  const atomic=createSlotReader(host,true,async id=>[
+   id===4?undefined:{...stored,slot:id},id===2?undefined:{...detail,slot:id}
+  ],async()=>[[1,2],[1,4]]);
+  const list=await atomic.enumerateRevisions(['idb']);
+  return {bulk,status:list.value.slots.map(v=>v.status).join(',')};
+ });
+ assert.equal(r.bulk,0);assert.equal(r.status,'observed,failed,failed');
+});
