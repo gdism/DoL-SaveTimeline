@@ -1143,6 +1143,27 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
         if(logImportSourceArg){const sourceCase=fs.realpathSync(path.resolve(logImportSourceArg.slice('--import-operation-logs='.length))),allowed=fs.realpathSync(path.join(workspace,'test-runs'))+path.sep;if(!sourceCase.startsWith(allowed))throw Error('Log source outside task evidence');const source=JSON.parse(fs.readFileSync(path.join(sourceCase,'game-check.json'),'utf8')),proof=source.profiles.find(p=>p.profile==='combined')?.contentCollection;if(source.status!=='passed'||!proof?.independentCRCAndAllEntryHashes)throw Error('Verified dual-module log source required');const file=fs.realpathSync(path.join(sourceCase,'combined','collected-content.zip'));if(!file.startsWith(sourceCase+path.sep))throw Error('Log archive outside producer');const disk=fs.readFileSync(file);if(digest(disk)!==proof.sha256)throw Error('Original log archive changed');const exercise=require('../tests/browser-archive-log-import.cjs');report.stage='archive-log-import';report.archiveLogImport=await observedProbe(client,'('+exercise.toString()+')('+JSON.stringify({base64:disk.toString('base64'),sha256:proof.sha256})+')',report,'archiveLogImport',180);if(report.archiveLogImport.status!=='passed')throw Error('Original log import failed');save();}
         if(normalLibrarySourceArg){const sourceCase=fs.realpathSync(path.resolve(normalLibrarySourceArg.slice('--import-normal-library='.length))),allowed=fs.realpathSync(path.join(workspace,'test-runs'))+path.sep;if(!sourceCase.startsWith(allowed))throw Error('Normal producer outside task evidence');const source=JSON.parse(fs.readFileSync(path.join(sourceCase,'game-check.json'),'utf8')),proof=source.profiles.find(p=>p.profile==='backup-only')?.normalLibraryProducer;if(source.status!=='passed'||!proof?.independentCRCAndAllEntryHashes)throw Error('Verified normal producer required');const file=fs.realpathSync(path.join(sourceCase,'backup-only','normal-library.zip'));if(!file.startsWith(sourceCase+path.sep))throw Error('Normal artifact outside case');const disk=fs.readFileSync(file);if(digest(disk)!==proof.sha256)throw Error('Normal library source changed');const exercise=require('../tests/browser-normal-library-import.cjs');report.stage='normal-library-import';report.normalLibraryImport=await observedProbe(client,'('+exercise.toString()+')('+JSON.stringify({base64:disk.toString('base64'),sha256:proof.sha256})+')',report,'normalLibraryImport',180);if(report.normalLibraryImport.status!=='passed')throw Error('Normal library import failed');save();}
 
+        if(process.argv.includes('--cross-modules')&&profile!=='rewind-only'){
+            let source;
+            if(profile==='backup-only'){
+                source=readPhysicalCloneSource(path.join(workspace,'test-runs/P4/game-repair-1216-forward-001'),report.browserProfile.path);
+            }else{
+                const dir=path.join(workspace,'test-runs/P4/game-single-module-source-20261204-001');
+                const proof=JSON.parse(fs.readFileSync(path.join(dir,'game-check.json'),'utf8'));
+                const from=proof.profiles.find(v=>v.profile==='backup-only');
+                const disk=fs.readFileSync(path.join(dir,'backup-only/backup-only-source.zip'));
+                if(proof.status!=='passed'||from.browserProfile.path===report.browserProfile.path||
+                    digest(disk)!==from.backupOnlyFullExport.sourceSha256)throw Error('Invalid single-module source');
+                source={disk,meta:{sourceSha256:digest(disk),sourceOrigin:new URL(from.origin).origin,sourceBrowserProfile:from.browserProfile.path}};
+            }
+            report.crossSource=source.meta;
+            await feedPhysicalCloneSource(client,source);
+            const probe=require('../tests/browser-cross-modules.cjs');
+            const input={profile,sha:source.meta.sourceSha256,origin:source.meta.sourceOrigin};
+            report.crossModules=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(input)+')',report,'crossModules',600);
+            if(report.crossModules.status!=='passed')throw Error('Module crossing failed');
+            save();
+        }
         const contrastArg=process.argv.find(v=>v.startsWith('--contrast-source='));
         if(contrastArg&&profile==='backup-only'){
             const source=readPhysicalCloneSource(contrastArg.slice('--contrast-source='.length),report.browserProfile.path);
