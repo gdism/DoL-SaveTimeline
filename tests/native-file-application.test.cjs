@@ -143,3 +143,19 @@ test('reconstructed future frames count toward the exact 32 Mi character budget'
  });
  assert.deepEqual({...r},{exact:true,over:'SAVE_EXPANSION_LIMIT'});
 });
+
+test('native restore distinguishes a passive mod marker beside native undefined from an unknown expression',()=>{
+ const e=setup();
+ e.run(`var obj=codec.decode(file(),Config.saves.id,Story.domId).value.nativeEnvelope;
+ var vars=obj.state.history[0].variables;
+ vars.passive=['(revive:custom type)',1,2];
+ function inspectExpr(expr){
+  vars.special=['(revive:eval)',expr];
+  const wire=codec.encodeNativeEnvelope(obj,Story.domId).value.text;
+  return application.prepare(wire).value.loadRestricted;
+ }`);
+ assert.equal(e.run("inspectExpr('undefined')"),false);
+ assert.equal(e.run("inspectExpr('/foo/g')"),false);
+ assert.equal(e.run("inspectExpr('/foo/;untrusted();/bar/')"),true);
+ assert.equal(e.run("inspectExpr('untrusted()')"),true);
+});

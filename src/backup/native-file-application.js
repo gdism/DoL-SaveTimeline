@@ -4,11 +4,24 @@ function createNativeFileApplication(host, snapshotCodec) {
     const compensation = createNativeSessionApplication(host, snapshotCodec);
     const issue = (code, reason) => { throw Object.assign(new Error(reason), {code}); };
     // Inspect inert JSON only. A native deserialize may execute SugarCube expressions.
-    function containsExecutable(value) {
+    function containsExecutable(value,path='$') {
         if (typeof value==='string') return value.startsWith('@@revive@@');
         if (!value || typeof value!=='object') return false;
-        if (Array.isArray(value) && value[0]==='(revive:eval)') return true;
-        return Object.keys(value).some(key=>containsExecutable(value[key]));
+        if (Array.isArray(value) && value[0]==='(revive:eval)') {
+            const expression=value[1];
+            if (value.length!==2||typeof expression!=='string') return true;
+            if (['undefined','-0','NaN','Infinity','-Infinity'].includes(expression)) return false;
+            if (expression.startsWith('/')) {
+                // Only allow an entire RegExp literal, never a trailing JS expression.
+                try {
+                    const end=expression.lastIndexOf('/');
+                    const re=new RegExp(expression.slice(1,end),expression.slice(end+1));
+                    return RegExp.prototype.toString.call(re)!==expression;
+                } catch (_) { return true; }
+            }
+            return !createKnownGameMethods(host,true).decode(expression,path);
+        }
+        return Object.keys(value).some(key=>containsExecutable(value[key],path+'.'+key));
     }
     function prepare(text) {
         try {
@@ -31,8 +44,8 @@ function createNativeFileApplication(host, snapshotCodec) {
             if (typeof loader !== 'function' || typeof onLoad?.add !== 'function' ||
                     typeof onLoad?.delete !== 'function' || !(onLoad.handlers instanceof Set))
                 issue('ENGINE_UNSUPPORTED','Reviewed native deserialize and onLoad registry required');
-            const loadRestricted=checked.value.typedSupported===false &&
-                (containsExecutable(envelope)||envelope!==checked.value.nativeEnvelope&&containsExecutable(checked.value.nativeEnvelope));
+            const loadRestricted=containsExecutable(envelope)||
+                (envelope!==checked.value.nativeEnvelope&&containsExecutable(checked.value.nativeEnvelope));
             return ok({text,loader,onLoad,loadRestricted,historyCount:checked.value.summary.historyCount,
                 environment:{namespace:host.Config.saves.id,gameVersion:host.StartConfig.version,engineVersion:host.engineVersion},
                 active:{random:{enabled:Object.hasOwn(state,'seed')}}});

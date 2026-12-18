@@ -11,6 +11,8 @@ module.exports=async function modSlots(){
   throw Error(label+' '+by('backup-message')?.textContent);
  }
  const idle=()=>wait(()=>!r||(!take(r.inspectReadPriority()).realtimeBusy&&take(r.inspectAutomaticTimelineRecording()).queues.allCapturedVerified),'busy');
+ window.__ab2ModExecuted=0;
+ const markers={1:['(revive:eval)','window.__ab2ModExecuted++'],2:['(revive:opaque type)',1,2],4:['(revive:unknown)']};
  stage('seed');
  sc.Engine.play('Start2');for(let i=0;i<4;i++)sc.Engine.play('Orphanage Intro');
  await idle();
@@ -29,6 +31,7 @@ module.exports=async function modSlots(){
      const colors=id===2?['red','green','blue']:['red',,'blue'];
      if(id!==1)colors.custom='extension';
      vars.outfit=[{},{},{},{colors:{under_uppercustom:colors}}];
+     vars.options={...vars.options,maplebirch:{DeadwoodReblooms:{LongerCombat:markers[id]}}};
      const shared={value:id},arr=[1,,3];arr.note='extra';
      frames[0].variables.ab2ModProbe=id===1?arr:id===2?{a:shared,b:shared}:{a:shared,b:shared,arr};
      store.put(item);
@@ -64,14 +67,21 @@ module.exports=async function modSlots(){
  take(await a.importPartialSaves(bytes,{archiveSha256:archive.sha256,entryIds:archive.saves.map(s=>s.entryId),confirmed:true},b,o));
  const list=take(await a.listLoadedSaves({after:null,limit:50},b,o)).entries.filter(s=>s.archiveSha256===archive.sha256);
  if(list.length!==3)throw Error('Library mismatch');
- const restored=[];
+ const restored=[],preservedOnly=[];
  for(const row of list){
   const id=+row.slotRef.id;stage('restore-'+id);await idle();
   const selection={loadedSaveId:row.loadedSaveId,recordSha256:row.recordSha256};
   const body=take(await a.readLoadedSave(selection,b,o));
   if(!body.sourceArchiveVerified||body.text!==archive.saves.find(s=>s.entryId===row.entryId)?.text)throw Error('body differs');
   const current=take(a.captureSessionSnapshot()).wire;
-  const ready=take(await a.prepareLoadedSaveRestore(selection,b,o));
+  const prepared=await a.prepareLoadedSaveRestore(selection,b,o);
+  if(window.__ab2ModExecuted)throw Error('Marker executed during passive handling');
+  if(id===1){
+   if(prepared.ok||prepared.code!=='NATIVE_LOAD_RESTRICTED'||take(a.captureSessionSnapshot()).wire!==current)
+    throw Error('Expected backup-only expression '+prepared.code);
+   preservedOnly.push(id);continue;
+  }
+  const ready=take(prepared);
   if(take(a.captureSessionSnapshot()).wire!==current)throw Error('early apply');
   take(await a.applySessionRestore(ready.operationId));
   await idle();
@@ -84,7 +94,8 @@ module.exports=async function modSlots(){
   if(id!==1&&(v.a.value!==id||v.b.value!==id))throw Error('alias mismatch '+id);
   sc.Engine.play('Orphanage Intro');await idle();restored.push(id);
  }
+ if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
- return {status:'passed',restored,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',restored,preservedOnly,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };
