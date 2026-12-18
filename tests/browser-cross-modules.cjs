@@ -59,7 +59,16 @@ module.exports=async function crossModules(input){
    ensure(await inventory()===native,'refused import changed native slots');
    return {status:'passed',direction:'combined-to-backup',protectionId:state.protectionId,refusal:plan.code,applied:false,nativeUnchanged:true};
   }
-  take(plan);stage('cross-apply');const proto=IDBObjectStore.prototype,add=proto.add;
+  take(plan);
+  let newer=null,newerProtection=null;
+  if(input.advance){
+   stage('advance-after-protection');
+   sc.State.variables.ab2CloneMarker='newer-target';
+   sc.Engine.play(sc.State.passage);await drain();
+   newer=take(b.captureSessionSnapshot()).wire;
+   ensure(newer!==current&&flow.inspect().phase==='ready','expected newer progress before confirmation');
+  }
+  stage('cross-apply');const proto=IDBObjectStore.prototype,add=proto.add;
   let lateCancel=null,done;
   try{
    if(input.faults)proto.add=function(value,...args){
@@ -71,11 +80,18 @@ module.exports=async function crossModules(input){
   }finally{if(input.faults)proto.add=add;}
   if(input.faults)ensure(lateCancel?.value?.inFlight&&lateCancel.value.operationId===state.operationId&&flow.inspect().phase==='complete','late cancellation '+J(lateCancel));
   ensure(done.coreParticipantsVerified&&done.continuityPublished&&sc.State.variables.ab2CloneMarker==='source-20261204','source progress missing');
+  if(input.advance){
+   const head=take(await b.inspectCloneWorkflow(state.operationId)).head;
+   const safety=take(await b.readSafetyCopy(head.childOperationId));
+   const child=take(await b.inspectCloneSessionApplication(head.childOperationId));
+   ensure(child.childReceiptVerified&&safety.copy.wire===newer&&child.plan.childSafetySha256===safety.copy.payloadSha256,'newer target protection differs');
+   newerProtection={child:head.childOperationId,sha256:safety.copy.payloadSha256};
+  }
   await drain();sc.Engine.play(sc.State.passage);await drain();
   const save=take(b.captureNativeSave({historyDepth:'all',token:take(b.inspectCurrentProgress()).token}));
   ensure(save.text.length&&await inventory()===native,'resave/native');
   ensure(await persistent()===settings&&take(await r.readTimelineNode(nodeId)).resultSha256===nodeHash,'target rewind changed');
   return {status:'passed',direction:'backup-to-combined',operationId:state.operationId,protectionId:state.protectionId,
-    lateCancel:lateCancel?.value,applied:true,continued:true,resaved:true,nativeUnchanged:true,rewindConfigurationAndNodePreserved:true};
+    newerProtection,lateCancel:lateCancel?.value,applied:true,continued:true,resaved:true,nativeUnchanged:true,rewindConfigurationAndNodePreserved:true};
  }finally{flow.dispose();}
 };
