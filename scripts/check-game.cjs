@@ -1485,6 +1485,12 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             if(!report.firstPage.closed)throw Error('Independent slot list did not close');
             save();
         }
+        if(process.argv.includes('--mod-slots')&&profile!=='rewind-only'){
+            const probe=require('../tests/browser-mod-slots.cjs');
+            report.modSlots=await observedProbe(client,'('+probe.toString()+')()',report,'modSlots',300);
+            if(report.modSlots.status!=='passed')throw Error('Mod slot compatibility failed');
+            save();
+        }
         if(process.argv.includes('--installation-check')){
             report.stage='installation-check';save();
             const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));

@@ -1,0 +1,80 @@
+module.exports=async function modSlots(){
+ const a=AutoBackup2Backup,r=window.AutoBackup2Rewind,sc=SugarCube,ids=[1,2,4];
+ const take=q=>{if(!q.ok)throw Error(q.code+' '+q.details?.reason+' '+q.details?.path);return q.value;};
+ const by=id=>document.getElementById('ab2-'+id);
+ const stage=s=>window.__ab2EntryRestoreProgress={stage:s,at:performance.now()};
+ async function wait(test,label){
+  for(let n=0;n<900;n++){
+   if(test())return;
+   await new Promise(f=>setTimeout(f,50));
+  }
+  throw Error(label+' '+by('backup-message')?.textContent);
+ }
+ const idle=()=>wait(()=>!r||(!take(r.inspectReadPriority()).realtimeBusy&&take(r.inspectAutomaticTimelineRecording()).queues.allCapturedVerified),'busy');
+ stage('seed');
+ sc.Engine.play('Start2');for(let i=0;i<4;i++)sc.Engine.play('Orphanage Intro');
+ await idle();
+ if((await idb.getAllSaves()).some(v=>ids.includes(v.slot)))throw Error('Expected unoccupied test slots');
+ for(const id of ids)if(!await idb.saveState(id,'AB2 isolated mod '+id))throw Error('Unable to seed');
+ const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('saves','readwrite'),store=tx.objectStore('saves');
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('fixture failed'));
+   for(const id of ids){
+    const q=store.get(id);
+    q.onsuccess=()=>{
+     const item=q.result,frames=item.data.history||item.data.delta;
+     const shared={value:id},arr=[1,,3];arr.note='extra';
+     frames[0].variables.ab2ModProbe=id===1?arr:id===2?{a:shared,b:shared}:{a:shared,b:shared,arr};
+     store.put(item);
+    };
+   }
+  });
+ }finally{db.close();}
+ stage('inventory');
+ const inventory=async()=>take(await a.enumerateSlotRevisions(['idb'])).slots.filter(s=>ids.includes(+s.slotRef.id));
+ const before=await inventory();
+ if(before.length!==3||before.some(s=>!s.warnings?.length||s.status!=='observed'))throw Error('Missing projected slots '+JSON._real_stringify(before));
+ by('shell-launch').click();
+ const row=id=>document.querySelector('[data-key="slot:idb:manual:'+id+'"]');
+ by('backup-refresh').click();
+ await wait(()=>ids.every(id=>row(id)&&!row(id).disabled),'selection');
+ for(const id of ids)if(!row(id).checked)row(id).click();
+ stage('custom-export');
+ const create=URL.createObjectURL;let blob;
+ try{
+  URL.createObjectURL=function(v){blob=v;return create.call(this,v);};
+  by('backup-main').click();
+  await wait(()=>blob&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'pack');
+ }finally{URL.createObjectURL=create;}
+ const bytes=new Uint8Array(await blob.arrayBuffer());
+ const flow=a.createCloneTransfer();take(flow.configure({budgets:{},executionBudget:{}}));
+ const cfg=flow.inspect().admissionBudgets,b=cfg.budgets,o={loadedArchiveBudget:cfg.loadedArchiveBudget};flow.dispose();
+ stage('preview');
+ const archive=take(await a.inspectPartialArchive(bytes,b.zipBudget,o));
+ if(archive.saves.length!==3||archive.problems.length)throw Error('Preview mismatch');
+ take(await a.importPartialSaves(bytes,{archiveSha256:archive.sha256,entryIds:archive.saves.map(s=>s.entryId),confirmed:true},b,o));
+ const list=take(await a.listLoadedSaves({after:null,limit:50},b,o)).entries.filter(s=>s.archiveSha256===archive.sha256);
+ if(list.length!==3)throw Error('Library mismatch');
+ const restored=[];
+ for(const row of list){
+  const id=+row.slotRef.id;stage('restore-'+id);await idle();
+  const selection={loadedSaveId:row.loadedSaveId,recordSha256:row.recordSha256};
+  const body=take(await a.readLoadedSave(selection,b,o));
+  if(!body.sourceArchiveVerified||body.text!==archive.saves.find(s=>s.entryId===row.entryId)?.text)throw Error('body differs');
+  const current=take(a.captureSessionSnapshot()).wire;
+  const ready=take(await a.prepareLoadedSaveRestore(selection,b,o));
+  if(take(a.captureSessionSnapshot()).wire!==current)throw Error('early apply');
+  take(await a.applySessionRestore(ready.operationId));
+  await idle();
+  const v=sc.State.history[0].variables.ab2ModProbe;
+  const arr=id===1?v:v?.arr;
+  if(id!==2&&(!arr||arr[1]!==null||arr[2]!==3||Object.hasOwn(arr,'note')))throw Error('array mismatch '+id);
+  if(id!==1&&(v.a.value!==id||v.b.value!==id))throw Error('alias mismatch '+id);
+  sc.Engine.play('Orphanage Intro');await idle();restored.push(id);
+ }
+ const after=await inventory();
+ if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
+ return {status:'passed',restored,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+};
