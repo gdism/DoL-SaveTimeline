@@ -379,20 +379,23 @@ test('mod public field class projects only its data and never runs extension hoo
  assert.ok(r.codes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
 });
 
-test('passive slot markers round trip without evaluating expressions or admitting private wrappers',async()=>{
+test('pre-existing slot markers round trip as inert data, including unfamiliar names and lengths',async()=>{
  const r=await run(setup(),async function(){
   const vars=base.state.history[0].variables;
   globalThis.slotExecuted=false;
   vars.mod=['(revive:mod.state)',{text:'globalThis.slotExecuted=true'}];
   const q=await reader.read(ref),decoded=codec.decode(q.value.text,Config.saves.id,Story.domId);
-  const failed=[];
+  const retained=[];
   for(const marker of [['(revive:eval)','globalThis.slotExecuted=true'],['(revive:ab2-array-props)',{}],
    ['(revive:set)',1],['(revive:date)','bad'],['(revive:map)',[1]],['(revive:unknown)']]){
-   vars.mod=marker;failed.push((await reader.read(ref)).code);
+   vars.mod=marker;
+   const source=await reader.read(ref);
+   const got=codec.decode(source.value.text,Config.saves.id,Story.domId);
+   retained.push(JSON._real_stringify(got.value.nativeEnvelope.state.history[0].variables.mod)===JSON._real_stringify(marker));
   }
-  return {q,decoded,failed,executed:globalThis.slotExecuted};
+  return {q,decoded,retained,executed:globalThis.slotExecuted};
  });
- assert.equal(r.executed,false);assert.ok(r.failed.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
+ assert.equal(r.executed,false);assert.ok(r.retained.every(Boolean));
  assert.equal(r.q.warnings[0].code,'NATIVE_SLOT_MARKER_PRESERVED');
  assert.equal(r.decoded.value.typedSupported,false);
  assert.equal(r.decoded.value.nativeEnvelope.state.history[0].variables.mod[1].text,'globalThis.slotExecuted=true');
@@ -431,5 +434,38 @@ test('DoL+ outfit color IDB delta regression for reported slots 1, 2 and 4',asyn
   assert.deepEqual([...row.oldError],['sparse or extended array',path]);
   assert.equal(row.status,'observed');assert.equal(row.path,path);
   assert.deepEqual([...row.color],['red',row.id==='2'?'green':null,'blue']);assert.equal(row.extra,false);
+ }
+});
+
+test('existing unknown markers after outfit survive IDB observation and native export at all three positions',async()=>{
+ const r=await run(setup(),async function(){
+  globalThis.invocations=0;
+  const ids=[1,2,4],markers=[['(revive:eval)','globalThis.invocations++'],['(revive:custom type)',1,2],['(revive:other)']];
+  const items=ids.map((slot,i)=>{
+   const data={...base.state,delta:JSON._real_parse(JSON._real_stringify(State.deltaEncode(base.state.history)))};
+   delete data.history;
+   const vars=data.delta[0].variables;
+   vars.outfit=[{},{},{},{colors:{under_uppercustom:[1,,3]}}];
+   vars.options={maplebirch:{DeadwoodReblooms:{LongerCombat:markers[i]}}};
+   return {slot,data};
+  });
+  host.idb.getAllSaves=async()=>items;
+  host.idb.getItem=async id=>items.find(v=>v.slot===id);
+  host.idb.getSaveDetails=async()=>items.map(v=>({...detail,slot:v.slot}));
+  const inventory=await reader.enumerateRevisions(['idb']),results=[];
+  for(const row of inventory.value.slots){
+   const result=await reader.read(row.slotRef,row.revision);
+   const decoded=codec.decode(result.value.text,Config.saves.id,Story.domId);
+   const v=decoded.value.nativeEnvelope.state.delta[0].variables;
+   const marker=v.options.maplebirch.DeadwoodReblooms.LongerCombat;
+   results.push({same:JSON._real_stringify(marker)===JSON._real_stringify(markers[ids.indexOf(+row.slotRef.id)]),
+    warning:row.warnings.find(w=>w.code==='NATIVE_SLOT_MARKER_PRESERVED')});
+  }
+  return {results,invocations,calls};
+ });
+ assert.equal(r.invocations+r.calls.loads+r.calls.writes,0);assert.equal(r.results.length,3);
+ for(const row of r.results){
+  assert.ok(row.same);assert.match(row.warning.path,/options.maplebirch.DeadwoodReblooms.LongerCombat$/);
+  assert.doesNotMatch(JSON.stringify(row.warning),/invocations/);
  }
 });

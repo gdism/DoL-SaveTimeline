@@ -66,8 +66,8 @@ function createSlotReader(host) {
         const revision = await bytes.sha256(bytes.bytes(data.stringify(fingerprint)));
         const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
             count:slotArrays.length,reason:'按普通存档格式转换数组，空位转为 null，额外属性不写入。'}] : [];
-        if (slotMarkers.length) warnings.push({code:'NATIVE_SLOT_MARKER_PRESERVED',path:slotMarkers[0],
-            count:slotMarkers.length,reason:'保留原存档标记，实际读档可能依赖原模组。'});
+        if (slotMarkers.length) warnings.push({code:'NATIVE_SLOT_MARKER_PRESERVED',...slotMarkers[0],
+            count:slotMarkers.length,reason:'保留原存档标记，读档能力另行核验。'});
         if (slotClasses.length) warnings.push({code:'NATIVE_CLASS_PROJECTED',path:slotClasses[0].path,
             count:slotClasses.length,reason:'模组对象仅导出公开数据字段，不保留类方法。'});
         if (slotAliases.length) warnings.push({code:'NATIVE_ALIAS_PROJECTED',path:slotAliases[0].path,
