@@ -124,7 +124,12 @@ function createDataTools(json, methods) {
             const gameType=proto!==Object.prototype&&proto!==null?methods?.encodePrototype?.(proto):null;
             if (gameType && ownNames.length!==keys.length)
                 reject(path+'.'+ownNames.find(key=>!descriptors[key].enumerable),'hidden game object field');
-            if (proto !== Object.prototype && proto !== null && !gameType) reject(path, 'unsupported object prototype');
+            if (proto !== Object.prototype && proto !== null && !gameType) {
+                const name=methods?.slotClasses && /\.variables(?:\.|\[|$)/.test(path) && methods.slotClass(proto);
+                if (typeof name!=='string'||!keys.length||ownNames.length!==keys.length)
+                    reject(path, 'unsupported object prototype');
+                methods.slotClasses.push({path,name});
+            }
             const result = {};
             for (const key of keys) {
                 checkKey(key, path + '.' + key);

@@ -357,3 +357,24 @@ test('slot aliases cannot expand a small graph into an unbounded save',async()=>
  });
  assert.match(r.details.reason,/expansion limit/);
 });
+
+test('mod public field class projects only its data and never runs extension hooks',async()=>{
+ const r=await run(setup(),async function(){
+  let calls=0;
+  class ModState { n=9; getNumber(){calls++;return this.n;} }
+  const v=base.state.history[0].variables;
+  v.item=new ModState();
+  const result=await reader.read(ref);
+  const wire=codec.decode(result.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+  v.item={n:9};const stale=await reader.read(ref,result.value.revision);
+  class Custom { n=9; toJSON(){calls++;return 5;} }
+  class Private { n=9; #extra=0; }
+  class Access { n=9; get x(){calls++;return 3;} }
+  const codes=[];
+  for(const cls of [Custom,Private,Access]){v.item=new cls();codes.push((await reader.read(ref)).code);}
+  return {item:wire.state.history[0].variables.item,calls,stale,codes,warnings:result.warnings};
+ });
+ assert.equal(JSON.stringify(r.item),'{"n":9}');assert.equal(r.calls,0);
+ assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.warnings[0].code,'NATIVE_CLASS_PROJECTED');
+ assert.ok(r.codes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
+});

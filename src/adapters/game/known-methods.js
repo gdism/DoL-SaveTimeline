@@ -39,5 +39,16 @@ function createKnownGameMethods(host, nativeProjection = false){
     }
     function encodePrototype(proto){return proto&&proto===clothesPrototype()?'dol-clothes-item-v1':null;}
     function decodePrototype(kind){return !nativeProjection&&kind==='dol-clothes-item-v1'?clothesPrototype():null;}
-    return Object.freeze({encode:encode,decode:decode,encodePrototype:encodePrototype,decodePrototype:decodePrototype,literalArrays:true,extendedArrays:true,nullObjects:true});
+    // Match native public fields only. Never consult or execute a mod serializer.
+    function slotClass(proto){
+        if (!nativeProjection || Object.getPrototypeOf(proto)!==Object.prototype ||
+            Object.getOwnPropertySymbols(proto).length) return null;
+        const d=Object.getOwnPropertyDescriptors(proto),ctor=d.constructor?.value;
+        if (typeof ctor!=='function'||Object.getOwnPropertyDescriptor(ctor,'prototype')?.value!==proto ||
+            Object.hasOwn(d,'toJSON')||Object.values(d).some(v=>v.enumerable||v.get||v.set||typeof v.value!=='function'))return null;
+        const source=Function.prototype.toString.call(ctor);
+        if(!/^class\s/.test(source)||source.includes('#'))return null;
+        return Object.getOwnPropertyDescriptor(ctor,'name')?.value||null;
+    }
+    return Object.freeze({slotClass,encode:encode,decode:decode,encodePrototype:encodePrototype,decodePrototype:decodePrototype,literalArrays:true,extendedArrays:true,nullObjects:true});
 }

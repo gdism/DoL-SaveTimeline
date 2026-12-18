@@ -55,15 +55,17 @@ function createSlotReader(host) {
     async function snapshot(source) {
         if (source === null) return {status:'empty'};
         if (source === undefined) error('SLOT_READ_FAILED', 'slot read returned undefined');
-        const slotArrays = [], slotAliases = [];
+        const slotArrays = [], slotAliases = [], slotClasses = [];
         const projection = createDataTools(host.JSON, {
-            encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases
+            encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses
         });
         const frozen = projection.nativeData(source);
-        const fingerprint = slotAliases.length ? [frozen,slotArrays,slotAliases] : slotArrays.length ? [frozen,slotArrays] : frozen;
+        const fingerprint = slotClasses.length ? [frozen,slotArrays,slotAliases,slotClasses] : slotAliases.length ? [frozen,slotArrays,slotAliases] : slotArrays.length ? [frozen,slotArrays] : frozen;
         const revision = await bytes.sha256(bytes.bytes(data.stringify(fingerprint)));
         const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
             count:slotArrays.length,reason:'按普通存档格式转换数组，空位转为 null，额外属性不写入。'}] : [];
+        if (slotClasses.length) warnings.push({code:'NATIVE_CLASS_PROJECTED',path:slotClasses[0].path,
+            count:slotClasses.length,reason:'模组对象仅导出公开数据字段，不保留类方法。'});
         if (slotAliases.length) warnings.push({code:'NATIVE_ALIAS_PROJECTED',path:slotAliases[0].path,
             count:slotAliases.length,reason:'共享对象按值展开，普通存档不保留引用关系。'});
         return {status:'readable', frozen, revision, warnings};
