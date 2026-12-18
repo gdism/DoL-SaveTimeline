@@ -137,6 +137,7 @@ function createBackupModule(adapter, services, host, options) {
         captureNativeSave: function (policy, options) {
             return disposed ? failure('MODULE_DISPOSED', 'capture') : current ? current.capture(policy, options) : adapter.createSaveCodec().captureCurrent(policy);
         },
+        prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
         listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):adapter.createSlotReader().listChoices(()=>readBackupSlotKeys(host)),
         readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):adapter.createSlotReader().readListed(ref,listed),
