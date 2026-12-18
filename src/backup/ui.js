@@ -72,6 +72,12 @@ function installBackupUI(host, api) {
                 continue;
             }
             const row = checkbox(item.label + (item.available ? '' : ' · 不可用：' + plainReason(item.reason)), groups[item.group]);
+            if (!item.available && item.slotFailure) {
+                const {code, details} = item.slotFailure;
+                const info = [code, details?.reason, details?.path].filter(Boolean).join(' · ');
+                const note = element('small', info, groups.slots);
+                note.style.overflowWrap = 'anywhere';
+            }
             row.dataset.key = item.key; row.checked = model.has(item.key); row.disabled = busy || !item.available;
             row.onchange = () => {
                 model.choose(item.key, row.checked); changed();
@@ -144,7 +150,7 @@ function installBackupUI(host, api) {
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
                         group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id,
                         available: item.status === (typeof api.enumerateSlotRevisions==='function'?'observed':'readable'), reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
-                        revision: item.revision, byteCount: item.byteCount, slotStatus: item.status });
+                        revision: item.revision, byteCount: item.byteCount, slotStatus: item.status, slotFailure: item.error });
                 } else notices.push('槽位枚举失败：' + describe(slots));
                 if (hidden.ok) { addImplicit(hidden.value.entries); cursor = hidden.value.nextCursor; }
                 else notices.push('隐式库读取失败：' + describe(hidden));

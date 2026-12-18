@@ -20,7 +20,7 @@ function setup(){
   releaseExport:h=>released.push(h)};
  context.installBackupUI(host,api);
  const by=id=>nodes.find(n=>n.id==='ab2-backup-'+id);
- return {by,state,requests,released};
+ return {by,state,requests,released,api,nodes};
 }
 test('revision change while packing prevents publication and clears old choices after refresh',async()=>{
  const {by,state,released}=setup();by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
@@ -34,4 +34,13 @@ test('missing slot requires explicit retry with just retained body and gap',asyn
  by('partial').click();await settle();assert.equal(requests.length,1);
  assert.equal(requests[0].missingPolicy,'explicit-partial');assert.equal(requests[0].saves.length,1);
  assert.equal(requests[0].missingItems[0].code,'UNAVAILABLE');assert.equal(by('main').textContent,'下载 ZIP');
+});
+
+test('failed slot shows the codec reason and path as text without dumping the save', async()=>{
+ const {by,api,nodes}=setup();
+ api.enumerateSlotRevisions=()=>({ok:true,value:{backends:[],slots:[{slotRef:{backend:'idb',kind:'manual',id:'4'},
+  status:'failed',error:{code:'CODEC_UNSUPPORTED_TYPE',details:{reason:'accessor property',path:'$.variables.<mod>',secret:'body'}}}]}});
+ by('refresh').click();await settle();
+ assert.equal(nodes.find(n=>n.tag==='small'&&n.textContent.includes('CODEC_'))?.textContent,
+  'CODEC_UNSUPPORTED_TYPE · accessor property · $.variables.<mod>');
 });
