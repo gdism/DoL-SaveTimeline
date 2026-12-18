@@ -119,7 +119,7 @@ function createNativeSaveCodec(host) {
                 else if (options?.requireExpanded) return normalized;
                 else warnings.push({code:normalized.code,path:normalized.details.path,reason:normalized.details.reason});
             }
-            try { if(!dolCompressed||normalizedNativeEnvelope)envelope = data.fromNativeData(normalizedNativeEnvelope||nativeEnvelope); }
+            try { if(!options?.passiveOnly&&(!dolCompressed||normalizedNativeEnvelope))envelope = data.fromNativeData(normalizedNativeEnvelope||nativeEnvelope); }
             catch (error) {
                 if (error.code !== 'CODEC_UNSUPPORTED_TYPE') throw error;
                 warnings.push({ code: 'NATIVE_REVIVAL_PRESERVED', path: error.path, reason: error.message });
@@ -209,7 +209,7 @@ function createNativeSaveCodec(host) {
 
 // Inspect every reconstructed moment, retaining only the previous one.
 function inspectNativeDelta(host,data,state){
-    let previous,activeTitle,expanded=0,hasBaddies=false;
+    let previous,activeTitle,activeDays=null,expanded=0,hasBaddies=false;
     for(let n=0;n<state.delta.length;n++){
         if(n&&typeof host.State?.deltaDecode!=='function')return failure('ENGINE_UNSUPPORTED','verify-native',{reason:'Native delta decoder unavailable'});
         const moment=n?host.State.deltaDecode([previous,state.delta[n]])?.[1]:state.delta[0];
@@ -219,11 +219,14 @@ function inspectNativeDelta(host,data,state){
         catch(e){return failure(e.code||'SAVE_FORMAT_INVALID','verify-native',{
             reason:e.message,path:e.path?.replace(/^\$\.0(?=\.|$)/,'$.'+n)
         });}
-        if(n===state.index)activeTitle=moment.title;
+        if(n===state.index){
+            activeTitle=moment.title;
+            if(Number.isSafeInteger(moment.variables.days)&&moment.variables.days>=0)activeDays=moment.variables.days;
+        }
         expanded+=data.stringify(moment).length;
         if(expanded>32*1024*1024)return failure('SAVE_EXPANSION_LIMIT','verify-native',{reason:'Reconstructed native history exceeds 32 Mi characters'});
         if(Object.hasOwn(moment,'baddies'))hasBaddies=true;
         previous=moment;
     }
-    return ok({activeTitle,hasBaddies});
+    return ok({activeTitle,activeDays,hasBaddies});
 }

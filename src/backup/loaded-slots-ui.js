@@ -1,3 +1,26 @@
+// Optional display metadata. Never revive the native markers or run onLoad.
+function loadedSlotSummary(host,text){
+ const clean=v=>typeof v==='string'?v.trim().slice(0,256):'';
+ const decoded=createNativeSaveCodec(host).decode(text,host.Config.saves.id,host.Story.domId,{passiveOnly:true});
+ if(!decoded.ok)return null;
+ const v=decoded.value,save=v.normalizedNativeEnvelope||v.nativeEnvelope,state=save.state;
+ const title=clean(save.metadata?.saveName)||clean(save.title);
+ const time=Number.isSafeInteger(save.date)&&Number.isFinite(new Date(save.date).getTime())?save.date:null;
+ let passage='',days=null;
+ if(!v.dolCompressed||v.normalizedNativeEnvelope){
+  if(state.history){
+   const frame=state.history[state.index];
+   passage=clean(frame?.title);
+   const d=frame?.variables?.days;
+   if(Number.isSafeInteger(d)&&d>=0)days=d;
+  }else{
+   const scan=inspectNativeDelta(host,createDataTools(host.JSON),state);
+   if(scan.ok){passage=clean(scan.value.activeTitle);days=scan.value.activeDays;}
+  }
+ }
+ return {title,time,passage,days};
+}
+
 // The first player-facing slot actions; native storage callbacks are deliberately not reused.
 function createLoadedSlotRestoreFlow(host,api,notify){
  const data=createDataTools(host.JSON);let selected=null,budgets=null,nested=null,phase='idle',operationId=null,result=null,controller=null,revision=0,disposed=false,blocked=false;

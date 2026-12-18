@@ -27,3 +27,25 @@ test('closing cancels a busy wait and discards late metadata before the next rea
   assert.equal(result,null);assert.equal(calls,1);
  }
 });
+
+test('first page summary selects active frame without reviving unknown markers or loading',()=>{
+ const {engine,run}=require('./engine.cjs'),e=engine();
+ e.run(fs.readFileSync('src/backup/loaded-slots-ui.js','utf8'));
+ const r=run(e,function(){
+  globalThis.ran=0;
+  const frames=[{title:'start',variables:{days:2}},{title:'active',variables:{days:0,mod:['(revive:eval)','globalThis.ran++']}}];
+  const save={id:Config.saves.id,metadata:{saveName:'<Title>'},date:1600000000000,state:{index:1,history:frames}};
+  const preview=()=>loadedSlotSummary(host,codec.encodeNativeEnvelope(save,Story.domId).value.text);
+  const plain=preview();
+  save.state={index:1,delta:State.deltaEncode(frames)};
+  const delta=preview();
+  delete save.date;delete save.metadata;
+  save.state={index:0,history:[{title:'empty',variables:{}}]};
+  return {plain,delta,missing:preview(),ran:globalThis.ran,invalid:loadedSlotSummary(host,'?')};
+ });
+ for(const v of [r.plain,r.delta]){
+  assert.equal(v.days,0);assert.equal(v.passage,'active');assert.equal(v.title,'<Title>');assert.equal(v.time,1600000000000);
+ }
+ assert.equal(r.invalid,null);assert.equal(r.missing.days,null);assert.equal(r.missing.time,null);
+ assert.equal(r.ran+e.effects.onLoad+e.effects.onSave,0);
+});
