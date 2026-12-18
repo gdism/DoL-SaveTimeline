@@ -139,7 +139,7 @@ function installBackupUI(host, api) {
                 if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
                 addImplicit(page.value.entries); cursor = page.value.nextCursor;
             } else {
-                const results = await Promise.allSettled([enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
+                const results = await Promise.allSettled([api.listBackupChoices?api.listBackupChoices():enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
                 if (token !== generation || disposed) return;
                 inventory = []; notices = []; cursor = null;
                 const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
@@ -150,9 +150,12 @@ function installBackupUI(host, api) {
                 inventory.push({key:'current-session',group:'session',requires:'current',label:'当前完整会话（同时勾选当前进度）',
                     available:current.ok&&typeof api.captureSessionSnapshot==='function',reason:'当前会话不可用',revision:current.ok?current.value.token:null});
                 if (slots.ok) {
-                    for (const backend of slots.value.backends) if (backend.status !== 'available') notices.push('槽位后端不可用：' + backend.backend + ' [' + (backend.error?.code || backend.status) + ']');
+                    for(const backend of slots.value.backends||[]){
+                        if(backend.status==='failed')notices.push(backend.backend+' 列表读取失败：'+describe(backend.error));
+                        if(backend.metadataOnly)notices.push('IDB 列表只显示有详情的位置。准备时读取当时的正文并核验，普通档不保留所有原库结构。');
+                    }
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
-                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id,
+                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id + (item.metadataOnly?' · 正文待核验':''), metadataOnly:item.metadataOnly,
                         available: item.status === (typeof api.enumerateSlotRevisions==='function'?'observed':'readable'), reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
                         revision: item.revision, byteCount: item.byteCount, slotStatus: item.status, slotFailure: item.error, slotWarnings: item.warnings });
                 } else notices.push('槽位枚举失败：' + describe(slots));
@@ -204,7 +207,7 @@ function installBackupUI(host, api) {
         if (!usePartial) { retryRequest = null; partial.hidden = true; }
         release(); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
-            let request, collected;
+            let request, collected;const slotWarnings=new Set();
             if (collectAll) {
                 const result = await api.collectAllNativeSaves({ includeCurrent: !savedOnly }, { signal: signal, onProgress: progress => {
                     if (!signal.aborted && token === generation) say('正在收集全部正常存档：' + progress.completed + ' / ' + progress.total + '；完成后会复核来源变化。');
@@ -249,14 +252,20 @@ function installBackupUI(host, api) {
                 for (const item of selected) {
                     if (signal.aborted || disposed) return;
                     if (item.group === 'slots') {
-                        const result = await api.readSlot(item.slotRef, item.revision);
+                        const result = item.metadataOnly ? await api.readListedSlot(item.slotRef,item.revision) :
+                            await api.readSlot(item.slotRef, item.revision);
                         if (signal.aborted || disposed || token !== generation) return;
                         if (!result.ok) {
                             if (result.code === 'SOURCE_CHANGED') { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
+                            const info=[result.code,result.details?.reason,result.details?.path].filter(Boolean).join(' · ');
+                            slotWarnings.add(item.label.split(' · ')[0]+' 读取失败 '+info);
                             missingItems.push({ kind: 'slot', ref: item.label, code: result.code }); continue;
                         }
-                        if(result.value.revision!==item.revision){invalidate();say('槽位已变更，请刷新后重试。');return;}
-                        retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: item.revision });
+                        if(!result.value.revision||(!item.metadataOnly&&result.value.revision!==item.revision)){invalidate();say('槽位已变更，请刷新后重试。');return;}
+                        for(const w of result.warnings||[]){
+                            if(w.code?.startsWith('NATIVE_'))slotWarnings.add(item.label.split(' · ')[0]+' '+w.reason+' '+(w.path||''));
+                        }
+                        retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: result.value.revision });
                     } else if (item.group === 'implicit') {
                         const result = await api.readImplicit(item.backupId);
                         if (signal.aborted || disposed || token !== generation) return;
@@ -297,7 +306,7 @@ function installBackupUI(host, api) {
                 }
                 if (missingItems.length) {
                     retryRequest = request; partial.hidden = false;
-                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(item => item.ref + ' [' + item.code + ']').join('；')); return;
+                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(item => item.ref + ' [' + item.code + ']').join('；')+' '+[...slotWarnings].join('；')); return;
                 }
             }
             if (signal.aborted || disposed) return;
@@ -338,6 +347,7 @@ function installBackupUI(host, api) {
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
                 (warningCodes.includes('IMPLICIT_ATTACHMENT_NOT_INCLUDED')?'有隐式主体未附对应链，不能据此整组恢复到原备份库。':'')+
+                (slotWarnings.size ? [...slotWarnings].join('；') : '')+
                 (warningCodes.length ? '警告：' + warningCodes.join('；') : ''));
         } catch (error) { if (!signal.aborted) say('准备失败：' + error.message); }
         finally { if (token === generation && !disposed) { busy = false; controller = null; render(); } }

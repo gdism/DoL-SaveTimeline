@@ -130,11 +130,45 @@ function createSlotReader(host) {
     function asFailure(e, phase, slotRef) {
         return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null, ...(e.cause ? {cause:{...sourceFailureDetails({details:{cause:e.cause}}), slotRef:slotRef || null}} : {})});
     }
-    async function read(slotRef, expectedRevision, revisionOnly) {
+    // This token describes the listing only. Never publish it as a content revision.
+    function observation(id,details) {
+        const scalar=key=>{
+            const v=details&&Object.getOwnPropertyDescriptor(details,key)?.value;
+            return ['string','number','boolean'].includes(typeof v)?v:null;
+        };
+        return data.stringify([id,scalar('id'),scalar('date'),scalar('title'),scalar('idx')]);
+    }
+    async function listChoices(){
+        const legacy=await enumerate(['legacy'],true);
+        if(!legacy.ok)return legacy;
+        const {slots,backends}=legacy.value;
+        try{
+            if(typeof host.idb?.getSaveDetails!=='function')error('ENGINE_UNSUPPORTED','IDB metadata unavailable');
+            const details=await host.idb.getSaveDetails();
+            if(!Array.isArray(details)||details.length>maxSlots)error('SLOT_READ_FAILED','invalid IDB detail list');
+            const ids=new Set();
+            const rows=details.map(row=>{
+                const id=row&&Object.getOwnPropertyDescriptor(row,'slot')?.value;
+                const slotRef=ref('idb',id);
+                if(ids.has(id))error('SLOT_READ_FAILED','duplicate IDB detail');
+                ids.add(id);
+                const info=Object.getOwnPropertyDescriptor(row,'data')?.value;
+                return {slotRef,status:'observed',metadataOnly:true,nativeBodyVerified:false,
+                    revision:observation(slotRef.id,info)};
+            });
+            slots.unshift(...rows);
+            backends.unshift({backend:'idb',status:'available',metadataOnly:true});
+        }catch(e){backends.unshift({backend:'idb',status:'failed',error:asFailure(e,'list-slot-details')});}
+        return legacy;
+    }
+    async function read(slotRef, expectedRevision, revisionOnly, listed) {
         try {
             slotRef = checkRef(slotRef);
             const namespace = host.Config?.saves?.id, domId = host.Story?.domId;
-            const observed = await snapshot(await readSource(slotRef));
+            const source=await readSource(slotRef);
+            if(listed!==undefined&&(slotRef.backend!=='idb'||listed!==observation(slotRef.id,source?.envelope)))
+                error('SOURCE_CHANGED','Slot metadata changed since listing');
+            const observed = await snapshot(source);
             const first = revisionOnly ? {slotRef, status:observed.status, revision:observed.revision} : await normalize(slotRef, observed);
             const second = await snapshot(await readSource(slotRef));
             if (host.Config?.saves?.id !== namespace || host.Story?.domId !== domId)
@@ -212,5 +246,5 @@ function createSlotReader(host) {
             }return ok(result);
         }catch(e){return asFailure(e,'slot-references');}
     }
-    return Object.freeze({enumerate:backends=>enumerate(backends,false),enumerateRevisions:backends=>enumerate(backends,true), read:(slotRef,expectedRevision)=>read(slotRef,expectedRevision,false),references:references});
+    return Object.freeze({listChoices,readListed:(slotRef,listed)=>read(slotRef,undefined,false,listed),enumerate:backends=>enumerate(backends,false),enumerateRevisions:backends=>enumerate(backends,true), read:(slotRef,expectedRevision)=>read(slotRef,expectedRevision,false),references:references});
 }

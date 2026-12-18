@@ -44,3 +44,13 @@ test('failed slot shows the codec reason and path as text without dumping the sa
  assert.equal(nodes.find(n=>n.tag==='small'&&n.textContent.includes('CODEC_'))?.textContent,
   'CODEC_UNSUPPORTED_TYPE · accessor property · $.variables.<mod>');
 });
+
+test('metadata-only observation is never substituted for a frozen revision',async()=>{
+ const {by,api,requests}=setup();
+ api.listBackupChoices=()=>({ok:true,value:{backends:[{metadataOnly:true}],slots:[
+  {slotRef:{backend:'idb',kind:'manual',id:'1'},status:'observed',revision:'listing',metadataOnly:true}]}});
+ api.readListedSlot=async(_,token)=>{assert.equal(token,'listing');return {ok:true,value:{text:'body',revision:'a'}};};
+ by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ by('main').click();await settle();assert.equal(requests[0].saves[0].sourceRevision,'a');
+ assert.equal(by('main').textContent,'下载 ZIP');
+});

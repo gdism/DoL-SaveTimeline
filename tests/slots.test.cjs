@@ -469,3 +469,19 @@ test('existing unknown markers after outfit survive IDB observation and native e
   assert.doesNotMatch(JSON.stringify(row.warning),/invocations/);
  }
 });
+
+test('metadata listing skips IDB bodies and freeze rejects changed listing before conversion',async()=>{
+ const r=await run(setup(),async function(){
+  let reads=0,all=0;
+  host.idb.getAllSaves=async()=>{all++;throw Error('no bulk reads');};
+  host.idb.getItem=async()=>{reads++;return stored;};
+  const list=await reader.listChoices(),row=list.value.slots.find(s=>s.slotRef.backend==='idb');
+  const before=reads,source=await reader.readListed(row.slotRef,row.revision);
+  detail.data.date++;
+  const changed=await reader.readListed(row.slotRef,row.revision);
+  return {row,before,all,reads,source,changed};
+ });
+ assert.equal(r.before+r.all,0);assert.equal(r.row.metadataOnly,true);
+ assert.equal(r.source.ok,true);assert.notEqual(r.source.value.revision,r.row.revision);
+ assert.equal(r.changed.code,'SOURCE_CHANGED');assert.equal(r.reads,3);
+});
