@@ -7,7 +7,19 @@ function slotListingToken(data,id,details,missing) {
     return data.stringify([id,missing||null,scalar('id'),scalar('date'),scalar('title'),scalar('idx')]);
 }
 
-function createSlotReader(host) {
+// DoL 0.5.12.13 uses a single WebStorage key. SugarCube storage.get would
+// run its revival parser and can also change Config.saves.useLZString.
+function readLegacySourceText(host){
+    const store=host.storage;
+    if(store?.name!=='localStorage')return undefined;
+    const id=host.Story?.domId;
+    if(!id||id==='free-cities'||store.id!==id||store._prefix!==id+'.'||
+        !store.persistent||!host.localStorage||store._engine!==host.localStorage)
+        throw Error('无法核对当前游戏的旧式槽位存储来源');
+    return store._engine.getItem(store._prefix+'saves');
+}
+
+function createSlotReader(host,passiveLegacy=false) {
     // Only native-compatible audited methods; internal ab2 prototype/array wrappers stay disabled.
     const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
     const codec = createNativeSaveCodec(host);
@@ -107,6 +119,28 @@ function createSlotReader(host) {
         if (Object.hasOwn(matched[0].data, 'state')) error('SLOT_READ_FAILED', 'unexpected state in IDB details');
         return {envelope:Object.assign({}, matched[0].data, {state:item.data})};
     }
+    function legacyValue(slotRef,slots){
+        const get=()=>slotRef.kind==='auto'?slots.get():slots.get(Number(slotRef.id));
+        if(!passiveLegacy)return get();
+        const raw=readLegacySourceText(host);
+        if(raw===undefined)return get();
+        if(raw===null)return null;
+        const limit=64*1024*1024;
+        if(typeof raw!=='string'||raw.length>limit)error('SLOT_READ_FAILED','旧式存档文本超限');
+        let container;
+        try{container=data.parse(raw);}
+        catch{
+            const plain=host.LZString?.decompressFromUTF16?.(raw);
+            if(!plain||plain.length>limit)error('SLOT_READ_FAILED','旧式存档无法解压或超限');
+            try{container=data.parse(plain);}
+            catch{error('SLOT_READ_FAILED','旧式存档解压后格式无效');}
+        }
+        if(!Array.isArray(container?.slots)||container.slots.length>maxSlots||
+            !Object.hasOwn(container,'autosave'))error('SLOT_READ_FAILED','旧式存档容器不完整');
+        if(slotRef.kind==='auto')return container.autosave;
+        const index=Number(slotRef.id);
+        return index<container.slots.length?container.slots[index]:null;
+    }
     async function readSource(slotRef) {
         if (slotRef.backend === 'idb') {
             if (typeof host.idb?.getItem !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB reader unavailable');
@@ -118,7 +152,7 @@ function createSlotReader(host) {
         const slots = slotRef.kind === 'auto' ? host.Save?.autosave : host.Save?.slots;
         if (typeof slots?.get !== 'function') error('ENGINE_UNSUPPORTED', 'legacy reader unavailable');
         if (slotRef.kind === 'manual' && Number(slotRef.id) >= slots.length) error('SLOT_READ_FAILED', 'legacy slot out of range');
-        const value = slotRef.kind === 'auto' ? slots.get() : slots.get(Number(slotRef.id));
+        const value = legacyValue(slotRef,slots);
         return value === null ? null : {envelope:value};
     }
     function asFailure(e, phase, slotRef) {

@@ -498,3 +498,28 @@ test('picker unites save keys with details without opening bodies and reports re
  assert.deepEqual(JSON.parse(JSON.stringify(r.rows)),[['1','详情'],['2',''],['4','正文']]);
  assert.equal(r.checked,true);assert.equal(r.fallback,false);assert.equal(r.count,2);
 });
+
+test('ordinary legacy reads game-bound raw text or UTF16 without invoking revival getters',async()=>{
+ const r=await run(setup(),async function(){
+  let reads=0,revivals=0,decompressions=0;
+  const getter=()=>{revivals++;throw Error('must not revive');};
+  host.Save={slots:{length:1,get:getter},autosave:{get:getter}};
+  const id=Story.domId;
+  base.state.history[0].variables.mod=['(revive:unknown)','preserved'];
+  const text=JSON._real_stringify({autosave:base,slots:[base]});
+  let raw=text;
+  host.localStorage={getItem(key){if(key!==id+'.saves')throw Error('wrong key');reads++;return raw;}};
+  host.storage={id,name:'localStorage',_engine:host.localStorage,_prefix:id+'.',persistent:true};
+  host.LZString={...host.LZString,decompressFromUTF16:v=>{decompressions++;return v==='packed'?text:null;}};
+  const legacy=createSlotReader(host,true),ref={backend:'legacy',kind:'manual',id:'0'};
+  const normal=await legacy.read(ref);raw='packed';
+  const packed=await legacy.read({...ref,kind:'auto',id:'auto'});
+  raw='broken';const invalid=await legacy.read(ref);
+  host.storage.id='another';const wrong=await legacy.read(ref);
+  return {normal,packed,invalid,wrong,reads,revivals,decompressions};
+ });
+ assert.ok(r.normal.ok,JSON.stringify(r.normal));assert.ok(r.packed.ok,JSON.stringify(r.packed));
+ assert.equal(r.normal.value.sha256,r.packed.value.sha256);
+ assert.equal(r.invalid.ok,false);assert.equal(r.wrong.ok,false);
+ assert.equal(r.reads,5);assert.equal(r.revivals,0);assert.equal(r.decompressions,3);
+});
