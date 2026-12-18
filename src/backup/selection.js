@@ -41,9 +41,17 @@ function enumerateBackupChoices(api){
     return typeof api.enumerateSlotRevisions==='function'?
         api.enumerateSlotRevisions(backends):api.enumerateSlots(backends);
 }
-async function verifySelectedSlotRevisions(api,saves){
+async function verifySelectedSlotRevisions(api,saves,signal){
     const selected=saves.filter(s=>s.kind==='slot');
     if(!selected.length)return true;
+    if(typeof api.checkSlotRevision==='function'){
+        for(const s of selected){
+            if(signal?.aborted||!s.sourceRevision)return false;
+            const checked=await api.checkSlotRevision(s.slotRef,s.sourceRevision);
+            if(!checked.ok||checked.value.status!=='observed'||checked.value.revision!==s.sourceRevision)return false;
+        }
+        return !signal?.aborted;
+    }
     const result=await enumerateBackupChoices(api);
     if(!result.ok)return false;
     const key=ref=>JSON.stringify([ref.backend,ref.kind,ref.id]);
@@ -95,7 +103,7 @@ async function recheckAdvancedHandle(api,saves,handle,signal,current){
     }
     signal.addEventListener('abort',release,{once:true});
     try{
-        keep=!signal.aborted&&await verifySelectedSlotRevisions(api,saves)&&!signal.aborted&&current();
+        keep=!signal.aborted&&await verifySelectedSlotRevisions(api,saves,signal)&&!signal.aborted&&current();
         return keep;
     }finally{
         signal.removeEventListener('abort',release);

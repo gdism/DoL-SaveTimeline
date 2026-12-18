@@ -301,5 +301,5 @@ function createSlotReader(host,passiveLegacy=false) {
             }return ok(result);
         }catch(e){return asFailure(e,'slot-references');}
     }
-    return Object.freeze({listChoices,readListed:(slotRef,listed)=>read(slotRef,undefined,false,listed),enumerate:backends=>enumerate(backends,false),enumerateRevisions:backends=>enumerate(backends,true), read:(slotRef,expectedRevision)=>read(slotRef,expectedRevision,false),references:references});
+    return Object.freeze({listChoices,readRevision:(slotRef,expected)=>read(slotRef,expected,true),readListed:(slotRef,listed)=>read(slotRef,undefined,false,listed),enumerate:backends=>enumerate(backends,false),enumerateRevisions:backends=>enumerate(backends,true), read:(slotRef,expectedRevision)=>read(slotRef,expectedRevision,false),references:references});
 }

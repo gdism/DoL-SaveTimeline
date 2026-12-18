@@ -144,6 +144,8 @@ function createBackupModule(adapter, services, host, options) {
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
         listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):adapter.createSlotReader({passiveLegacy:true}).listChoices(()=>readBackupSlotKeys(host)),
+        checkSlotRevision:(ref,expected)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','check-slot-revision')):
+            adapter.createSlotReader({passiveLegacy:true}).readRevision(ref,expected),
         readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):adapter.createSlotReader({passiveLegacy:true}).readListed(ref,listed),
         enumerateSlotRevisions: backends => disposed ? Promise.resolve(failure('MODULE_DISPOSED','enumerate-slot-revisions')) :
             adapter.createSlotReader({passiveLegacy:true}).enumerateRevisions(backends),

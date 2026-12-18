@@ -70,3 +70,16 @@ test('external original selection is independent and stale reads cannot enable d
  by('clear').click();assert.equal(by('download').disabled,true);
  assert.equal(requests.length,0);
 });
+
+test('selective recheck excludes unrelated slots and releases a stale handle',async()=>{
+ const seen=[];
+ const {by,released,api}=setup({checkSlotRevision:async(ref,expected)=>{
+  seen.push(ref.id);return {ok:true,value:{status:'observed',revision:expected+'changed'}};
+ }});
+ by('refresh').click();await settle();
+ api.enumerateSlotRevisions=()=>{throw Error('unexpected bulk recheck');};
+ // Select only one row through its rendered checkbox.
+ const item=by('list').children.flatMap(d=>d.children).flatMap(d=>d.children||[]).find(n=>n.dataset?.key==='slot:idb:manual:1');
+ item.checked=true;item.onchange();by('main').click();await settle();
+ assert.deepEqual(seen,['1']);assert.deepEqual(released,['h']);
+});
