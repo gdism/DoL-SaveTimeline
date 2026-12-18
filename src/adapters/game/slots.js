@@ -119,12 +119,9 @@ function createSlotReader(host,passiveLegacy=false) {
         if (Object.hasOwn(matched[0].data, 'state')) error('SLOT_READ_FAILED', 'unexpected state in IDB details');
         return {envelope:Object.assign({}, matched[0].data, {state:item.data})};
     }
-    function legacyValue(slotRef,slots){
-        const get=()=>slotRef.kind==='auto'?slots.get():slots.get(Number(slotRef.id));
-        if(!passiveLegacy)return get();
-        const raw=readLegacySourceText(host);
-        if(raw===undefined)return get();
-        if(raw===null)return null;
+    function legacyContainer(raw){
+        if(raw===undefined)error('ENGINE_UNSUPPORTED','无法安全读取旧式存储，未调用类型还原器');
+        if(raw===null)return {slots:[],autosave:null};
         const limit=64*1024*1024;
         if(typeof raw!=='string'||raw.length>limit)error('SLOT_READ_FAILED','旧式存档文本超限');
         let container;
@@ -137,11 +134,17 @@ function createSlotReader(host,passiveLegacy=false) {
         }
         if(!Array.isArray(container?.slots)||container.slots.length>maxSlots||
             !Object.hasOwn(container,'autosave'))error('SLOT_READ_FAILED','旧式存档容器不完整');
+        return container;
+    }
+    function legacyValue(slotRef,slots,frozen){
+        if(!passiveLegacy)return slotRef.kind==='auto'?slots.get():slots.get(Number(slotRef.id));
+        const container=frozen||legacyContainer(readLegacySourceText(host));
         if(slotRef.kind==='auto')return container.autosave;
         const index=Number(slotRef.id);
+        if(index>=Math.max(container.slots.length,slots.length))error('SLOT_READ_FAILED','legacy slot out of range');
         return index<container.slots.length?container.slots[index]:null;
     }
-    async function readSource(slotRef) {
+    async function readSource(slotRef,frozen) {
         if (slotRef.backend === 'idb') {
             if (typeof host.idb?.getItem !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB reader unavailable');
             const item = await host.idb.getItem(Number(slotRef.id));
@@ -151,8 +154,8 @@ function createSlotReader(host,passiveLegacy=false) {
         }
         const slots = slotRef.kind === 'auto' ? host.Save?.autosave : host.Save?.slots;
         if (typeof slots?.get !== 'function') error('ENGINE_UNSUPPORTED', 'legacy reader unavailable');
-        if (slotRef.kind === 'manual' && Number(slotRef.id) >= slots.length) error('SLOT_READ_FAILED', 'legacy slot out of range');
-        const value = legacyValue(slotRef,slots);
+        if (!passiveLegacy && slotRef.kind === 'manual' && Number(slotRef.id) >= slots.length) error('SLOT_READ_FAILED', 'legacy slot out of range');
+        const value = legacyValue(slotRef,slots,frozen);
         return value === null ? null : {envelope:value};
     }
     function asFailure(e, phase, slotRef) {
@@ -203,16 +206,16 @@ function createSlotReader(host,passiveLegacy=false) {
         }catch(e){backends.unshift({backend:'idb',status:'failed',error:asFailure(e,'list-slot-details')});}
         return legacy;
     }
-    async function read(slotRef, expectedRevision, revisionOnly, listed) {
+    async function read(slotRef, expectedRevision, revisionOnly, listed, frozen) {
         try {
             slotRef = checkRef(slotRef);
             const namespace = host.Config?.saves?.id, domId = host.Story?.domId;
-            const source=await readSource(slotRef);
+            const source=await readSource(slotRef,frozen);
             if(listed!==undefined&&(slotRef.backend!=='idb'||listed!==slotListingToken(data,slotRef.id,source?.envelope)))
                 error('SOURCE_CHANGED','Slot metadata changed since listing');
             const observed = await snapshot(source);
             const first = revisionOnly ? {slotRef, status:observed.status, revision:observed.revision} : await normalize(slotRef, observed);
-            const second = await snapshot(await readSource(slotRef));
+            const second = frozen?observed:await snapshot(await readSource(slotRef));
             if (host.Config?.saves?.id !== namespace || host.Story?.domId !== domId)
                 error('SOURCE_CHANGED', 'game identity changed during slot read');
             if (first.status !== second.status || first.revision !== second.revision ||
@@ -227,8 +230,9 @@ function createSlotReader(host,passiveLegacy=false) {
                 backends.some(b => !['idb','legacy'].includes(b))) error('SLOT_READ_FAILED', 'explicit backend list required');
             const result = {backends:[], slots:[]};
             for (const backend of backends) {
+                const start=result.slots.length;
                 try {
-                    let references;
+                    let references,raw,frozen;
                     if (backend === 'idb') {
                         if (typeof host.idb?.getAllSaves !== 'function' || typeof host.idb?.getSaveDetails !== 'function') error('ENGINE_UNSUPPORTED', 'IDB enumeration unavailable');
                         const all = await host.idb.getAllSaves();
@@ -246,19 +250,28 @@ function createSlotReader(host,passiveLegacy=false) {
                     } else {
                         const slots = host.Save?.slots;
                         if (!slots || typeof slots.get !== 'function' || !Number.isSafeInteger(slots.length) || slots.length < 0 || slots.length > maxSlots) error('ENGINE_UNSUPPORTED', 'legacy enumeration unavailable');
-                        references = Array.from({length:slots.length}, (_,n)=>ref('legacy',n));
+                        if(passiveLegacy){
+                            raw=readLegacySourceText(host);
+                            frozen=legacyContainer(raw);
+                            if(frozen.autosave!==null&&typeof host.Save?.autosave?.get!=='function')
+                                error('SLOT_READ_FAILED','旧式自动档存在但读取接口不可用');
+                        }
+                        references = Array.from({length:Math.max(slots.length,frozen?.slots.length||0)}, (_,n)=>ref('legacy',n));
                         if (typeof host.Save?.autosave?.get === 'function') references.unshift({backend:'legacy',kind:'auto',id:'auto'});
                     }
-                    result.backends.push({backend:backend, status:'available', enabled:backend==='idb'?!!host.idb.active:!!host.Save?.slots?.ok});
                     for (const slotRef of references) {
-                        const entry = await read(slotRef,undefined,revisionOnly);
+                        const entry = await read(slotRef,undefined,revisionOnly,undefined,frozen);
                         if (!entry.ok) result.slots.push({slotRef:slotRef,status:'failed',error:entry});
                         else {
                             const {text, warnings, ...summary} = entry.value;
                             result.slots.push(Object.assign(summary,{warnings:warnings || []}));
                         }
                     }
-                } catch(e) { result.backends.push({backend:backend,status:'failed',error:asFailure(e,'enumerate-slots')}); }
+                    if(frozen&&readLegacySourceText(host)!==raw){
+                        error('SOURCE_CHANGED','旧式槽位在枚举期间变化，请刷新');
+                    }
+                    result.backends.push({backend:backend, status:'available', enabled:backend==='idb'?!!host.idb.active:!!host.Save?.slots?.ok});
+                } catch(e) { result.slots.length=start;result.backends.push({backend:backend,status:'failed',error:asFailure(e,'enumerate-slots')}); }
             }
             return ok(result);
         } catch(e) { return asFailure(e, 'enumerate-slots'); }

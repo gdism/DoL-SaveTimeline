@@ -523,3 +523,25 @@ test('ordinary legacy reads game-bound raw text or UTF16 without invoking reviva
  assert.equal(r.invalid.ok,false);assert.equal(r.wrong.ok,false);
  assert.equal(r.reads,5);assert.equal(r.revivals,0);assert.equal(r.decompressions,3);
 });
+
+test('passive legacy inventory reads the entire stored range once and never falls back to revival',async()=>{
+ const r=await run(setup(),async function(){
+  let getters=0,reads=0,parses=0,changed=false;
+  host.Save={slots:{length:1,get(){getters++;return null;}}};
+  const reader=createSlotReader(host,true);
+  host.storage={name:'cookie'};
+  const cookie=await reader.enumerateRevisions(['legacy']);
+  const id=Story.domId;
+  host.localStorage={getItem(){reads++;return changed&&reads%2===0?'changed':'packed';}};
+  host.storage={name:'localStorage',id,persistent:true,_prefix:id+'.',_engine:host.localStorage};
+  host.LZString={...host.LZString,decompressFromUTF16:()=>{parses++;return JSON._real_stringify({slots:[null,base],autosave:null});}};
+  const list=await reader.enumerateRevisions(['legacy']),count=parses;
+  const tail=await reader.read(list.value.slots[1].slotRef,list.value.slots[1].revision);
+  changed=true;
+  const stale=await reader.enumerateRevisions(['legacy']);
+  return {cookie,list,tail,stale,count,getters};
+ });
+ assert.equal(r.cookie.value.backends[0].status,'failed');assert.equal(r.getters,0);
+ assert.equal(r.count,1);assert.equal(r.list.value.slots[1].status,'observed');assert.ok(r.tail.ok);
+ assert.equal(r.stale.value.backends[0].error.code,'SOURCE_CHANGED');assert.equal(r.stale.value.slots.length,0);
+});
