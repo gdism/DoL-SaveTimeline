@@ -115,10 +115,18 @@ module.exports=async function modSlots(sourceSha){
  if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
+ stage('reexport');
+ const snapshot=take(await a.prepareLoadedLibrarySnapshot(b,o));
+ const recheck=take(await a.verifyLoadedLibrarySnapshot(snapshot.wire,b,o));
+ if(recheck.entryCount!==3||recheck.archiveCount!==1||!recheck.sourceArchivesVerified||
+    recheck.wireSha256!==snapshot.wireSha256||window.__ab2ModExecuted)throw Error('Loaded export failed');
  stage('ordinary-current');
  const selected=take(a.inspectOrdinaryCurrent());
  const captured=take(a.captureOrdinaryCurrent({historyDepth:'all',token:selected.token}));
  if(captured.summary.historyCount!==sc.State.history.length)throw Error('ordinary history shortened');
+ const saved=take(await a.saveCurrentImplicit({historyDepth:'all'}));
+ const implicit=take(await a.readImplicit(saved.backupId));
+ if(implicit.text!==captured.text)throw Error('Implicit capture differs from ordinary capture');
  stage('legacy-text');
  if(sc.Save.slots.get(0)!==null||!sc.Save.slots.save(0,'Owned legacy'))throw Error('Cannot seed owned legacy fixture');
  const raw=localStorage.getItem(sc.Story.domId+'.saves'),compression=sc.Config.saves.useLZString;
@@ -146,5 +154,25 @@ module.exports=async function modSlots(sourceSha){
  if(orphans[0]?.missing!=='详情'||orphans[1]?.missing!=='正文')throw Error('missing one-sided rows');
  const partial=take(await a.prepareIDBRecordCopy([97,98],null,orphans.map(s=>s.revision)));
  if(partial.missing.length!==2)throw Error('incorrect missing flags');
- return {status:'passed',ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ stage('large-inventory');
+ const fixtureDB=await new Promise((resolve,reject)=>{
+  const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+ });
+ const added=5000-observed.length;
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=fixtureDB.transaction(['saves','details'],'readwrite');
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+   const saves=tx.objectStore('saves'),details=tx.objectStore('details');
+   for(let i=0;i<added;i++){
+    saves.add({slot:100+i,data:{probe:true}});
+    details.add({slot:100+i,data:{title:'Inventory '+i,date:i}});
+   }
+  });
+ }finally{fixtureDB.close();}
+ const start=performance.now(),large=take(await a.listBackupChoices()),elapsed=performance.now()-start;
+ const rows=large.slots.filter(s=>s.metadataOnly);
+ if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
+  throw Error('Incomplete inventory '+rows.length);
+ return {status:'passed',inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };
