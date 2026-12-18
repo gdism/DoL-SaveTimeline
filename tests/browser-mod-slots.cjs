@@ -115,6 +115,20 @@ module.exports=async function modSlots(sourceSha){
  if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
+ stage('ordinary-current');
+ const selected=take(a.inspectOrdinaryCurrent());
+ const captured=take(a.captureOrdinaryCurrent({historyDepth:'all',token:selected.token}));
+ if(captured.summary.historyCount!==sc.State.history.length)throw Error('ordinary history shortened');
+ stage('legacy-text');
+ if(sc.Save.slots.get(0)!==null||!sc.Save.slots.save(0,'Owned legacy'))throw Error('Cannot seed owned legacy fixture');
+ const raw=localStorage.getItem(sc.Story.domId+'.saves'),compression=sc.Config.saves.useLZString;
+ const legacy=take(await a.readSlot({backend:'legacy',kind:'manual',id:'0'}));
+ if(!legacy.text||!raw||sc.Config.saves.useLZString!==compression)throw Error('legacy reading changed settings');
+ const legacyCopy=take(await a.prepareLegacyTextCopy());
+ if(JSON._real_parse(await legacyCopy.blob.text()).raw!==raw)throw Error('legacy copy differs');
+ by('original-legacy').click();
+ await wait(()=>!by('original-download').disabled,'legacy download');
+ by('original-download').click();
  stage('one-sided');
  const owned=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
@@ -132,5 +146,5 @@ module.exports=async function modSlots(sourceSha){
  if(orphans[0]?.missing!=='详情'||orphans[1]?.missing!=='正文')throw Error('missing one-sided rows');
  const partial=take(await a.prepareIDBRecordCopy([97,98],null,orphans.map(s=>s.revision)));
  if(partial.missing.length!==2)throw Error('incorrect missing flags');
- return {status:'passed',oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };
