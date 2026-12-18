@@ -1,5 +1,5 @@
 // Passive structured record export. No native loading or revival semantics.
-// All graph nodes are arrays of fields. Never assign a source key to a JS object.
+// Field names travel as data. Reconstruction only defines checked own data properties.
 function encodeIDBRecordGraph(value,limit=1000000){
     const ids=new WeakMap(),nodes=[];
     let remaining=limit;
@@ -41,6 +41,60 @@ function encodeIDBRecordGraph(value,limit=1000000){
         return ['ref',id];
     }
     return [visit(value,0),nodes];
+}
+
+// Private round trip only: input must match the graph just produced from the
+// readonly transaction. This is not an admission path for arbitrary uploads.
+function reconstructOwnIDBGraph([root,nodes]){
+    const objects=new Array(nodes.length);
+    const views=[DataView,Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,
+        Int32Array,Uint32Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array];
+    if(typeof Float16Array==='function')views.push(Float16Array);
+    function value(token){
+        if(!Array.isArray(token))return token;
+        const [kind,arg]=token;
+        if(kind==='ref'&&Object.hasOwn(objects,arg))return objects[arg];
+        if(kind==='undefined')return undefined;
+        if(kind==='bigint')return BigInt(arg);
+        if(kind==='number')return Number(arg);
+        throw Error('结构副本引用或数值无效');
+    }
+    // Allocate containers before filling any field, including self references.
+    nodes.forEach(([kind,arg,flags,last],i)=>{
+        switch(kind){
+        case 'object':objects[i]={};break;
+        case 'dictionary':objects[i]=Object.create(null);break;
+        case 'array':objects[i]=new Array(arg);break;
+        case 'map':objects[i]=new Map();break;
+        case 'set':objects[i]=new Set();break;
+        case 'date':objects[i]=new Date(value(arg));break;
+        case 'regexp':objects[i]=new RegExp(arg,flags);objects[i].lastIndex=last;break;
+        case 'bytes':objects[i]=Uint8Array.from(arg).buffer;break;
+        case 'view':break;
+        default:throw Error('结构副本节点无效');
+        }
+    });
+    nodes.forEach(([kind,name,ref,offset,length],i)=>{
+        if(kind!=='view')return;
+        const View=views.find(Type=>Type.name===name),buffer=value(ref);
+        if(!View||!(buffer instanceof ArrayBuffer))throw Error('结构副本无法还原二进制视图');
+        objects[i]=new View(buffer,offset,length/(View.BYTES_PER_ELEMENT||1));
+    });
+    nodes.forEach(([kind,arg,entries],i)=>{
+        const target=objects[i];
+        if(kind==='map'){
+            for(const [k,v] of arg)target.set(value(k),value(v));
+        }else if(kind==='set'){
+            for(const v of arg)target.add(value(v));
+        }else if(kind==='object'||kind==='dictionary'||kind==='array'){
+            for(const [k,v] of kind==='array'?entries:arg){
+                if(['constructor','prototype','__proto__'].includes(k)||Object.hasOwn(target,k))
+                    throw Error('结构副本字段重复或不安全');
+                Object.defineProperty(target,k,{value:value(v),writable:true,enumerable:true,configurable:true});
+            }
+        }
+    });
+    return value(root);
 }
 
 async function openExistingSlotDatabase(host,name){
@@ -134,7 +188,12 @@ async function prepareIDBRecordCopy(host,ids,signal,listed){
             const back=data.parse(await blob.text());
             if(back.payload!==first.payload||back.byteCount!==first.size||back.sha256!==first.sha256)
                 throw Error('结构副本回读不一致');
-            check();return ok({blob,sha256:first.sha256,ids:selected,missing:first.missing});
+            check();
+            const packet=data.parse(back.payload);
+            const rows=reconstructOwnIDBGraph(packet[3]);
+            packet[3]=encodeIDBRecordGraph(rows);
+            if(data.stringify(packet)!==first.payload)throw Error('结构副本重建后与原记录不一致');
+            check();return ok({blob,sha256:first.sha256,ids:selected,missing:first.missing,graphVerified:true});
         }finally{db.close();}
     }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
 }

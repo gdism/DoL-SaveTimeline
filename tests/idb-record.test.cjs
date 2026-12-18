@@ -63,3 +63,18 @@ test('v1 distinguishes fixed views from unsupported resizable buffer graphs',()=
   }
  }
 });
+
+test('private graph reconstruction keeps topology, values and views without reviving source markers',()=>{
+ const result=vm.runInNewContext(code+`
+ let ran=0;
+ const a=[,undefined,null,-0,Infinity,-Infinity,NaN,42n,['(revive:eval)','ran++']];
+ const b=new ArrayBuffer(16);a.view=new Uint16Array(b,2,4);a.view[1]=123;
+ a.other=new DataView(b,4,2);a.cycle=a;a.dict=Object.create(null);
+ a.map=new Map([[a,new Set([a])]]);a.date=new Date(NaN);a.re=/ab/gi;
+ const graph=JSON.stringify(encodeIDBRecordGraph(a)),copy=reconstructOwnIDBGraph(JSON.parse(graph));
+ !(0 in copy)&&1 in copy&&copy[1]===undefined&&copy.cycle===copy&&copy.map.get(copy).has(copy)&&
+ copy.view.buffer===copy.other.buffer&&copy.view[1]===123&&copy.view.length===4&&
+ copy.other.byteLength===2&&Object.is(copy[3],-0)&&copy[7]===42n&&
+ Object.getPrototypeOf(copy.dict)===null&&JSON.stringify(encodeIDBRecordGraph(copy))===graph&&ran===0`);
+ assert.equal(result,true);
+});
