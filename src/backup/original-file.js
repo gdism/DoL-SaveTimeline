@@ -31,3 +31,31 @@ async function prepareOriginalFile(host,file,options={}){
             {reason:e.message,stateApplied:false});
     }
 }
+
+// localStorage exposes a DOMString, not the original disk bytes. Quote it before
+// UTF-8 encoding so even an unpaired UTF-16 surrogate survives the round trip.
+async function prepareLegacyTextCopy(host,options={}){
+    try{
+        const check=()=>{if(options.signal?.aborted)throw Error('已取消');};
+        check();
+        const domId=host.Story?.domId,raw=readLegacySourceText(host);
+        if(typeof raw!=='string')throw Error('未找到可核对的旧式存档原文本');
+        const maxChars=options.maxChars??64*1024*1024;
+        if(!Number.isSafeInteger(maxChars)||maxChars<1||maxChars>64*1024*1024||raw.length>maxChars)
+            throw Error('旧式存档超过原文本预算');
+        const data=createDataTools(host.JSON);
+        const text=data.stringify({format:'ab2-legacy-text-v1',domId,key:'saves',codeUnits:raw.length,raw});
+        const file=new host.Blob([text],{type:'application/json'});
+        const result=await prepareOriginalFile(host,{
+            name:'legacy-saves.json',size:file.size,arrayBuffer:()=>file.arrayBuffer()
+        },options);
+        if(!result.ok)return result;
+        const back=data.parse(await result.value.blob.text());
+        check();
+        if(back.raw!==raw||back.domId!==domId||host.Story?.domId!==domId||readLegacySourceText(host)!==raw)
+            throw Error('旧式存档已变化或副本不一致，请重新准备');
+        return ok({...result.value,filename:'AutoBackup-legacy-'+result.value.receipt.sha256.slice(0,16)+'.json'});
+    }catch(e){
+        return failure(options.signal?.aborted?'CANCELLED':'LEGACY_COPY_FAILED','copy-legacy-text',{reason:e.message});
+    }
+}

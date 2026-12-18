@@ -8,7 +8,7 @@ function installBackupUI(host, api) {
     let inventory = [], notices = [], showEmptyLegacy = false;
     function originalFileControls(parent){
         const box=element('details',undefined,parent);
-        element('summary','单独保留外部文件原件',box);
+        element('summary','单独保留外部原件或旧式存档原文本',box);
         element('p','仅核对原始字节，不解析、不导入。原件与清单需分别下载。请自行确认文件已落盘。',box);
         const label=element('label','选择 .save 或 ZIP（最多 128 MiB）',box);
         const input=element('input',undefined,label);
@@ -37,21 +37,29 @@ function installBackupUI(host, api) {
             reset();input.value='';status.textContent='已清除选择。';
         });
         reset();cleanup.push(reset);
-        listen(input,'change',async()=>{
+        listen(input,'change',()=>prepareCopy(false));
+        if(api.prepareLegacyTextCopy){
+            button('准备全部旧式槽位原文本',box,'ab2-original-legacy',()=>{
+                input.value='';return prepareCopy(true);
+            });
+            element('p','包含当前游戏 legacy 存储中的全部槽位，独立 JSON，不能直接读档。摘要针对封装后的文件。',box);
+        }
+        async function prepareCopy(legacy){
             reset();
             const file=input.files?.[0];
-            if(!file){status.textContent='尚未选择文件。';return;}
+            if(!legacy&&!file){status.textContent='尚未选择文件。';return;}
             const op=active=new host.AbortController();
             status.textContent='正在核对文件字节…';
-            const r=await api.prepareOriginalFile(file,{signal:op.signal});
+            const r=legacy?await api.prepareLegacyTextCopy({signal:op.signal}):
+                await api.prepareOriginalFile(file,{signal:op.signal});
             if(disposed||op!==active||file!==input.files?.[0])return;
             if(!r.ok){status.textContent='未能留存原件。'+describe(r);return;}
             ready={file,value:r.value};
             copy.disabled=manifest.disabled=false;
             const receipt=r.value.receipt;
-            status.textContent=(receipt.byteCount?'原件副本已核对':'注意，所选文件为空')+' · '+receipt.byteCount+
+            status.textContent=(legacy?'全部旧式槽位原文本已核对':receipt.byteCount?'原件副本已核对':'注意，所选文件为空')+' · '+receipt.byteCount+
                 ' 字节 · SHA-256 '+receipt.sha256+'。尚未验证是否可读档。';
-        });
+        }
     }
     function plainReason(raw) {
         const text = String(raw || '').trim();

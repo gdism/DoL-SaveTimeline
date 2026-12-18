@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {createHash,webcrypto}=require('node:crypto');
-const source=['shared/data','shared/bytes','backup/original-file'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n');
+const source=['adapters/game/slots','shared/data','shared/bytes','backup/original-file'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n');
 const prepare=vm.runInNewContext(source+';prepareOriginalFile',{ok:value=>({ok:true,value}),failure:(code,phase,details)=>({ok:false,code,details})});
 const host={crypto:webcrypto,JSON,Blob};
 test('BOM, invalid UTF-8, empty input and unknown ZIP bytes survive without text conversion',async()=>{
@@ -24,4 +24,19 @@ test('over-budget, mismatched length, cancellation and altered copy yield no fil
  for(const r of [await prepare(host,file,{maxBytes:1}),await prepare(host,{size:3,name:'a',arrayBuffer:()=>file.arrayBuffer()}),await prepare(altered,file)]){
   assert.equal(r.ok,false);assert.equal(r.value,undefined);
  }
+});
+
+test('legacy raw text survives malformed data and isolated surrogates, refuses changes',async()=>{
+ const copy=vm.runInNewContext(source+';prepareLegacyTextCopy',{ok:value=>({ok:true,value}),failure:(code)=>({ok:false,code})});
+ const raw='bad\\u0000\\ud800@@revive@@';
+ let value=raw;
+ const h={...host,TextEncoder,Story:{domId:'game'},localStorage:{getItem:()=>value}};
+ h.storage={id:'game',_engine:h.localStorage,persistent:true,name:'localStorage',_prefix:'game.'};
+ const result=await copy(h);
+ assert.equal(JSON.parse(await result.value.blob.text()).raw,raw);
+ assert.match(result.value.filename,/legacy-.*[.]json$/);
+ assert.equal((await copy(h,{maxChars:1})).ok,false);
+ const late=copy(h);value='different';
+ assert.equal((await late).ok,false);
+ value=null;assert.equal((await copy(h)).ok,false);
 });
