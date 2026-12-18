@@ -63,3 +63,17 @@ test('preview cancellation fences late reads and stops the rest of the page',asy
  })()`,ctx);
  assert.equal(r.reads,1);assert.equal(r.shown,0);
 });
+
+test('loaded file export binds the selected record and retains exact text without applying',async()=>{
+ const c=new AbortController(),ctx=vm.createContext({Blob,signal:c.signal,crypto:require('node:crypto').webcrypto});
+ for(const f of ['shared/result','shared/bytes','backup/loaded-slots-ui'])vm.runInContext(fs.readFileSync('src/'+f+'.js','utf8'),ctx);
+ const r=await vm.runInContext(`(async()=>{
+  const row={slotId:'one',recordSha256:'known'},host={Blob,crypto},config={budgets:{}};
+  const api={readLoadedSlot:async()=>ok({...row,text:'ab2+/='})};
+  const file=await prepareLoadedSlotFile(host,api,config,row,signal);
+  const changed=await prepareLoadedSlotFile(host,api,config,{...row,recordSha256:'other'},signal);
+  return {text:await file.value.blob.text(),hash:file.value.sha256,changed};
+ })()`,ctx);
+ assert.equal(r.text,'ab2+/=');assert.equal(r.changed.code,'TARGET_CHANGED');
+ assert.equal(r.hash,require('node:crypto').createHash('sha256').update(r.text).digest('hex'));
+});
