@@ -17,3 +17,51 @@ function createBackupOperationAudit(host,emit){
     function sync(operation,action){const work=start(operation);try{const result=action();finish(work,result,false);return result;}catch(e){finish(work,e,true);throw e;}}
     return Object.freeze({run,sync});
 }
+
+// Never send a message, dynamic mod key or source body to the runtime log.
+function createSlotFailureReporter(emit){
+    const previous=new Map();
+    const safeParts=new Set(['envelope','state','delta','history','variables','options','maplebirch',
+        'DeadwoodReblooms','LongerCombat','outfit','colors','under_uppercustom','metadata','baddies']);
+    function pathOf(text){
+        if(typeof text!=='string'||!text.startsWith('$'))return null;
+        return '$'+text.slice(1,257).split('.').slice(1,17).map(part=>{
+            const m=/^([A-Za-z_]+)((?:\[\d{1,5}\])*)$/.exec(part);
+            return m&&safeParts.has(m[1])?'.'+m[1]+m[2]:'.*';
+        }).join('');
+    }
+    function row(stage,ref,error){
+        const backend=ref?.backend;
+        if(!['idb','legacy'].includes(backend))return;
+        const slot=ref.kind==='auto'?'auto':typeof ref.id==='string'&&/^\d{1,4}$/.test(ref.id)?ref.id:'unknown';
+        const key=stage+'|'+backend+'|'+slot;
+        if(!error){previous.delete(key);return;}
+        const cause=error.details?.cause||error;
+        const details=cause.details||cause;
+        const code=['CODEC_UNSUPPORTED_TYPE','SLOT_READ_FAILED','SOURCE_CHANGED','ENGINE_UNSUPPORTED',
+            'SAVE_FORMAT_INVALID','NATIVE_LOAD_RESTRICTED','IDB_COPY_FAILED'].includes(cause.code)?cause.code:'OTHER';
+        const phase=['read-slot','enumerate-slots','list-slot-details','verify-native','encode-native',
+            'decode','copy-idb-records'].includes(cause.phase)?cause.phase:stage;
+        const path=pathOf(details.path||error.details?.path);
+        const reason=String(details.reason||'');
+        const category=/marker|reviv/i.test(reason)?'marker':/array/i.test(reason)?'array':
+            /accessor/i.test(reason)?'accessor':/cycle|cyclic|shared reference/i.test(reason)?'reference':code;
+        const signature=[phase,code,category,path].join('|');
+        if(previous.get(key)===signature)return;
+        const result=emit('backup-slot-failed',{stage,backend,slot,phase,code,category,path});
+        if(result?.ok){
+            if(previous.size>=2048&&!previous.has(key))previous.delete(previous.keys().next().value);
+            previous.set(key,signature);
+        }
+    }
+    return function report(stage,result,ref){
+        try{
+            if(ref)row(stage,ref,result.ok?null:result);
+            else if(result.ok){
+                for(const b of result.value.backends)row(stage,{backend:b.backend},b.error);
+                for(const s of result.value.slots)row(stage,s.slotRef,s.error);
+            }
+        }catch{ /* Logging must not affect collection. */ }
+        return result;
+    };
+}

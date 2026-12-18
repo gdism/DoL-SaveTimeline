@@ -9,3 +9,22 @@ test('backup log buffer and storage failures cannot fail saves or discard origin
 test('backup diagnostics respects live realtime priority and cancellation without starting a rewind module',async()=>{const e=setup(),r=await e.run(async function(){svc.enableRuntimeDiagnostics({maxEvents:16,maxBytes:65536});host.rewindReadPriority=ok({version:1,realtimeBusy:true});const busy=await svc.flushRuntimeDiagnostics(),read=await svc.prepareRuntimeLogJSONL();host.rewindReadPriority=ok({version:99,realtimeBusy:false});const unknown=await svc.flushRuntimeDiagnostics();host.rewindReadPriority=null;const ac=new host.AbortController();ac.abort();const cancel=await svc.flushRuntimeDiagnostics({signal:ac.signal});const restored=await svc.flushRuntimeDiagnostics();svc.dispose();return {busy,read,unknown,cancel,restored,dead:svc.inspectRuntimeDiagnostics(),late:await svc.prepareRuntimeLogJSONL()};});assert.equal(r.busy.code,'DIAGNOSTICS_DEFERRED');assert.equal(r.read.code,'DIAGNOSTICS_DEFERRED');assert.equal(r.unknown.code,'DIAGNOSTICS_DEFERRED');assert.equal(r.cancel.code,'CANCELLED');assert.equal(r.restored.ok,true);assert.equal(r.dead.code,'MODULE_DISPOSED');assert.equal(r.late.code,'MODULE_DISPOSED');});
 
 test('backup and rewind share storage but never query or export each other scope',async()=>{const e=setup(),r=await e.run(async function(){const rewind=createRuntimeDiagnostics(host,()=>({}),logStore);rewind.enable({maxEvents:16,maxBytes:65536});await rewind.flush();svc.enableRuntimeDiagnostics({maxEvents:16,maxBytes:65536});await svc.flushRuntimeDiagnostics();const b=await svc.prepareRuntimeLogJSONL(),w=await rewind.prepare();return {b,w,namespace:host.Config.saves.id,all:rows.size};});assert.equal(r.b.ok,true);assert.equal(r.w.ok,true);assert.equal(r.b.value.entries,1);assert.equal(r.w.value.entries,1);assert.equal(r.all,2);assert.ok(r.b.value.text.includes('backup|'+r.namespace));assert.ok(!r.b.value.text.includes('rewind|'+r.namespace));assert.ok(!r.w.value.text.includes('backup|'+r.namespace));});
+
+test('slot failures deduplicate until recovery and omit mod keys, expressions and source data',async()=>{
+ const r=await setup().run(async function(){
+  svc.enableRuntimeDiagnostics({maxEvents:32,maxBytes:65536});
+  const slotRef={backend:'idb',kind:'manual',id:'2'};
+  const error=failure('CODEC_UNSUPPORTED_TYPE','read-slot',{reason:'unsupported marker PRIVATE()',path:'$.envelope.state.delta[0].variables.PRIVATE.options.maplebirch.DeadwoodReblooms.LongerCombat'});
+  const inventory=ok({backends:[{backend:'idb'}],slots:[{slotRef,error}]});
+  const same=svc.reportSlotResult('inventory',inventory)===inventory;
+  svc.reportSlotResult('inventory',inventory);
+  svc.reportSlotResult('inventory',ok({backends:[],slots:[{slotRef}]}));
+  svc.reportSlotResult('inventory',inventory);
+  await svc.flushRuntimeDiagnostics();
+  return {same,events:[...rows.values()].filter(v=>v.kind==='backup-slot-failed')};
+ });
+ assert.ok(r.same);assert.equal(r.events.length,2);
+ assert.equal(r.events[0].details.category,'marker');assert.equal(r.events[0].details.slot,'2');
+ assert.match(r.events[0].details.path,/LongerCombat$/);
+ assert.doesNotMatch(JSON.stringify(r.events),/PRIVATE/);
+});

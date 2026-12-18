@@ -154,17 +154,17 @@ function createBackupModule(adapter, services, host, options) {
         prepareLegacyTextCopy:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-legacy-text')):prepareLegacyTextCopy(host,options),
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
-        listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host)),
+        listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host)).then(r=>services.reportSlotResult('listing',r)),
         checkSlotRevision:(ref,expected)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','check-slot-revision')):
-            backupSlotReader().readRevision(ref,expected),
-        readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):backupSlotReader().readListed(ref,listed),
+            backupSlotReader().readRevision(ref,expected).then(r=>services.reportSlotResult('revision',r,ref)),
+        readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):backupSlotReader().readListed(ref,listed).then(r=>services.reportSlotResult('selected',r,ref)),
         enumerateSlotRevisions: backends => disposed ? Promise.resolve(failure('MODULE_DISPOSED','enumerate-slot-revisions')) :
-            backupSlotReader().enumerateRevisions(backends),
+            backupSlotReader().enumerateRevisions(backends).then(r=>services.reportSlotResult('inventory',r)),
         enumerateSlots: function (backends) {
-            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : backupSlotReader().enumerate(backends);
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'enumerate-slots')) : backupSlotReader().enumerate(backends).then(r=>services.reportSlotResult('enumerate',r));
         },
         readSlot: function (slotRef, expectedRevision) {
-            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : backupSlotReader().read(slotRef, expectedRevision);
+            return disposed ? Promise.resolve(failure('MODULE_DISPOSED', 'read-slot')) : backupSlotReader().read(slotRef, expectedRevision).then(r=>services.reportSlotResult('read',r,slotRef));
         },
         inspectMods: function () { return services.inspectMods(); },
         collectMods: function (request, options) { return services.collectMods(request, options); },
