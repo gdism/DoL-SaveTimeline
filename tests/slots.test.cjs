@@ -378,3 +378,22 @@ test('mod public field class projects only its data and never runs extension hoo
  assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.warnings[0].code,'NATIVE_CLASS_PROJECTED');
  assert.ok(r.codes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
 });
+
+test('passive slot markers round trip without evaluating expressions or admitting private wrappers',async()=>{
+ const r=await run(setup(),async function(){
+  const vars=base.state.history[0].variables;
+  globalThis.slotExecuted=false;
+  vars.mod=['(revive:mod.state)',{text:'globalThis.slotExecuted=true'}];
+  const q=await reader.read(ref),decoded=codec.decode(q.value.text,Config.saves.id,Story.domId);
+  const failed=[];
+  for(const marker of [['(revive:eval)','globalThis.slotExecuted=true'],['(revive:ab2-array-props)',{}],
+   ['(revive:set)',1],['(revive:date)','bad'],['(revive:map)',[1]],['(revive:unknown)']]){
+   vars.mod=marker;failed.push((await reader.read(ref)).code);
+  }
+  return {q,decoded,failed,executed:globalThis.slotExecuted};
+ });
+ assert.equal(r.executed,false);assert.ok(r.failed.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
+ assert.equal(r.q.warnings[0].code,'NATIVE_SLOT_MARKER_PRESERVED');
+ assert.equal(r.decoded.value.typedSupported,false);
+ assert.equal(r.decoded.value.nativeEnvelope.state.history[0].variables.mod[1].text,'globalThis.slotExecuted=true');
+});

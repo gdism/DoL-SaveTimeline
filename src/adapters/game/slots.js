@@ -55,15 +55,19 @@ function createSlotReader(host) {
     async function snapshot(source) {
         if (source === null) return {status:'empty'};
         if (source === undefined) error('SLOT_READ_FAILED', 'slot read returned undefined');
-        const slotArrays = [], slotAliases = [], slotClasses = [];
+        const slotArrays = [], slotAliases = [], slotClasses = [], slotMarkers = [];
         const projection = createDataTools(host.JSON, {
-            encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses
+            encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses, slotMarkers
         });
         const frozen = projection.nativeData(source);
-        const fingerprint = slotClasses.length ? [frozen,slotArrays,slotAliases,slotClasses] : slotAliases.length ? [frozen,slotArrays,slotAliases] : slotArrays.length ? [frozen,slotArrays] : frozen;
+        const parts=[frozen,slotArrays,slotAliases,slotClasses,slotMarkers];
+        while(parts.length>1&&!parts[parts.length-1].length)parts.pop();
+        const fingerprint=parts.length===1?frozen:parts;
         const revision = await bytes.sha256(bytes.bytes(data.stringify(fingerprint)));
         const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
             count:slotArrays.length,reason:'按普通存档格式转换数组，空位转为 null，额外属性不写入。'}] : [];
+        if (slotMarkers.length) warnings.push({code:'NATIVE_SLOT_MARKER_PRESERVED',path:slotMarkers[0],
+            count:slotMarkers.length,reason:'保留原存档标记，实际读档可能依赖原模组。'});
         if (slotClasses.length) warnings.push({code:'NATIVE_CLASS_PROJECTED',path:slotClasses[0].path,
             count:slotClasses.length,reason:'模组对象仅导出公开数据字段，不保留类方法。'});
         if (slotAliases.length) warnings.push({code:'NATIVE_ALIAS_PROJECTED',path:slotAliases[0].path,

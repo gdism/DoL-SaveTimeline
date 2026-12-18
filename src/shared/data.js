@@ -115,6 +115,20 @@ function createDataTools(json, methods) {
                     return ['(revive:ab2-array-props)',{length:v.length,entries:keys.map(key=>{checkKey(key,path+'.'+key);return [key,visit(v[key],path+'.'+key,depth+1)];})}];
                 }
                 if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
+                    if (methods?.slotMarkers && /\.variables(?:\.|\[|$)/.test(path)) {
+                        const marker=v[0];
+                        if (v.length!==2 || !/^\(revive:[A-Za-z0-9_.-]+\)$/.test(marker) ||
+                            /^\(revive:(?:eval|ab2-)/i.test(marker))
+                            reject(path,'unsupported or executable slot marker');
+                        const pair=[marker,visit(v[1],path+'[1]',depth+1)];
+                        if (['(revive:date)','(revive:map)','(revive:set)'].includes(marker)) {
+                            if (marker==='(revive:date)' ? typeof pair[1]!=='string'||!Number.isFinite(Date.parse(pair[1])) :
+                                !Array.isArray(pair[1])||marker==='(revive:map)'&&pair[1].some(p=>!Array.isArray(p)||p.length!==2))
+                                reject(path,'malformed native slot marker');
+                        }
+                        methods.slotMarkers.push(path);
+                        return pair;
+                    }
                     if(!methods?.literalArrays)reject(path,'literal revival marker array');
                     return ['(revive:ab2-literal-array)',v.map((item,i)=>visit(item,path+'['+i+']',depth+1))];
                 }
