@@ -1,0 +1,85 @@
+// Passive structured record export. No native loading or revival semantics.
+// All graph nodes are arrays of fields. Never assign a source key to a JS object.
+function encodeIDBRecordGraph(value,limit=1000000){
+    const ids=new WeakMap(),nodes=[];
+    let remaining=limit;
+    function visit(v,depth){
+        if(depth>128||--remaining<0)throw Error('结构副本超过深度或记录预算');
+        if(v===null||typeof v==='boolean'||typeof v==='string')return v;
+        if(typeof v==='undefined')return ['undefined'];
+        if(typeof v==='bigint')return ['bigint',String(v)];
+        if(typeof v==='number')return Object.is(v,-0)?['number','-0']:Number.isFinite(v)?v:['number',String(v)];
+        if(typeof v!=='object')throw Error('该值不是 IDB 结构化数据');
+        if(ids.has(v))return ['ref',ids.get(v)];
+        const id=nodes.length,slot=[];
+        nodes.push(slot);ids.set(v,id);
+        const child=x=>visit(x,depth+1),proto=Object.getPrototypeOf(v);
+        if(Object.getOwnPropertySymbols(v).length)throw Error('无法保留符号字段');
+        if(Array.isArray(v)||proto===Object.prototype||proto===null){
+            const entries=[];
+            if(Array.isArray(v))slot.push('array',v.length,entries);
+            else slot.push(proto===null?'dictionary':'object',entries);
+            for(const key of Object.getOwnPropertyNames(v)){
+                if(Array.isArray(v)&&key==='length')continue;
+                const d=Object.getOwnPropertyDescriptor(v,key);
+                if(!d.enumerable||!Object.hasOwn(d,'value')||['constructor','prototype','__proto__'].includes(key))
+                    throw Error('结构副本存在不安全或不可枚举字段');
+                entries.push([key,child(d.value)]);
+            }
+        }else if(proto===Date.prototype)slot.push('date',child(Date.prototype.getTime.call(v)));
+        else if(proto===Map.prototype)slot.push('map',Array.from(Map.prototype.entries.call(v),([k,x])=>[child(k),child(x)]));
+        else if(proto===Set.prototype)slot.push('set',Array.from(Set.prototype.values.call(v),child));
+        else if(proto===RegExp.prototype)slot.push('regexp',v.source,v.flags,v.lastIndex);
+        else if(proto===ArrayBuffer.prototype){
+            if(v.byteLength>remaining)throw Error('结构副本二进制预算不足');
+            remaining-=v.byteLength;
+            slot.push('bytes',Array.from(new Uint8Array(v)));
+        }else if(ArrayBuffer.isView(v))slot.push('view',proto.constructor.name,child(v.buffer),v.byteOffset,v.byteLength);
+        else throw Error('该 IDB 类型尚无可逆的结构副本格式');
+        return ['ref',id];
+    }
+    return [visit(value,0),nodes];
+}
+
+async function prepareIDBRecordCopy(host,ids,signal){
+    const data=createDataTools(host.JSON),bytes=createByteTools(host);
+    const check=()=>{if(signal?.aborted)throw Error('已取消');};
+    try{
+        check();
+        if(!Array.isArray(ids)||!ids.length||ids.length>10000||ids.some(id=>!Number.isSafeInteger(id)||id<0||id>=10000)||
+            new Set(ids).size!==ids.length)throw Error('请选择有效的 IDB 槽位');
+        const selected=ids.slice(),name=host.idb?.dbName;
+        if(typeof name!=='string'||!name)throw Error('无法确定游戏存档库');
+        const db=await new Promise((resolve,reject)=>{
+            const q=host.indexedDB.open(name);
+            q.onupgradeneeded=()=>q.transaction.abort();
+            q.onerror=()=>reject(Error('无法打开已有存档库'));
+            q.onsuccess=()=>resolve(q.result);
+        });
+        async function collect(){
+            check();
+            const rows=await new Promise((resolve,reject)=>{
+                const t=db.transaction(['saves','details'],'readonly');
+                const requests=selected.map(id=>[t.objectStore('saves').get(id),t.objectStore('details').get(id)]);
+                t.onabort=()=>reject(Error('存档快照中断'));
+                t.oncomplete=()=>resolve(requests.map(pair=>pair.map(q=>q.result)));
+            });
+            check();
+            if(rows.some((pair,i)=>pair.some(v=>!v||v.slot!==selected[i])))throw Error('槽位或详情缺失，请刷新');
+            const payload=data.stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
+            const content=bytes.bytes(payload);
+            if(content.length>128*1024*1024)throw Error('结构副本超过 128 MiB');
+            return {payload,sha256:await bytes.sha256(content),size:content.length};
+        }
+        try{
+            const first=await collect(),next=await collect();
+            if(first.payload!==next.payload||first.sha256!==next.sha256||name!==host.idb.dbName)throw Error('准备期间存档已变更，请重试');
+            const text=data.stringify({format:'ab2-idb-copy-v1',sha256:first.sha256,byteCount:first.size,payload:first.payload});
+            const blob=new host.Blob([text],{type:'application/json'});
+            const back=data.parse(await blob.text());
+            if(back.payload!==first.payload||back.byteCount!==first.size||back.sha256!==first.sha256)
+                throw Error('结构副本回读不一致');
+            check();return ok({blob,sha256:first.sha256,ids:selected});
+        }finally{db.close();}
+    }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
+}

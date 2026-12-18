@@ -4,6 +4,7 @@ function installBackupUI(host, api) {
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative, componentBudget, logEntryLimit, logByteLimit;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI, shell;
+    let recordButton,recordCopy;
     let inventory = [], notices = [], showEmptyLegacy = false;
     function plainReason(raw) {
         const text = String(raw || '').trim();
@@ -31,7 +32,7 @@ function installBackupUI(host, api) {
         return result.code + (missing?.length ? '：' + missing.map(item => (item.name || item.ref || item.kind) + ' [' + item.code + ']').join('；') :
             result.details?.reason ? '：' + result.details.reason : '');
     }
-    function release() { if (prepared) api.releaseExport(prepared.handle); prepared = null; }
+    function release() { recordCopy=null; if (prepared) api.releaseExport(prepared.handle); prepared = null; }
     function invalidate() { release(); retryRequest = null; partial.hidden = true; }
     function checkbox(text, parent) {
         const label = element('label', undefined, parent), input = element('input', undefined, label);
@@ -108,6 +109,10 @@ function installBackupUI(host, api) {
         summary.textContent = counts ? '已准备 ' + (counts.current + counts.slots + counts.implicit) + ' 份正常存档：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit +
             '；ZIP 实际 ' + prepared.byteCount + ' 字节。原勾选保持不变，修改选择会取消这个已准备包。' :
             '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（未计入大小待定的槽位及清单、mod 与 ZIP 开销）。';
+        if(recordButton){
+            recordButton.disabled=busy||!selected.some(v=>v.slotRef?.backend==='idb');
+            recordButton.textContent=recordCopy?'下载 IDB 结构副本':'另存勾选的 IDB 结构副本';
+        }
         main.disabled = busy || (!prepared && !selected.length);
         main.textContent = prepared ? '下载 ZIP' : '备份';
         main.title = prepared ? '点击请求浏览器下载准备好的 ZIP' : !selected.length ? '请展开高级内容并选择可导出主体' : '准备本次所选内容的 ZIP';
@@ -128,7 +133,7 @@ function installBackupUI(host, api) {
     }
     async function refreshSources(append, quiet = false) {
         if (busy || disposed) return;
-        if (quiet && (prepared || retryRequest)) return;
+        if (quiet && (recordCopy || prepared || retryRequest)) return;
         if (!quiet) invalidate();
         busy = true; const token = ++generation; render();
         if (!quiet) say('正在枚举来源；不会创建备份。');
@@ -371,6 +376,29 @@ function installBackupUI(host, api) {
         element('p', '请为本次备份选择内容。默认勾选和跨次记忆策略待确认；本界面不写入选择设置。', panel);
         all = checkbox('全选可用内容', panel); all.id = 'ab2-backup-all'; all.onchange = () => { model.chooseAll(all.checked); changed(); };
         refresh = button('刷新来源', panel, 'ab2-backup-refresh', () => { void refreshSources(false); });
+        if(api.prepareIDBRecordCopy){
+            recordButton=button('另存勾选的 IDB 结构副本',panel,'ab2-idb-copy',async()=>{
+                if(busy||disposed)return;
+                if(recordCopy){
+                    const link=doc.createElement('a'),url=host.URL.createObjectURL(recordCopy.blob);
+                    link.download='AutoBackup-IDB-'+recordCopy.sha256.slice(0,16)+'.json';
+                    link.href=url;
+                    try{link.click();say('已请求下载结构副本，请确认文件已落盘。');}
+                    finally{host.setTimeout(()=>host.URL.revokeObjectURL(url),4000);}
+                    return;
+                }
+                const ids=model.snapshot().filter(v=>v.slotRef?.backend==='idb').map(v=>Number(v.slotRef.id));
+                invalidate();busy=true;const token=++generation;controller=new host.AbortController();render();
+                try{
+                    const result=await api.prepareIDBRecordCopy(ids,controller.signal);
+                    if(disposed||token!==generation||controller.signal.aborted)return;
+                    if(!result.ok){say(describe(result));return;}
+                    recordCopy=result.value;
+                    say('已核对 IDB 槽位 '+ids.join('、')+' 的结构副本。再次点击下载。此文件不能直接读档。');
+                }finally{if(token===generation&&!disposed){busy=false;controller=null;render();}}
+            });
+            element('p','仅另存准备时的 IDB 存档和详情，保留数组附加属性及引用关系。独立 JSON 供留存，暂不支持导入。',panel);
+        }
         allNative = button('备份全部正常存档', panel, 'ab2-backup-all-native', () => { void prepare(false, true); });
         element('p', '此入口收集' + backupContentDescription('native-bodies') + '。完成后仍需点击下载；按项选择仍使用上方“备份”。', panel);
         more = button('更多隐式备份', panel, 'ab2-backup-more', () => { void refreshSources(true); });
@@ -423,7 +451,7 @@ function installBackupUI(host, api) {
         if (typeof installAutoBackupShell === 'function') {
             shell = installAutoBackupShell(host, api, {
                 refreshQuiet: () => refreshSources(false, true),
-                isBusy: () => busy || !!prepared || !!retryRequest,
+                isBusy: () => busy || !!recordCopy || !!prepared || !!retryRequest,
                 openLibraryInline: container => manager?.openInline?.(container),
                 closeLibraryInline: () => manager?.closeInline?.(),
                 ensureLoadedParams: () => loadedSlotsUI?.ensureParameters?.(),

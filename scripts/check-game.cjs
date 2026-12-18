@@ -1486,9 +1486,30 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             save();
         }
         if(process.argv.includes('--mod-slots')&&profile!=='rewind-only'){
+            const dir=path.resolve(folder,'idb-copy');fs.mkdirSync(dir);
+            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
             const probe=require('../tests/browser-mod-slots.cjs');
             report.modSlots=await observedProbe(client,'('+probe.toString()+')()',report,'modSlots',300);
             if(report.modSlots.status!=='passed')throw Error('Mod slot compatibility failed');
+            const file=fs.readdirSync(dir).find(v=>/^AutoBackup-IDB-[a-f0-9]{16}\.json$/.test(v));
+            if(!file)throw Error('Missing IDB record download');
+            const disk=JSON.parse(fs.readFileSync(path.join(dir,file),'utf8'));
+            if(disk.format!=='ab2-idb-copy-v1'||digest(Buffer.from(disk.payload))!==disk.sha256||
+                Buffer.byteLength(disk.payload)!==disk.byteCount)throw Error('IDB record digest mismatch');
+            const [format,,ids,[root,nodes]]=JSON.parse(disk.payload);
+            if(format!=='ab2-idb-records-v1'||ids.join(',')!=='1,2,4'||nodes[root[1]][1]!==3)throw Error('IDB records missing');
+            const field=(ref,key)=>nodes[ref[1]].at(-1).find(([k])=>k===String(key))?.[1];
+            for(let i=0;i<ids.length;i++){
+                const pair=field(root,i),save=field(pair,0),details=field(pair,1);
+                if(field(save,'slot')!==ids[i]||field(details,'slot')!==ids[i])throw Error('IDB slot binding');
+                const vars=field(field(field(field(save,'data'),'delta'),0),'variables');
+                const arr=field(field(field(field(vars,'outfit'),3),'colors'),'under_uppercustom');
+                if((field(arr,1)===undefined)!==(i!==1)||(field(arr,'custom')==='extension')!==(i!==0))
+                    throw Error('IDB array loss');
+                const mod=field(vars,'ab2ModProbe');
+                if(i>0&&field(mod,'a')[1]!==field(mod,'b')[1])throw Error('Lost alias');
+            }
+            report.modSlots.recordDownload={file,sha256:disk.sha256,byteCount:disk.byteCount};
             save();
         }
         if(process.argv.includes('--installation-check')){

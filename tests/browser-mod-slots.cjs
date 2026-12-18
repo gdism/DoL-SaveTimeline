@@ -51,6 +51,11 @@ module.exports=async function modSlots(){
  by('backup-refresh').click();
  await wait(()=>ids.every(id=>row(id)&&!row(id).disabled),'selection');
  for(const id of ids)if(!row(id).checked)row(id).click();
+ stage('idb-record-copy');
+ const copy=by('idb-copy');
+ if(!copy||copy.disabled)throw Error('No IDB copy action');
+ copy.click();await wait(()=>!copy.disabled&&copy.textContent.includes('下载'),'raw copy');
+ copy.click();
  stage('custom-export');
  const create=URL.createObjectURL;let blob;
  try{
