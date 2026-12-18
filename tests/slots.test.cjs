@@ -330,3 +330,30 @@ test('structural holes, reserved array keys and accessors are still refused',asy
  for(const k of ['reserved','accessor','frame'])assert.equal(r[k].code,'CODEC_UNSUPPORTED_TYPE');
  assert.equal(r.touched,false);
 });
+
+test('IDB aliases expand by value, bind topology, and preserve the strict internal codec',async()=>{
+ const r=await run(setup(),async function(){
+  const vars=base.state.history[0].variables;
+  vars.one=vars.two={n:5};
+  let strict;try{dataTools.nativeData(vars);}catch(e){strict=e.code;}
+  const saved=await reader.read(ref);
+  const decoded=codec.decode(saved.value.text,Config.saves.id,Story.domId).value.nativeEnvelope.state.history[0].variables;
+  vars.two={n:5};const changed=await reader.read(ref,saved.value.revision);
+  vars.one.self=vars.one;const cycle=await reader.read(ref);
+  return {saved,strict,changed,cycle,equal:decoded.one.n===decoded.two.n,detached:decoded.one!==decoded.two,calls};
+ });
+ assert.equal(r.strict,'CODEC_UNSUPPORTED_TYPE');
+ assert.ok(r.equal&&r.detached);assert.equal(r.changed.code,'SOURCE_CHANGED');
+ assert.equal(r.saved.warnings[0].code,'NATIVE_ALIAS_PROJECTED');
+ assert.match(r.cycle.details.path,/one.self/);assert.match(r.cycle.details.reason,/cyclic/);
+ assert.equal(r.calls.writes+r.calls.loads,0);
+});
+test('slot aliases cannot expand a small graph into an unbounded save',async()=>{
+ const r=await run(setup(),async function(){
+  let node={big:'a'.repeat(65536)};
+  for(let i=0;i<20;i++)node=[node,node];
+  base.state.history[0].variables.tree=node;
+  return reader.read(ref);
+ });
+ assert.match(r.details.reason,/expansion limit/);
+});

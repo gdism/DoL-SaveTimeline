@@ -14,7 +14,27 @@ function createDataTools(json, methods) {
     function nativeData(value) {
         const seen = new WeakMap();
         let projectedHoles = 0;
+        const aliases = methods?.slotAliases;
+        const active = aliases && new WeakSet();
+        let ordinal=0, expanded=0, revisiting=0;
         function visit(v, path, depth) {
+            if (!aliases) return encodeValue(v,path,depth);
+            if (revisiting) {
+                expanded += 1 + path.length + (typeof v === 'string' ? v.length : 0);
+                if (expanded > 32*1024*1024) reject(path,'shared slot expansion limit');
+            }
+            if (!v || typeof v !== 'object') return encodeValue(v,path,depth);
+            if (active.has(v)) reject(path,'cyclic reference');
+            const id=ordinal++, repeated=seen.has(v);
+            if (repeated) {
+                if (!revisiting) aliases.push({id,first:seen.get(v),path});
+                revisiting++;
+            } else seen.set(v,id);
+            active.add(v);
+            try { return encodeValue(v,path,depth); }
+            finally { active.delete(v); if(repeated)revisiting--; }
+        }
+        function encodeValue(v, path, depth) {
             if (depth > maxDepth) reject(path, 'maximum nesting exceeded');
             if (v === null || typeof v === 'boolean') return v;
             if (typeof v === 'undefined') return ['(revive:eval)', 'undefined'];
@@ -34,8 +54,10 @@ function createDataTools(json, methods) {
                 seen.set(v,path);return ['(revive:eval)',expression];
             }
             if (typeof v !== 'object') reject(path, 'unsupported ' + typeof v);
-            if (seen.has(v)) reject(path, 'cyclic/shared reference; first seen at ' + seen.get(v));
-            seen.set(v, path);
+            if (!aliases) {
+                if (seen.has(v)) reject(path, 'cyclic/shared reference; first seen at ' + seen.get(v));
+                seen.set(v, path);
+            }
             if (Object.getOwnPropertySymbols(v).length) reject(path, 'symbol properties');
             const descriptors=Object.getOwnPropertyDescriptors(v),ownNames=Object.keys(descriptors),keys=[];
             for (const key of ownNames) {
