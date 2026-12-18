@@ -129,3 +129,21 @@ test('manual ordinary current uses native marshal and reports array loss without
  assert.equal(r.extra,'blue');assert.equal(JSON.stringify(r.vars.colors),'[1,null,3]');
  assert.equal(r.vars.mod[1],'unchanged');assert.equal(e.effects.onSave+e.effects.onLoad,0);
 });
+
+test('ordinary inspection ignores array methods controlled by a mod',()=>{
+ const r=run(setup(),function(){
+  let ran=0;
+  for(const a of [['(revive:unknown)','x'],[1,2]]){
+   Object.defineProperty(a,'map',{value(){ran++;return ['changed'];}});
+   State.variables.mod=a;
+   const ordinary=createCurrentCapture(host,codec,true);
+   const selected=ordinary.inspect();
+   if(!selected.ok)return selected;
+   a[1]='new';
+   const stale=ordinary.capture({historyDepth:'all',token:selected.value.token});
+   if(stale.code!=='SOURCE_CHANGED')return stale;
+  }
+  return {ran};
+ });
+ assert.equal(r.ran,0);
+});

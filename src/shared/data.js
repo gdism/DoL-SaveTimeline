@@ -117,17 +117,16 @@ function createDataTools(json, methods) {
                     if(v.length>1000000)reject(path,'internal array length limit');
                     return ['(revive:ab2-array-props)',{length:v.length,entries:keys.map(key=>{checkKey(key,path+'.'+key);return [key,visit(v[key],path+'.'+key,depth+1)];})}];
                 }
-                if (typeof v[0] === 'string' && v[0].startsWith('(revive:')) {
-                    if (methods?.slotMarkers) {
-                        // This marker already exists in the source. Preserve it as inert
-                        // data regardless of its name, arity or our ability to decode it.
-                        methods.slotMarkers.push({path,kind:'array',length:v.length});
-                        return v.map((item,i)=>visit(item,path+'['+i+']',depth+1));
-                    }
-                    if(!methods?.literalArrays)reject(path,'literal revival marker array');
-                    return ['(revive:ab2-literal-array)',v.map((item,i)=>visit(item,path+'['+i+']',depth+1))];
+                const first=descriptors[0]?.value;
+                const marker=typeof first==='string'&&first.startsWith('(revive:');
+                if(marker){
+                    if(methods?.slotMarkers)methods.slotMarkers.push({path,kind:'array',length:v.length});
+                    else if(!methods?.literalArrays)reject(path,'literal revival marker array');
                 }
-                return v.map((item, i) => visit(item, path + '[' + i + ']', depth + 1));
+                // Avoid instance methods, inherited indices and Symbol.species.
+                const items=new Array(v.length);
+                for(let i=0;i<v.length;i++)items[i]=visit(descriptors[i].value,path+'['+i+']',depth+1);
+                return marker&&!methods?.slotMarkers?['(revive:ab2-literal-array)',items]:items;
             }
             const proto = Object.getPrototypeOf(v);
             const gameType=proto!==Object.prototype&&proto!==null?methods?.encodePrototype?.(proto):null;
