@@ -1,7 +1,4 @@
-if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Backup') ||
-        Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Rewind')) {
-    throw new Error('AutoBackup2 module already exists');
-}
+checkAutoBackupInstallation(window, 'combined');
 const backupHost = resolveGameHost();
 const backupServices=createBackupServices(backupHost,'combined');
 backupServices.publishHistoricalProvider();

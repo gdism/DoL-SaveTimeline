@@ -1,6 +1,4 @@
-if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Rewind')) {
-    throw new Error('AutoBackup2Rewind already exists');
-}
+checkAutoBackupInstallation(window, 'rewind-only');
 const rewindHost=resolveGameHost();
 window.AutoBackup2Rewind = createRewindModule(createGameAdapter(rewindHost),rewindHost,{historicalBackups:createHistoricalBackupBridge(rewindHost).client});
 

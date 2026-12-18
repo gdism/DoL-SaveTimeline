@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const common = ['src/shared/result.js', 'src/adapters/game/target.js', 'src/shared/data.js', 'src/adapters/game/known-methods.js','src/rewind/moment-codec.js','src/shared/session-snapshot.js','src/shared/operation-coordinator.js','src/shared/bytes.js','src/shared/history-parameters.js','src/shared/historical-settings.js','src/shared/timeline-read-budgets.js','src/rewind/moment-delta.js','src/rewind/replay-context.js','src/rewind/timeline-schema.js','src/rewind/timeline-repository.js','src/rewind/frozen-timeline.js','src/rewind/timeline-compression.js','src/rewind/normal-chain-binding.js','src/rewind/timeline-attachment.js','src/shared/portable-timeline.js','src/shared/live-timeline.js','src/shared/runtime-configuration.js','src/shared/runtime-configuration-application.js','src/shared/runtime-automatic-application.js','src/shared/runtime-configuration-activation.js','src/shared/runtime-configuration-startup.js','src/shared/persistent-runtime-configuration.js','src/shared/runtime-configuration-storage.js','src/rewind/runtime-log-store.js','src/rewind/runtime-diagnostics.js','src/shared/zip-store.js','src/shared/recovery-store.js','src/shared/recovery-repository.js','src/shared/recovery-service.js', 'src/shared/bounded-lz.js', 'src/shared/host.js','src/shared/historical-backup-bridge.js','src/shared/rewind-export-bridge.js','src/shared/runtime-configuration-bridge.js','src/shared/live-timeline-bridge.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js', 'src/adapters/game/slots.js'];
+const common = ['src/shared/installation.js', 'src/shared/result.js', 'src/adapters/game/target.js', 'src/shared/data.js', 'src/adapters/game/known-methods.js','src/rewind/moment-codec.js','src/shared/session-snapshot.js','src/shared/operation-coordinator.js','src/shared/bytes.js','src/shared/history-parameters.js','src/shared/historical-settings.js','src/shared/timeline-read-budgets.js','src/rewind/moment-delta.js','src/rewind/replay-context.js','src/rewind/timeline-schema.js','src/rewind/timeline-repository.js','src/rewind/frozen-timeline.js','src/rewind/timeline-compression.js','src/rewind/normal-chain-binding.js','src/rewind/timeline-attachment.js','src/shared/portable-timeline.js','src/shared/live-timeline.js','src/shared/runtime-configuration.js','src/shared/runtime-configuration-application.js','src/shared/runtime-automatic-application.js','src/shared/runtime-configuration-activation.js','src/shared/runtime-configuration-startup.js','src/shared/persistent-runtime-configuration.js','src/shared/runtime-configuration-storage.js','src/rewind/runtime-log-store.js','src/rewind/runtime-diagnostics.js','src/shared/zip-store.js','src/shared/recovery-store.js','src/shared/recovery-repository.js','src/shared/recovery-service.js', 'src/shared/bounded-lz.js', 'src/shared/host.js','src/shared/historical-backup-bridge.js','src/shared/rewind-export-bridge.js','src/shared/runtime-configuration-bridge.js','src/shared/live-timeline-bridge.js', 'src/adapters/game/native-save.js', 'src/adapters/game/capabilities.js', 'src/adapters/game/slots.js'];
 function start(names, profile, withEngine = true) {
     const effects = [];
     const forbid = (name) => () => { effects.push(name); throw new Error(name); };
@@ -71,3 +71,50 @@ for (const [profile, names] of [
 }
 
 for(const [profile,names] of [['rewind-only',['rewind']],['combined',['backup','rewind']]])test(profile+' default historical configuration waits for engine without touching storage or timers',()=>{const {context,effects}=start(names,profile),api=context.AutoBackup2Rewind,gate=api.inspectAutomaticHistoricalExtraction();assert.equal(gate.value.enabled,true);assert.equal(gate.value.phase,'waiting-engine');assert.equal(gate.value.missingParameters.length,0);assert.equal(gate.value.parameterSource,'confirmed-defaults');assert.equal(gate.value.parameters.budget.reuse.reconstructionBudget.maxMs,120000);assert.equal(gate.value.hasExplicitParameters,false);assert.equal(api.inspectHistoricalPacing().value.delayMs,100);assert.deepEqual(effects,[]);api.dispose();assert.equal(api.inspectAutomaticHistoricalExtraction().code,'MODULE_DISPOSED');});
+
+function installPage(context){
+    const nodes=new Map();
+    const element=()=>({style:{},setAttribute(){},addEventListener(k,f){this[k]=f;},
+        appendChild(v){this.last=v;if(v.id)nodes.set(v.id,v);},remove(){nodes.delete(this.id);}});
+    context.document={body:element(),getElementById:id=>nodes.get(id),createElement:element};
+    return nodes;
+}
+function installAgain(context,code){
+    vm.runInContext('(function(){ "use strict"; '+code+'\n})()',context);
+}
+test('v1 global and loader lists warn without changing the old object or starting duplicate v2',()=>{
+    const {code}=start(['backup'],'backup-only');
+    for(const mode of ['global','list']){
+        const context=vm.createContext({});
+        vm.runInContext('window=globalThis',context);
+        const nodes=installPage(context),old=Object.freeze({v:1});
+        if(mode==='global')context.DolAutoBackup=old;
+        else context.modUtils={getModListNameNoAlias:()=>['DolAutoBackup']};
+        installAgain(context,code);
+        if(mode==='global')assert.equal(context.DolAutoBackup,old);
+        const api=context.AutoBackup2Backup,warning=nodes.get('ab2-legacy-conflict');
+        assert.ok(api);assert.match(warning.textContent,/DolAutoBackup/);
+        assert.throws(()=>installAgain(context,code),/备份模块已加载/);
+        assert.equal(context.AutoBackup2Backup,api);
+        assert.ok(nodes.get('ab2-conflict-backup-only'));
+        warning.last.click();assert.equal(nodes.has('ab2-legacy-conflict'),false);
+    }
+});
+test('split modules can coexist in either order, combined conflicts in either order',()=>{
+    const backup=start(['backup'],'backup-only').code,rewind=start(['rewind'],'rewind-only').code;
+    const both=start(['backup','rewind'],'combined').code;
+    for(const [one,two] of [[backup,rewind],[rewind,backup]]){
+        const c=vm.createContext({});vm.runInContext('window=globalThis',c);
+        const nodes=installPage(c);
+        installAgain(c,one);
+        assert.throws(()=>installAgain(c,both),/模块已加载/);
+        assert.equal(!!c.AutoBackup2Backup,one===backup);
+        assert.equal(!!c.AutoBackup2Rewind,one===rewind);
+        installAgain(c,two);
+        assert.ok(c.AutoBackup2Backup&&c.AutoBackup2Rewind);
+        assert.equal(nodes.size,2);
+        const installed=start(['backup','rewind'],'combined').context;
+        installPage(installed);
+        assert.throws(()=>installAgain(installed,one),/模块已加载/);
+    }
+});

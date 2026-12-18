@@ -1456,6 +1456,12 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
                 client,waitFor,digest,combined:{...packages[0],sha:digest(expectedSource)},standalone});
             save();
         }
+        if(process.argv.includes('--installation-check')){
+            report.stage='installation-check';save();
+            const extra=fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip'));
+            report.installationCheck=await require('../tests/browser-installation.cjs')(client,profile,extra,waitFor);
+            save();
+        }
         report.status='passed';
         console.log(profile+': packaged source and independent startup passed');
     } catch(error) {

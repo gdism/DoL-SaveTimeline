@@ -1,6 +1,4 @@
-if (Object.prototype.hasOwnProperty.call(window, 'AutoBackup2Backup')) {
-    throw new Error('AutoBackup2Backup already exists');
-}
+checkAutoBackupInstallation(window, 'backup-only');
 const backupHost = resolveGameHost();
 const backupServices=createBackupServices(backupHost,'backup-only');
 backupServices.publishHistoricalProvider();
