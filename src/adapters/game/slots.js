@@ -1,3 +1,12 @@
+// This token describes the listing only. Never publish it as a content revision.
+function slotListingToken(data,id,details,missing) {
+    const scalar=key=>{
+        const v=details&&Object.getOwnPropertyDescriptor(details,key)?.value;
+        return ['string','number','boolean'].includes(typeof v)?v:null;
+    };
+    return data.stringify([id,missing||null,scalar('id'),scalar('date'),scalar('title'),scalar('idx')]);
+}
+
 function createSlotReader(host) {
     // Only native-compatible audited methods; internal ab2 prototype/array wrappers stay disabled.
     const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
@@ -130,14 +139,6 @@ function createSlotReader(host) {
     function asFailure(e, phase, slotRef) {
         return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null, ...(e.cause ? {cause:{...sourceFailureDetails({details:{cause:e.cause}}), slotRef:slotRef || null}} : {})});
     }
-    // This token describes the listing only. Never publish it as a content revision.
-    function observation(id,details) {
-        const scalar=key=>{
-            const v=details&&Object.getOwnPropertyDescriptor(details,key)?.value;
-            return ['string','number','boolean'].includes(typeof v)?v:null;
-        };
-        return data.stringify([id,scalar('id'),scalar('date'),scalar('title'),scalar('idx')]);
-    }
     async function listChoices(readKeys){
         const legacy=await enumerate(['legacy'],true);
         if(!legacy.ok)return legacy;
@@ -154,7 +155,7 @@ function createSlotReader(host) {
                 ids.add(id);
                 const info=Object.getOwnPropertyDescriptor(row,'data')?.value;
                 return {slotRef,status:'observed',metadataOnly:true,nativeBodyVerified:false,
-                    revision:observation(slotRef.id,info)};
+                    revision:slotListingToken(data,slotRef.id,info)};
             });
             let keysChecked=false;
             if(readKeys){
@@ -164,9 +165,15 @@ function createSlotReader(host) {
                         const positions=new Set(keys);
                         const extras=keys.filter(id=>!ids.has(id)).map(id=>({
                             slotRef:ref('idb',id),status:'observed',metadataOnly:true,nativeBodyVerified:false,
-                            missing:'详情',revision:observation(String(id),null)
+                            missing:'详情',revision:slotListingToken(data,String(id),null,'详情')
                         }));
-                        for(const row of rows)if(!positions.has(Number(row.slotRef.id)))row.missing='正文';
+                        rows.forEach((row,i)=>{
+                            if(!positions.has(Number(row.slotRef.id))){
+                                row.missing='正文';
+                                const info=Object.getOwnPropertyDescriptor(details[i],'data')?.value;
+                                row.revision=slotListingToken(data,row.slotRef.id,info,row.missing);
+                            }
+                        });
                         rows.push(...extras);
                         keysChecked=true;
                     }
@@ -182,7 +189,7 @@ function createSlotReader(host) {
             slotRef = checkRef(slotRef);
             const namespace = host.Config?.saves?.id, domId = host.Story?.domId;
             const source=await readSource(slotRef);
-            if(listed!==undefined&&(slotRef.backend!=='idb'||listed!==observation(slotRef.id,source?.envelope)))
+            if(listed!==undefined&&(slotRef.backend!=='idb'||listed!==slotListingToken(data,slotRef.id,source?.envelope)))
                 error('SOURCE_CHANGED','Slot metadata changed since listing');
             const observed = await snapshot(source);
             const first = revisionOnly ? {slotRef, status:observed.status, revision:observed.revision} : await normalize(slotRef, observed);

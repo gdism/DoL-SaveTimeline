@@ -65,13 +65,15 @@ async function readBackupSlotKeys(host){
     }finally{db.close();}
 }
 
-async function prepareIDBRecordCopy(host,ids,signal){
+async function prepareIDBRecordCopy(host,ids,signal,listed){
     const data=createDataTools(host.JSON),bytes=createByteTools(host);
     const check=()=>{if(signal?.aborted)throw Error('已取消');};
     try{
         check();
         if(!Array.isArray(ids)||!ids.length||ids.length>10000||ids.some(id=>!Number.isSafeInteger(id)||id<0||id>=10000)||
             new Set(ids).size!==ids.length)throw Error('请选择有效的 IDB 槽位');
+        const expected=listed===undefined?null:listed.slice();
+        if(expected&&expected.length!==ids.length)throw Error('列表不匹配，请刷新');
         const selected=ids.slice(),name=host.idb?.dbName;
         if(typeof name!=='string'||!name)throw Error('无法确定游戏存档库');
         const db=await openExistingSlotDatabase(host,name);
@@ -91,7 +93,10 @@ async function prepareIDBRecordCopy(host,ids,signal){
                 for(const row of [save,detail]){
                     if(row!==undefined&&row?.slot!==id)throw Error('槽位编号不匹配，请刷新');
                 }
-                if(save===undefined||detail===undefined)missing.push({id,part:save===undefined?'正文':'详情'});
+                const part=save===undefined?'正文':detail===undefined?'详情':null;
+                if(expected&&expected[i]!==slotListingToken(data,String(id),detail?.data,part))
+                    throw Error('槽位 '+id+' 的列表信息已变化，请刷新后重新选择');
+                if(part)missing.push({id,part});
             });
             const payload=data.stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
             const content=bytes.bytes(payload);

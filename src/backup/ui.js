@@ -387,10 +387,11 @@ function installBackupUI(host, api) {
                     finally{host.setTimeout(()=>host.URL.revokeObjectURL(url),4000);}
                     return;
                 }
-                const ids=model.snapshot().filter(v=>v.slotRef?.backend==='idb').map(v=>Number(v.slotRef.id));
+                const chosen=model.snapshot().filter(v=>v.slotRef?.backend==='idb');
+                const ids=chosen.map(v=>Number(v.slotRef.id));
                 invalidate();busy=true;const token=++generation;controller=new host.AbortController();render();
                 try{
-                    const result=await api.prepareIDBRecordCopy(ids,controller.signal);
+                    const result=await api.prepareIDBRecordCopy(ids,controller.signal,chosen.map(v=>v.revision));
                     if(disposed||token!==generation||controller.signal.aborted)return;
                     if(!result.ok){say(describe(result));return;}
                     recordCopy=result.value;

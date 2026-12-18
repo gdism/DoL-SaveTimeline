@@ -15,7 +15,7 @@ test('graph checks budgets and descriptors without invoking user code',()=>{
  assert.throws(()=>vm.runInNewContext(code+';encodeIDBRecordGraph({constructor:1})'),/不安全/);
 });
 
-const shared=['data','bytes'].map(f=>fs.readFileSync('src/shared/'+f+'.js','utf8')).join('\n');
+const shared=fs.readFileSync('src/adapters/game/slots.js','utf8')+'\n'+['data','bytes'].map(f=>fs.readFileSync('src/shared/'+f+'.js','utf8')).join('\n');
 async function copy(ids,setup=''){
  return vm.runInNewContext(shared+code+`
  const ok=value=>({ok:true,value}),failure=(code,phase,details)=>({ok:false,code,details});
@@ -29,7 +29,7 @@ async function copy(ids,setup=''){
   const q={result:db};queueMicrotask(()=>q.onsuccess());return q;
  }}};
  ${setup}
- prepareIDBRecordCopy(host,ids)`,{ids,Blob,TextEncoder,queueMicrotask});
+ prepareIDBRecordCopy(host,ids,null,globalThis.listed)`,{ids,Blob,TextEncoder,queueMicrotask});
 }
 test('one-sided rows are preserved explicitly and absent slots fail',async()=>{
  const result=await copy([1,2,4]);
@@ -39,4 +39,13 @@ test('one-sided rows are preserved explicitly and absent slots fail',async()=>{
  assert.equal((file.payload.match(/"undefined"/g)||[]).length,2);
  assert.equal((await copy([2])).value.missing.length,0);
  assert.equal((await copy([3])).ok,false);
+});
+
+test('copy rejects changed listing metadata and newly missing bodies',async()=>{
+ const token="globalThis.listed=[slotListingToken(JSON,'2',{})];";
+ assert.equal((await copy([2],token)).ok,true);
+ for(const setup of [token+'rows.saves=[];', "globalThis.listed=[slotListingToken(JSON,'2',{date:42})];"]){
+  const r=await copy([2],setup);
+  assert.equal(r.ok,false);assert.match(r.details.reason,/已变化/);
+ }
 });
