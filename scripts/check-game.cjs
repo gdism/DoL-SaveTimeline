@@ -1165,7 +1165,7 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
         }
         const physicalCloneSourceArg=process.argv.find(v=>v.startsWith('--physical-clone-source='));if(physicalCloneSourceArg&&profile==='combined'){const source=readPhysicalCloneSource(physicalCloneSourceArg.slice('--physical-clone-source='.length),report.browserProfile.path);report.physicalCloneInput=source.meta;const input=await feedPhysicalCloneSource(client,source,process.argv.includes('--cold-physical-clone')),ui=process.argv.includes('--physical-clone-ui'),key=ui?'physicalCloneUI':'physicalClone',exercise=require(ui?'../tests/browser-clone-physical-ui.cjs':'../tests/browser-clone-physical.cjs');if(process.argv.includes('--title-first'))input.titleFirst=true;
             report[key]=await observedProbe(client,'('+exercise.toString()+')('+JSON.stringify(input)+')',report,key,900);if(report[key].status!=='passed')throw Error('Protected physical clone failed');save();if(process.argv.includes('--clone-imported-history')){const historyInput=await feedPhysicalCloneSource(client,source),history=require('../tests/browser-clone-imported-history.cjs');report.importedHistory=await observedProbe(client,'('+history.toString()+')('+JSON.stringify(historyInput)+')',report,'importedHistory',300);if(report.importedHistory.status!=='passed')throw Error('Imported persistent history recovery failed');save();}}
-        if(process.argv.includes('--full-export-ui')&&profile==='combined'){
+        async function exportPlayerArchive(cold=false){
             report.stage='player-full-export';const probe=require('../tests/browser-clone-full-export-ui.cjs'),downloadFolder=path.join(folder,'downloads-player-full');fs.mkdirSync(downloadFolder);const downloadStart=downloadEvents.length;await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadFolder,eventsEnabled:true});
             const q=report.playerFullExport=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(report.currentSessionInput)+')',report,'playerFullExport',300,async()=>{const point=await client.evaluate('(()=>{if(!window.__ab2PlayerExportClick)return null;delete window.__ab2PlayerExportClick;const b=document.getElementById("ab2-full-export-download");b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');if(point)await client.send('Runtime.evaluate',{expression:'document.getElementById("ab2-full-export-download").click()',userGesture:true,returnByValue:true});});
             if(q.status!=='passed')throw Error('Player full export failed');let begun;
@@ -1176,8 +1176,19 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             for(const entry of m.entries)if(digest(Buffer.from(await zip.file(entry.path).async('uint8array')))!==entry.sha256)throw Error('Player export entry hash differs');
             if(m.packageVersion!==13||!m.storedAttachmentSnapshot||m.confirmedCollection?.collection?.format!=='ab2-confirmed-content-collection-v5'||m.completion!=='complete'||!m.currentSession||!m.persistentRuntimeConfigurations||!m.loadedLibrary)throw Error('Player full export misses confirmed scopes');
             const loaded=JSON.parse(await zip.file(m.loadedLibrary.path).async('string'));for(const a of loaded.archives)if(digest(Buffer.from(a.base64,'base64'))!==a.archiveSha256)throw Error('Player nested original archive differs');
+            if(cold){
+                const retained=report.postCloneSlotsCold.retained,deleted=report.postCloneSlotsCold.deleted;
+                for(const row of [retained,deleted]){
+                    if(!row||!loaded.slots?.some(v=>v.slotId===row.slotId&&v.status===row.status&&v.recordSha256===row.recordSha256))
+                        throw Error('Exported independent slot differs from cold provider');
+                }
+                if(!loaded.archives.some(v=>v.archiveSha256===report.physicalCloneInput.sourceSha256))
+                    throw Error('Cold export lost the incoming archive');
+                q.coldSlotProof={retained,deleted,source:report.physicalCloneInput.sourceSha256};
+            }
             q.independentCRCAllEntriesAndInnerArchivesVerified=true;q.packageVersion=m.packageVersion;q.normalSaveCount=m.entries.filter(e=>['current-save','slot-save','implicit-save'].includes(e.kind)).length;q.originalNormalRecords=m.implicitRecords?.entries.length||0;q.physicalRows=m.storedAttachmentSnapshot.sidecarRows;q.physicalCounts=m.confirmedCollection.collection.physicalAttachments.counts;if(report.physicalCloneUI){q.artifact='combined/downloads-player-full/'+q.filename;}else{fs.writeFileSync(path.join(folder,'player-full-container.zip'),disk,{flag:'wx'});q.artifact='combined/player-full-container.zip';}save();
         }
+        if(process.argv.includes('--full-export-ui')&&profile==='combined')await exportPlayerArchive();
         if(process.argv.includes('--full-physical-collection')&&profile==='combined'){const exercise=require('../tests/browser-full-physical-collection.cjs');report.fullPhysicalCollection=await observedProbe(client,'('+exercise.toString()+')('+JSON.stringify({longHistory:process.argv.includes('--long-physical-source')})+')',report,'fullPhysicalCollection',900);const p=report.fullPhysicalCollection;if(p.status!=='passed')throw Error('Full physical collection failed');if(!Number.isSafeInteger(p.sourceBase64Chars)||p.sourceBase64Chars<1||p.sourceBase64Chars>180000000)throw Error('Bounded full physical wire length required');const chunks=[];for(let at=0;at<p.sourceBase64Chars;at+=120000)chunks.push(await client.evaluate('window.__ab2FullPhysicalPrivate.slice('+at+','+(at+120000)+')'));const disk=Buffer.from(chunks.join(''),'base64');if(digest(disk)!==p.sourceSha256)throw Error('Full physical source identity differs');const Parser=require('../tests/jszip-fixture.cjs'),zip=await Parser.loadAsync(disk,{checkCRC32:true}),m=JSON.parse(await zip.file('manifest.json').async('string'));for(const e of m.entries){const bytes=await zip.file(e.path).async('nodebuffer');if(bytes.length!==e.bytes||digest(bytes)!==e.sha256)throw Error('Independent full physical entry differs');}fs.writeFileSync(path.join(folder,'physical-full-content.zip'),disk,{flag:'wx'});await client.evaluate('delete window.__ab2FullPhysicalPrivate');p.independentCRCAndAllEntryHashes=true;p.artifact={path:profile+'/physical-full-content.zip',bytes:disk.length,sha256:digest(disk)};save();}
         if(process.argv.includes('--limited-host')&&profile==='backup-only'){
             const probe=require('../tests/browser-limited-host.cjs');
@@ -1232,7 +1243,7 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             if(report.physicalCloneUI?.status!=='passed')throw Error('Completed player import required');
             const probe=require('../tests/browser-loaded-slots-ui.cjs');
             const key=previous?'postCloneSlotsCold':'postCloneSlots';
-            report[key]=await observedProbe(client,'('+probe.toString()+')(null,'+JSON.stringify(previous)+')',report,key,600);
+            report[key]=await observedProbe(client,'('+probe.toString()+')(null,'+JSON.stringify(previous)+','+JSON.stringify(process.argv.includes('--export-after-cold'))+')',report,key,600);
             if(report[key].status!=='passed')throw Error('Player independent slots failed');
             save();
         }
@@ -1271,6 +1282,7 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
                 report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
                 if(partialCold){await runPartial('cold');}else if(coldPlayerSlots){
                     await checkPlayerSlots(report.postCloneSlots);
+                    if(process.argv.includes('--export-after-cold'))await exportPlayerArchive(true);
                     if(process.argv.includes('--verify-session-undo')){
                         const probe=require('../tests/browser-clone-undo.cjs');
                         report.sessionUndo=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(report.physicalCloneUI.operationId)+')',report,'sessionUndo',180);
