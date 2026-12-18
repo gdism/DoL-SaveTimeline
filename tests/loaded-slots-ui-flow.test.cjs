@@ -49,3 +49,17 @@ test('first page summary selects active frame without reviving unknown markers o
  assert.equal(r.invalid,null);assert.equal(r.missing.days,null);assert.equal(r.missing.time,null);
  assert.equal(r.ran+e.effects.onLoad+e.effects.onSave,0);
 });
+
+test('preview cancellation fences late reads and stops the rest of the page',async()=>{
+ const c=new AbortController(),ctx=vm.createContext({signal:c.signal,stop:()=>c.abort()});
+ vm.runInContext(fs.readFileSync('src/backup/loaded-slots-ui.js','utf8'),ctx);
+ const r=await vm.runInContext(`(async()=>{
+  let reads=0,shown=0;
+  const row={slotId:'one',recordSha256:'known'},item={row,show:()=>shown++};
+  loadedSlotSummary=()=>({title:'x'});
+  await populateLoadedSummaries({setTimeout:f=>f()},{readLoadedSlot:async()=>{reads++;stop();return {ok:true,value:row};}},
+   {budgets:{}},[item,item],signal);
+  return {reads,shown};
+ })()`,ctx);
+ assert.equal(r.reads,1);assert.equal(r.shown,0);
+});

@@ -38,6 +38,23 @@ function createLoadedSlotRestoreFlow(host,api,notify){
  function cancel(){if(phase==='applying'){controller?.abort();return ok({cancelRequested:true,inFlight:true});}if(blocked)return ok({cancelled:false,resultRetained:true});revision++;controller?.abort();controller=null;release(operationId);operationId=null;phase='idle';selected=null;changed();return ok({cancelled:true});}
  return {inspect,select,prepare,apply,cancel,dispose(){if(disposed)return;cancel();disposed=true;}};
 }
+async function populateLoadedSummaries(host,api,config,entries,signal){
+ for(const {row,show} of entries){
+  if(signal.aborted)return;
+  try{
+   const result=await api.readLoadedSlot({slotId:row.slotId,recordSha256:row.recordSha256},
+    config.budgets.workingSlotBudget,config.budgets,{signal,loadedArchiveBudget:config.nested});
+   if(signal.aborted)return;
+   if(result.ok&&result.value.recordSha256===row.recordSha256){
+    const info=loadedSlotSummary(host,result.value.text);
+    if(info)show(info);
+   }
+  }catch{ /* A preview is optional. Keep the original row and its controls. */ }
+  if(signal.aborted)return;
+  await new Promise(resolve=>host.setTimeout(resolve,100));
+ }
+}
+
 // Only repeat metadata reads. No mutation or restore callback enters this loop.
 async function readLoadedSlotPage(host, api, budgets, after, options, onBusy, delayMs=100){
  const {signal}=options;
@@ -75,7 +92,9 @@ function installLoadedSlotsUI(host,api,fallback){
  const flow=createLoadedSlotRestoreFlow(host,api,()=>render());
  function mount(){if(disposed)return;const native=doc.getElementById('menu-item-saves');if(native?.parentNode)native.insertAdjacentElement('afterend',menu);else fallback?.appendChild(menu);}
  function render(){if(disposed)return;const s=flow.inspect();panel.dataset.phase=busy?'working':s.phase;panel.dataset.blocked=String(!!s.blocked);toggle.disabled=false;refresh.disabled=busy||s.phase==='applying'||!!s.blocked;create.disabled=busy||!config||!allowed()||!!s.blocked||s.phase==='applying';more.disabled=busy||!config||!hasMore||!!s.blocked||s.phase==='applying';prev.disabled=busy||page===0;next.disabled=busy||(page+1)*10>=metadata.size;commit.disabled=busy||!ack.checked||(!pendingAction&&!s.canApply)||!!s.blocked;confirmBox.hidden=!pendingAction&&!['preparing','ready','applying'].includes(s.phase);if(s.result)message.textContent=describe(s.result)+(s.result.ok&&s.phase==='done'?'；实际应用及回执已核验。':s.blocked?'；保留保护材料和操作编号 '+s.operationId+'，等待人工处理。':'');}
- function clear(){pendingAction=null;ack.checked=false;flow.cancel();render();}
+ let previews;
+ function stopPreviews(){previews?.abort();previews=null;}
+ function clear(){stopPreviews();pendingAction=null;ack.checked=false;flow.cancel();render();}
  function configure(){const r=parameters.read();if(!r.ok)throw Object.assign(Error(describe(r)),{code:r.code});const f=api.createCloneTransfer();try{const q=f.configure(r.value.configuration);if(!q.ok)throw Object.assign(Error(describe(q)),{code:q.code});const view=f.inspect().admissionBudgets;return {budgets:view.budgets,nested:view.loadedArchiveBudget};}finally{f.dispose();}}
  async function refreshRows(append=false){
   if(busy||flow.inspect().blocked||flow.inspect().phase==='applying')return;
@@ -97,15 +116,47 @@ function installLoadedSlotsUI(host,api,fallback){
    config=nextConfig;
    if(!append){metadata.clear();page=0;}for(const row of originals.value.entries)metadata.set(row.loadedSaveId,{slotId:row.loadedSaveId,recordSha256:row.recordSha256,title:row.kind+' / '+(row.slotRef?row.slotRef.backend+':'+row.slotRef.id:row.entryId),updatedAt:row.format==='ab2-partial-save-v1'?'部分导入普通档，读取时复核原包和正文摘要':'来源原包',status:'saved'});for(const row of overrides.value.entries)metadata.set(row.slotId,row);cursor=originals.value.after;hasMore=originals.value.hasMore;draw();message.textContent='已读取 '+metadata.size+' 条独立槽记录（含空标记）'+(hasMore?'；仍有来源，请继续读取。':'。');}catch(e){if(t===token)message.textContent=(e.code||'LIST_FAILED')+'：'+e.message;}finally{if(!disposed&&t===token){listing=busy=false;abort=null;render();}}}
  function choose(kind,row){if(busy||!config||flow.inspect().blocked||flow.inspect().phase==='applying')return;clear();if(kind==='load'){flow.select({slotId:row.slotId,recordSha256:row.recordSha256},config.budgets,config.nested);prompt.textContent='准备该槽位的完整保护；准备成功后仍需勾选确认并点击“确认执行”。';void flow.prepare();}else{pendingAction={kind,row};prompt.textContent=kind==='save'?'确认保存当前完整进度到独立槽位 '+row.slotId+'？已有内容会被覆盖，原始来源ZIP保留。':'确认清空独立槽位 '+row.slotId+'？不会删除来源ZIP或原生存档。';}ack.checked=false;render();}
- function draw(){list.replaceChildren();const rows=[...metadata.values()].sort((a,b)=>a.slotId.localeCompare(b.slotId)),header=el('div',undefined,list);header.className='savesListRow';const group=el('div',undefined,header);group.className='saveGroup';for(const text of ['#','保存/读取','ID/名称','说明/日期','删除'])el('div',text,group);
-  for(const [offset,row]of rows.slice(page*10,page*10+10).entries()){const n=el('div',undefined,list);n.className='savesListRow';n.dataset.slotId=row.slotId;const g=el('div',undefined,n);g.className='saveGroup';el('div',String(page*10+offset+1),g).className='saveId';const actions=el('div',undefined,g);actions.className='saveButton';const save=button('保存','save-'+row.slotId,actions,()=>choose('save',row));save.disabled=!allowed();const load=button('读取','load-'+row.slotId,actions,()=>choose('load',row));load.disabled=row.status==='deleted';el('div',row.slotId,g).className='saveName';el('div',(row.status==='deleted'?'空槽位（已清空）':row.title||'完整存档')+' / '+row.updatedAt,g).className='saveDetails';const remove=button('删除','delete-'+row.slotId,g,()=>choose('delete',row));remove.disabled=row.status==='deleted';}
+ function draw(){
+  stopPreviews();
+  list.replaceChildren();
+  const rows=[...metadata.values()].sort((a,b)=>a.slotId.localeCompare(b.slotId)),pending=[];
+  const header=el('div',undefined,list);header.className='savesListRow';
+  const group=el('div',undefined,header);group.className='saveGroup';
+  for(const text of ['#','保存/读取','存档名称','段落 / 天数 / 时间','删除'])el('div',text,group);
+  for(const [offset,row]of rows.slice(page*10,page*10+10).entries()){
+   const n=el('div',undefined,list);n.className='savesListRow';n.dataset.slotId=row.slotId;
+   const g=el('div',undefined,n);g.className='saveGroup';
+   el('div',String(page*10+offset+1),g).className='saveId';
+   const actions=el('div',undefined,g);actions.className='saveButton';
+   const save=button('保存','save-'+row.slotId,actions,()=>choose('save',row));save.disabled=!allowed();
+   const empty=row.status==='deleted';
+   const load=button('读取','load-'+row.slotId,actions,()=>choose('load',row));load.disabled=empty;
+   const name=el('div',empty?'空槽位（已清空）':row.title||'独立存档',g);name.className='saveName';
+   const details=el('div',undefined,g);details.className='saveDetails';
+   const summary=el('div',row.updatedAt||'',details);
+   const more=el('details',undefined,details);el('summary','详情',more);
+   el('div','位置 '+row.slotId,more);
+   el('div','记录 SHA-256 '+row.recordSha256,more);
+   if(row.updatedAt)el('div',row.updatedAt,more);
+   if(!empty)pending.push({row,show:info=>{
+    if(info.title&&!row.revision)name.textContent=info.title;
+    const time=info.time===null?row.updatedAt:new Date(info.time).toLocaleString();
+    summary.textContent=[info.passage,info.days===null?'':'第 '+info.days+' 天',time].filter(Boolean).join(' · ');
+    n.dataset.preview='ready';
+   }});
+   const remove=button('删除','delete-'+row.slotId,g,()=>choose('delete',row));remove.disabled=empty;
+  }
+  if(pending.length&&config&&api.readLoadedSlot){
+   previews=new host.AbortController();
+   void populateLoadedSummaries(host,api,config,pending,previews.signal);
+  }
  }
  const refresh=button('刷新列表','refresh',controls,()=>void refreshRows()),create=button('保存到新的独立位置','new',controls,()=>{if(config)choose('save',{slotId:host.crypto.randomUUID(),recordSha256:null});}),more=button('继续读取来源','more',controls,()=>void refreshRows(true)),prev=button('上一页','prev',controls,()=>{page--;clear();draw();}),next=button('下一页','next',controls,()=>{page++;clear();draw();});
  const commit=button('确认执行','commit',confirmBox,async()=>{if(busy||!ack.checked||flow.inspect().blocked)return;if(!pendingAction){if(flow.inspect().canApply)await flow.apply();render();return;}const action=pendingAction,c=config,titleAtClick=title.value,actionToken=++token;pendingAction=null;ack.checked=false;busy=true;abort=new host.AbortController();render();try{if(action.kind==='save'&&!allowed())throw Object.assign(Error('当前游戏不允许保存'),{code:'SAVES_NOT_ALLOWED'});const selection={slotId:action.row.slotId,recordSha256:action.row.recordSha256},o={signal:abort.signal,loadedArchiveBudget:c.nested};lastResult=action.kind==='save'?await api.saveLoadedSlot(selection,titleAtClick,c.budgets.workingSlotBudget,c.budgets,o):await api.deleteLoadedSlot(selection,c.budgets.workingSlotBudget,c.budgets,o);if(disposed||actionToken!==token)return;message.textContent=describe(lastResult)+(lastResult?.details?.committed?'；已有写入，需重新读取核对。':'');if(lastResult.ok){metadata.set(lastResult.value.slotId,{...action.row,...lastResult.value,title:action.kind==='save'?titleAtClick:'',updatedAt:new Date().toISOString()});draw();}}catch(e){if(!disposed)message.textContent=(e.code||'OPERATION_FAILED')+'：'+e.message;}finally{busy=false;abort=null;render();}});
  function ensureParameters(){if(!parameters&&!disposed)parameters=createCloneImportParameterForm(host,budgetParent,true);}
  function activateInPage(){if(disposed)return;panel.hidden=false;toggle.setAttribute('aria-expanded','true');ensureParameters();if(!lastResult&&!metadata.size)message.textContent='核对预算并刷新列表；保存限制遵循游戏当前状态。';render();if(!pendingAction&&!flow.inspect().blocked&&!busy)void refreshRows();}
- function deactivateInPage(){if(disposed)return;if(busy){token++;abort?.abort();if(listing){listing=busy=false;abort=null;}}flow.cancel();pendingAction=null;ack.checked=false;render();}
- on(ack,'change',render);function close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');if(busy){token++;abort?.abort();if(listing){listing=busy=false;abort=null;}}flow.cancel();pendingAction=null;ack.checked=false;render();toggle.focus();}button('取消当前操作','cancel',confirmBox,()=>{clear();});button('关闭','close',panel,close);
+ function deactivateInPage(){if(disposed)return;stopPreviews();if(busy){token++;abort?.abort();if(listing){listing=busy=false;abort=null;}}flow.cancel();pendingAction=null;ack.checked=false;render();}
+ on(ack,'change',render);function close(){stopPreviews();panel.hidden=true;toggle.setAttribute('aria-expanded','false');if(busy){token++;abort?.abort();if(listing){listing=busy=false;abort=null;}}flow.cancel();pendingAction=null;ack.checked=false;render();toggle.focus();}button('取消当前操作','cancel',confirmBox,()=>{clear();});button('关闭','close',panel,close);
  on(toggle,'click',()=>{if(!panel.hidden)return;panel.hidden=false;toggle.setAttribute('aria-expanded','true');ensureParameters();message.textContent=lastResult?describe(lastResult):'核对预算并刷新列表；保存限制遵循游戏当前状态。';refresh.focus();render();if(!pendingAction&&!flow.inspect().blocked)void refreshRows();});on(panel,'keydown',e=>{if(e.key==='Escape'){e.preventDefault();close();}});
- mount();if(host.jQuery){const target=host.jQuery(doc),event=':storyready.ab2LoadedSlotsMenu';target.on(event,mount);cleanup.push(()=>target.off(event,mount));}render();return {ensureParameters,activateInPage,deactivateInPage,dispose(){if(disposed)return;disposed=true;token++;abort?.abort();flow.dispose();for(const fn of cleanup)fn();menu.remove();panel.remove();}};
+ mount();if(host.jQuery){const target=host.jQuery(doc),event=':storyready.ab2LoadedSlotsMenu';target.on(event,mount);cleanup.push(()=>target.off(event,mount));}render();return {ensureParameters,activateInPage,deactivateInPage,dispose(){if(disposed)return;disposed=true;stopPreviews();token++;abort?.abort();flow.dispose();for(const fn of cleanup)fn();menu.remove();panel.remove();}};
 }
