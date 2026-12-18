@@ -1489,7 +1489,28 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             const dir=path.resolve(folder,'idb-copy');fs.mkdirSync(dir);
             await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
             const probe=require('../tests/browser-mod-slots.cjs');
-            report.modSlots=await observedProbe(client,'('+probe.toString()+')()',report,'modSlots',300);
+            let sourceSha=null;
+            if(profile==='combined'){
+                const producer=record.profiles.find(p=>p.profile==='backup-only');
+                if(producer?.status!=='passed'||producer.browserProfile.path===report.browserProfile.path||
+                    new URL(producer.origin).origin===new URL(report.origin).origin)throw Error('Independent mod source required');
+                const sourceBytes=fs.readFileSync(path.join(path.dirname(folder),'backup-only','idb-copy',producer.modSlots.zipFile));
+                sourceSha=digest(sourceBytes);
+                if(sourceSha!==producer.modSlots.ownSha)throw Error('Downloaded source ZIP changed');
+                await feedPhysicalCloneSource(client,{disk:sourceBytes,meta:{sourceSha256:sourceSha}});
+            }
+            let requested=false;
+            report.modSlots=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(sourceSha)+')',report,'modSlots',300,async()=>{
+                if(requested||report.modSlotsProgress?.at(-1)?.stage!=='request-ui-download')return;
+                requested=true;
+                const event=await client.send('Runtime.evaluate',{userGesture:true,returnByValue:true,
+                    expression:'document.getElementById("ab2-backup-main").click();window.__modDownloadRequested=true;document.getElementById("ab2-backup-message").textContent'});
+                if(event.exceptionDetails)throw Error('Download activation failed');
+                report.modZipAction=event.result.value;
+            });
+            const zipFile=fs.readdirSync(dir).find(v=>v.endsWith('.zip'));
+            if(!zipFile||digest(fs.readFileSync(path.join(dir,zipFile)))!==report.modSlots.ownSha)throw Error('Different downloaded ZIP');
+            report.modSlots.zipFile=zipFile;
             if(report.modSlots.status!=='passed')throw Error('Mod slot compatibility failed');
             const file=fs.readdirSync(dir).find(v=>/^AutoBackup-IDB-[a-f0-9]{16}\.json$/.test(v));
             if(!file)throw Error('Missing IDB record download');

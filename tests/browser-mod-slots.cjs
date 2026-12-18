@@ -1,4 +1,4 @@
-module.exports=async function modSlots(){
+module.exports=async function modSlots(sourceSha){
  const a=AutoBackup2Backup,r=window.AutoBackup2Rewind,sc=SugarCube,ids=[1,2,4];
  const take=q=>{if(!q.ok)throw Error(q.code+' '+q.details?.reason+' '+q.details?.path);return q.value;};
  const by=id=>document.getElementById('ab2-'+id);
@@ -63,11 +63,17 @@ module.exports=async function modSlots(){
   by('backup-main').click();
   await wait(()=>blob&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'pack');
  }finally{URL.createObjectURL=create;}
- const bytes=new Uint8Array(await blob.arrayBuffer());
+ stage('request-ui-download');
+ await wait(()=>window.__modDownloadRequested,'download gesture');
+ const ownBytes=new Uint8Array(await blob.arrayBuffer());
+ const ownSha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',ownBytes)),v=>v.toString(16).padStart(2,'0')).join('');
+ const bytes=sourceSha?Uint8Array.from(atob(window.__ab2PhysicalCloneInput),c=>c.charCodeAt(0)):ownBytes;
+ delete window.__ab2PhysicalCloneInput;
  const flow=a.createCloneTransfer();take(flow.configure({budgets:{},executionBudget:{}}));
  const cfg=flow.inspect().admissionBudgets,b=cfg.budgets,o={loadedArchiveBudget:cfg.loadedArchiveBudget};flow.dispose();
  stage('preview');
  const archive=take(await a.inspectPartialArchive(bytes,b.zipBudget,o));
+ if(archive.sha256!==(sourceSha||ownSha))throw Error('Imported other ZIP');
  if(archive.saves.length!==3||archive.problems.length)throw Error('Preview mismatch');
  take(await a.importPartialSaves(bytes,{archiveSha256:archive.sha256,entryIds:archive.saves.map(s=>s.entryId),confirmed:true},b,o));
  const list=take(await a.listLoadedSaves({after:null,limit:50},b,o)).entries.filter(s=>s.archiveSha256===archive.sha256);
@@ -102,5 +108,5 @@ module.exports=async function modSlots(){
  if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
- return {status:'passed',restored,preservedOnly,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };
