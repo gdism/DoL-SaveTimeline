@@ -268,6 +268,10 @@ function installBackupUI(host, api) {
                 if (!result.ok) { say('全部正常存档收集失败，未准备截断包：' + describe(result)); return; }
                 if (savedOnly && !result.value.saves.length) { say('当前没有可独立导出的槽位或隐式存档。'); return; }
                 collected = result;
+                for(const w of result.warnings||[]){
+                    if(w.code?.startsWith('NATIVE_')&&w.reason)
+                        slotWarnings.add((w.source==='current'?'当前进度':w.source||'存档')+' '+w.reason+' '+(w.path||''));
+                }
                 request = { requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
                 if (savedOnly) {
                     request.missingPolicy = 'explicit-partial';

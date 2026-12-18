@@ -174,3 +174,22 @@ test('backend and selected slot read failures retain diagnostics',async()=>{
     assert.equal(b.details.cause.phase,'read-slot');
     assert.equal(b.details.cause.slotRef.id,'1');
 });
+
+test('all normal files use ordinary current with attributed losses, exact session stays strict',async()=>{
+ const e=setup(0);
+ const r=await e.run(`(async()=>{
+  host.TextEncoder=class{encode(){return new Uint8Array([1]);}};host.crypto=testCrypto;
+  api.inspectOrdinaryCurrent=()=>ok({token:'ordinary'});
+  api.captureOrdinaryCurrent=({token})=>ok({text:token},[{code:'NATIVE_ARRAY_PROJECTED',reason:'loss'}]);
+  api.captureSessionSnapshot=()=>ok({wire:'exact'});
+  api.readSlot=async(ref,revision)=>ok({text:'slot',revision},[{code:'NATIVE_ALIAS_PROJECTED'}]);
+  const ordinary=await collector.collect({includeCurrent:true});
+  const exact=await collector.collect({includeCurrent:true,includeCurrentSession:true});
+  return {ordinary,exact,captures};
+ })()`);
+ assert.equal(r.ordinary.value.saves[0].text,'ordinary');
+ assert.equal(r.ordinary.warnings[0].source,'current');
+ assert.equal(r.ordinary.warnings[1].source,'idb:manual:1');
+ assert.equal(r.exact.value.currentSession.wire,'exact');
+ assert.equal(r.captures,1);
+});

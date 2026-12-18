@@ -39,9 +39,12 @@ function createAllNativeCollector(host, api) {
             // A real current capture is completed synchronously, before any source enumeration awaits.
             if(input.includeCurrent){
                 const capturedAt=new Date().toISOString(),session=input.includeCurrentSession?value(api.captureSessionSnapshot()):null;
-                const inspected=value(api.inspectCurrentProgress());
-                const result=api.captureNativeSave({historyDepth:'all',token:inspected.token},{signal:signal});
-                retain({kind:'current',text:value(result).text});warnings.push(...(result.warnings||[]));
+                const ordinary=!input.includeCurrentSession&&api.inspectOrdinaryCurrent&&api.captureOrdinaryCurrent;
+                const inspected=value(ordinary?api.inspectOrdinaryCurrent():api.inspectCurrentProgress());
+                const policy={historyDepth:'all',token:inspected.token};
+                const result=ordinary?api.captureOrdinaryCurrent(policy,{signal}):api.captureNativeSave(policy,{signal});
+                retain({kind:'current',text:value(result).text});
+                for(const w of result.warnings||[])warnings.push({...w,source:'current'});
                 if(session)currentSession={wire:session.wire,capturedAt,nativeSha256:await createByteTools(host).sha256(createByteTools(host).bytes(value(result).text))};
             }
             async function scan(){
@@ -88,7 +91,8 @@ function createAllNativeCollector(host, api) {
                 const result=await api.readSlot(item.slotRef,item.revision);check(signal);const source=value(result);
                 if(source.revision!==item.revision)issue('SOURCE_CHANGED','Native slot changed during collection');
                 retain({kind:'slot',text:source.text,slotRef:{...item.slotRef},sourceRevision:item.revision});
-                warnings.push(...(result.warnings||[]));options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
+                for(const w of result.warnings||[])warnings.push({...w,source:slotKey(item.slotRef)});
+                options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
             }
             for(const item of initial.implicit){
                 const result=await api.readImplicit(item.backupId,{signal:signal});check(signal);const source=value(result),record=source.record;
