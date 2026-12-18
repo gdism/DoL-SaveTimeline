@@ -67,9 +67,9 @@ function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
     function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
     function button(text, p, id, fn) { const n = el('button', text, p); n.type = 'button'; n.id = 'ab2-full-export-' + id; listen(n, 'click', fn); return n; }
     const root = el('section', undefined, parent), toggle = button('全量导出', root, 'open', () => open(false)), panel = el('div', undefined, root);
-    panel.id = 'ab2-full-export-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
+    root.id = 'ab2-full-export-root'; panel.id = 'ab2-full-export-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
     el('p', '按共用清单准备：' + backupContentDescription('full') + '。此入口强制全量；缺件或未支持范围明确报告，准备完成后须再次点击下载。', panel);
-    const budgetParent = el('div', undefined, panel);
+    const budgetParent = el('div', undefined, panel); budgetParent.id = 'ab2-full-export-budget-host';
     const prepare = button('准备全量导出 / 手动重试', panel, 'prepare', start), download = button('下载已准备的全量包', panel, 'download', () => { localError = null; flow.download(); render(); });
     button('取消准备', panel, 'cancel', () => flow.cancel());
     button('关闭', panel, 'close', () => { if (flow.inspect().active) { flow.cancel(); return; } panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); });

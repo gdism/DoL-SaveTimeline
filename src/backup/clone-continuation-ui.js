@@ -7,7 +7,7 @@ function installCloneContinuationUI(host, api, parent) {
     const element = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
     function listen(n, event, fn) { n.addEventListener(event, fn); cleanup.push(() => n.removeEventListener(event, fn)); }
     function button(text, p, id, fn) { const n = element('button', text, p); n.id = 'ab2-clone-' + id; n.type = 'button'; listen(n, 'click', fn); return n; }
-    const root = element('section', undefined, parent);
+    const root = element('section', undefined, parent); root.id = 'ab2-clone-root';
     const toggle = button('接续全量导入', root, 'open', () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); render(); identifier.focus(); });
     const panel = element('div', undefined, root); panel.id = 'ab2-clone-panel'; panel.hidden = true;
     toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
@@ -76,7 +76,7 @@ function installCloneContinuationUI(host, api, parent) {
     const apply = button('确认继续导入', panel, 'apply', () => { if (ack.checked && flow.inspect().canApply) void perform(() => flow.apply()); });
     const reprepare = button('重新准备尚未应用的当前进度', panel, 'reprepare', () => { if (flow.inspect().canReprepare) void perform(() => flow.reprepare()); });
     element('p', '重新准备会保存新的恢复前副本，不会开始应用。已应用或结果不确定时会拒绝；准备成功后仍需再次确认。', panel);
-    const budgetBox = element('details', undefined, panel); element('summary', '调整本次执行预算', budgetBox);
+    const budgetBox = element('details', undefined, panel); budgetBox.id = 'ab2-clone-exec-budget-host'; element('summary', '调整本次执行预算', budgetBox);
     element('p', '只修改此操作的执行限制，不改变来源、保护包、历史记录或其他组件预算，也不会自动继续。保存后须重新确认。', budgetBox);
     function budgetField(label, name, max) {
         const n = element('input', undefined, element('label', label, budgetBox)); n.id = 'ab2-clone-budget-' + name;

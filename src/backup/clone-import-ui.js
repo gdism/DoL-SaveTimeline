@@ -111,11 +111,11 @@ function installCloneImportUI(host, api, parent) {
     const cleanup = [], el = (tag, text, p) => { const n = doc.createElement(tag); if (text !== undefined) n.textContent = text; p?.appendChild(n); return n; };
     let disposed = false, busy = false, previewing = false, localError = null, reader, unsubscribe, parameters = null;
     const flow = api.createCloneTransfer();
-    const root = el('section', undefined, parent);
+    const root = el('section', undefined, parent); root.id = 'ab2-import-root';
     function listen(n, type, fn) { n.addEventListener(type, fn); cleanup.push(() => n.removeEventListener(type, fn)); }
     function button(text, p, id, fn) { const n = el('button', text, p); n.type = 'button'; n.id = 'ab2-import-' + id; listen(n, 'click', fn); return n; }
-    const toggle = button('导入全量 ZIP', root, 'open', open);
-    function open() { if (disposed) return; panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent); render(); file.focus(); }
+    const toggle = button('导入全量 ZIP', root, 'open', () => open(false));
+    function open(noFocus) { if (disposed) return; panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent); render(); if (noFocus !== true) file.focus(); }
     const panel = el('div', undefined, root); panel.id = 'ab2-import-panel'; panel.hidden = true; toggle.setAttribute('aria-controls', panel.id); toggle.setAttribute('aria-expanded', 'false');
     el('p', '先选择来源包并校验、保存目标完整保护；确认后才接收来源内容和恢复当前进度。存档进入独立“已载入存档”库，原生槽位不覆盖，mod不自动安装。', panel);
     const file = el('input', undefined, el('label', '选择全量ZIP', panel)); file.type = 'file'; file.accept = '.zip,application/zip'; file.id = 'ab2-import-file';
@@ -209,7 +209,7 @@ function installCloneImportUI(host, api, parent) {
     const extras = el('select', undefined, el('label', '目标中包外额外记录', panel)); extras.id = 'ab2-import-extras';
     for (const [value, text, disabled] of [['', '请选择处理方式', false], ['keep', '保留额外记录，先完整保护目标', false], ['remove', '不保留额外记录（暂不支持，不能选择）', true]]) { const n = el('option', text, extras); n.value = value; n.disabled = disabled; } extras.value = '';
     const collision = el('input', undefined, el('label', '同ID内容不同时停止，不覆盖现有记录', panel)); collision.type = 'checkbox'; collision.id = 'ab2-import-collision';
-    const budgetParent = el('div', undefined, panel);
+    const budgetParent = el('div', undefined, panel); budgetParent.id = 'ab2-import-budget-host';
     const prepare = button('校验并保存恢复前保护', panel, 'prepare', () => {
         if (disposed || busy || extras.value !== 'keep' || !collision.checked) return;
         const c = parameters.read(); if (!c.ok) { localError = describe(c); render(); return; }

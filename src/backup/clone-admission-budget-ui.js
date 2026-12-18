@@ -3,7 +3,7 @@ function installCloneAdmissionBudgetEditor(host,parent,flow,perform,edited){
  const doc=host.document,limits=cloneAdmissionBudgetLimits(),labels={zipBudget:'全量ZIP校验',runtimeLogBudget:'操作日志接收',loadedSaveBudget:'已载入存档原包库',loadedArchiveBudget:'原ZIP逐层核验',workingSlotBudget:'可变已载入槽位',storageBudget:'恢复前保护读取',attachmentBudgets:'存档完整回溯链附件',liveTimelineBudgets:'整个回溯库'};
  const names={snapshot:'冻结清单',frontier:'运行记录截止核对',audit:'完整链审核',compression:'链压缩/解压',binding:'正常存档与链绑定',envelope:'完整封装',maxEntries:'条目数量',maxArchiveBytes:'整个ZIP字节',maxEntryBytes:'单条目字节',maxBytes:'累计编码字节',maxMs:'耗时（毫秒）',maxDepth:'嵌套层数',maxRecords:'记录行数',maxTableEncodedBytes:'各表累计编码字节',maxQueues:'运行队列数',maxPendingNodes:'待落盘校验节点数',maxReads:'存储读取次数',maxPayloadBytes:'累计正文编码字节',maxExpandedBytes:'解压内容字节',maxCompressedBytes:'压缩内容字节',maxNormalChars:'正常存档文本字符',maxChainChars:'链文本字符',maxChars:'封装文本字符'};
  const el=(tag,text,p)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;p?.appendChild(n);return n;};
- const root=el('details',undefined,parent);el('summary','调整此操作的组件预算',root);
+ const root=el('details',undefined,parent);root.id='ab2-clone-admission-budget-host';el('summary','调整此操作的组件预算',root);
  el('p','一次只保存一组完整预算；数量、字节、字符和毫秒分别计量。不会自动继续恢复。原操作缺少的值保持空白，请明确填写；本表不改变历史保留数量。',root);
  const selector=el('select',undefined,el('label','要调整的内容',root));selector.id='ab2-clone-admission-group';
  for(const [key,title]of Object.entries(labels)){const option=el('option',title,selector);option.value=key;}selector.value='zipBudget';
