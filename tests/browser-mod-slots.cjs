@@ -51,6 +51,13 @@ module.exports=async function modSlots(sourceSha){
  by('backup-refresh').click();
  await wait(()=>ids.every(id=>row(id)&&!row(id).disabled),'selection');
  for(const id of ids)if(!row(id).checked)row(id).click();
+ stage('external-original');
+ const original=by('original-file'),transfer=new DataTransfer();
+ transfer.items.add(new File([new Uint8Array([239,187,191,255,0,13,10])],'unknown.save'));
+ original.files=transfer.files;original.dispatchEvent(new Event('change'));
+ await wait(()=>!by('original-download').disabled,'external original');
+ by('original-download').click();by('original-manifest').click();
+ by('original-clear').click();
  stage('idb-record-copy');
  const copy=by('idb-copy');
  if(!copy||copy.disabled)throw Error('No IDB copy action');
@@ -108,5 +115,22 @@ module.exports=async function modSlots(sourceSha){
  if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
- return {status:'passed',restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ stage('one-sided');
+ const owned=await new Promise((resolve,reject)=>{
+  const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+ });
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=owned.transaction(['saves','details'],'readwrite');
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+   tx.objectStore('saves').add({slot:97,data:{orphan:true}});
+   tx.objectStore('details').add({slot:98,data:{title:'details only'}});
+  });
+ }finally{owned.close();}
+ const observed=take(await a.listBackupChoices()).slots.filter(s=>s.metadataOnly);
+ const orphans=[97,98].map(id=>observed.find(s=>s.slotRef.id===String(id)));
+ if(orphans[0]?.missing!=='详情'||orphans[1]?.missing!=='正文')throw Error('missing one-sided rows');
+ const partial=take(await a.prepareIDBRecordCopy([97,98],null,orphans.map(s=>s.revision)));
+ if(partial.missing.length!==2)throw Error('incorrect missing flags');
+ return {status:'passed',oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };

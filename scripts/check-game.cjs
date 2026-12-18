@@ -1530,6 +1530,12 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
                 const mod=field(vars,'ab2ModProbe');
                 if(i>0&&field(mod,'a')[1]!==field(mod,'b')[1])throw Error('Lost alias');
             }
+            const expected=Buffer.from([239,187,191,255,0,13,10]);
+            const original='AutoBackup-original-'+digest(expected).slice(0,16)+'.save';
+            const receipt=JSON.parse(fs.readFileSync(path.join(dir,original+'.json'),'utf8'));
+            if(receipt.sha256!==digest(expected)||receipt.byteCount!==expected.length||receipt.parsed!==false||
+                !fs.readFileSync(path.join(dir,original)).equals(expected))throw Error('Original file bytes differ');
+            report.modSlots.originalDownload={original,sha256:receipt.sha256};
             report.modSlots.recordDownload={file,sha256:disk.sha256,byteCount:disk.byteCount};
             save();
         }
