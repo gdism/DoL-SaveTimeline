@@ -157,10 +157,10 @@ function installBackupUI(host, api) {
                 if (slots.ok) {
                     for(const backend of slots.value.backends||[]){
                         if(backend.status==='failed')notices.push(backend.backend+' 列表读取失败：'+describe(backend.error));
-                        if(backend.metadataOnly)notices.push('IDB 列表只显示有详情的位置。准备时读取当时的正文并核验，普通档不保留所有原库结构。');
+                        if(backend.metadataOnly)notices.push((backend.keysChecked?'IDB 已核对正文位置。':'IDB 未核对正文位置，仅显示有详情的位置。')+'准备时读取当时的正文并核验，普通档不保留所有原库结构。');
                     }
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
-                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id + (item.metadataOnly?' · 正文待核验':''), metadataOnly:item.metadataOnly,
+                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id + (item.missing?' · 缺'+item.missing+'，可另存结构副本':item.metadataOnly?' · 正文待核验':''), metadataOnly:item.metadataOnly,
                         available: item.status === (typeof api.enumerateSlotRevisions==='function'?'observed':'readable'), reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
                         revision: item.revision, byteCount: item.byteCount, slotStatus: item.status, slotFailure: item.error, slotWarnings: item.warnings });
                 } else notices.push('槽位枚举失败：' + describe(slots));
@@ -394,7 +394,8 @@ function installBackupUI(host, api) {
                     if(disposed||token!==generation||controller.signal.aborted)return;
                     if(!result.ok){say(describe(result));return;}
                     recordCopy=result.value;
-                    say('已核对 IDB 槽位 '+ids.join('、')+' 的结构副本。再次点击下载。此文件不能直接读档。');
+                    const warning=recordCopy.missing?.map(v=>v.id+' 号缺'+v.part).join('、');
+                    say((warning?'仅保留现有部分，'+warning+'。':'')+'已核对 IDB 槽位 '+ids.join('、')+' 的结构副本。再次点击下载。此文件不能直接读档。');
                 }finally{if(token===generation&&!disposed){busy=false;controller=null;render();}}
             });
             element('p','仅另存准备时的 IDB 存档和详情，保留数组附加属性及引用关系。独立 JSON 供留存，暂不支持导入。',panel);

@@ -485,3 +485,16 @@ test('metadata listing skips IDB bodies and freeze rejects changed listing befor
  assert.equal(r.source.ok,true);assert.notEqual(r.source.value.revision,r.row.revision);
  assert.equal(r.changed.code,'SOURCE_CHANGED');assert.equal(r.reads,3);
 });
+
+test('picker unites save keys with details without opening bodies and reports restricted access',async()=>{
+ const r=await run(setup(),async function(){
+  host.idb.getSaveDetails=async()=>[2,4].map(slot=>({...detail,slot}));
+  host.idb.getAllSaves=host.idb.getItem=()=>{throw Error('body read');};
+  const list=async fn=>(await reader.listChoices(fn)).value;
+  const a=await list(async()=>[1,2]),b=await list(async()=>{throw Error('blocked');});
+  return {rows:a.slots.filter(s=>s.metadataOnly).map(s=>[s.slotRef.id,s.missing||'']).sort(),
+    checked:a.backends[0].keysChecked,fallback:b.backends[0].keysChecked,count:b.slots.filter(s=>s.metadataOnly).length};
+ });
+ assert.deepEqual(JSON.parse(JSON.stringify(r.rows)),[['1','详情'],['2',''],['4','正文']]);
+ assert.equal(r.checked,true);assert.equal(r.fallback,false);assert.equal(r.count,2);
+});

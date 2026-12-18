@@ -138,7 +138,7 @@ function createSlotReader(host) {
         };
         return data.stringify([id,scalar('id'),scalar('date'),scalar('title'),scalar('idx')]);
     }
-    async function listChoices(){
+    async function listChoices(readKeys){
         const legacy=await enumerate(['legacy'],true);
         if(!legacy.ok)return legacy;
         const {slots,backends}=legacy.value;
@@ -156,8 +156,24 @@ function createSlotReader(host) {
                 return {slotRef,status:'observed',metadataOnly:true,nativeBodyVerified:false,
                     revision:observation(slotRef.id,info)};
             });
+            let keysChecked=false;
+            if(readKeys){
+                try{
+                    const keys=await readKeys();
+                    if(Array.isArray(keys)&&keys.length<=maxSlots){
+                        const positions=new Set(keys);
+                        const extras=keys.filter(id=>!ids.has(id)).map(id=>({
+                            slotRef:ref('idb',id),status:'observed',metadataOnly:true,nativeBodyVerified:false,
+                            missing:'详情',revision:observation(String(id),null)
+                        }));
+                        for(const row of rows)if(!positions.has(Number(row.slotRef.id)))row.missing='正文';
+                        rows.push(...extras);
+                        keysChecked=true;
+                    }
+                }catch{ /* Keep the game's detail list available on restricted hosts. */ }
+            }
             slots.unshift(...rows);
-            backends.unshift({backend:'idb',status:'available',metadataOnly:true});
+            backends.unshift({backend:'idb',status:'available',metadataOnly:true,keysChecked});
         }catch(e){backends.unshift({backend:'idb',status:'failed',error:asFailure(e,'list-slot-details')});}
         return legacy;
     }

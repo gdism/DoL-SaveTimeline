@@ -41,6 +41,30 @@ function encodeIDBRecordGraph(value,limit=1000000){
     return [visit(value,0),nodes];
 }
 
+async function openExistingSlotDatabase(host,name){
+    return new Promise((resolve,reject)=>{
+            const q=host.indexedDB.open(name);
+            q.onupgradeneeded=()=>q.transaction.abort();
+            q.onerror=()=>reject(Error('无法打开已有存档库'));
+            q.onsuccess=()=>resolve(q.result);
+        });
+}
+
+// Key discovery only. Do not read all saves just to populate the picker.
+async function readBackupSlotKeys(host){
+    const name=host.idb?.dbName;
+    if(!host.indexedDB||!name)return null;
+    const db=await openExistingSlotDatabase(host,name);
+    try{
+        return await new Promise((resolve,reject)=>{
+            const tx=db.transaction('saves','readonly');
+            const keys=tx.objectStore('saves').getAllKeys(undefined,10001);
+            tx.onabort=()=>reject(Error('无法核对正文位置'));
+            tx.oncomplete=()=>resolve(keys.result);
+        });
+    }finally{db.close();}
+}
+
 async function prepareIDBRecordCopy(host,ids,signal){
     const data=createDataTools(host.JSON),bytes=createByteTools(host);
     const check=()=>{if(signal?.aborted)throw Error('已取消');};
@@ -50,12 +74,7 @@ async function prepareIDBRecordCopy(host,ids,signal){
             new Set(ids).size!==ids.length)throw Error('请选择有效的 IDB 槽位');
         const selected=ids.slice(),name=host.idb?.dbName;
         if(typeof name!=='string'||!name)throw Error('无法确定游戏存档库');
-        const db=await new Promise((resolve,reject)=>{
-            const q=host.indexedDB.open(name);
-            q.onupgradeneeded=()=>q.transaction.abort();
-            q.onerror=()=>reject(Error('无法打开已有存档库'));
-            q.onsuccess=()=>resolve(q.result);
-        });
+        const db=await openExistingSlotDatabase(host,name);
         async function collect(){
             check();
             const rows=await new Promise((resolve,reject)=>{
@@ -65,11 +84,19 @@ async function prepareIDBRecordCopy(host,ids,signal){
                 t.oncomplete=()=>resolve(requests.map(pair=>pair.map(q=>q.result)));
             });
             check();
-            if(rows.some((pair,i)=>pair.some(v=>!v||v.slot!==selected[i])))throw Error('槽位或详情缺失，请刷新');
+            const missing=[];
+            rows.forEach(([save,detail],i)=>{
+                const id=selected[i];
+                if(save===undefined&&detail===undefined)throw Error('槽位已消失，请刷新');
+                for(const row of [save,detail]){
+                    if(row!==undefined&&row?.slot!==id)throw Error('槽位编号不匹配，请刷新');
+                }
+                if(save===undefined||detail===undefined)missing.push({id,part:save===undefined?'正文':'详情'});
+            });
             const payload=data.stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
             const content=bytes.bytes(payload);
             if(content.length>128*1024*1024)throw Error('结构副本超过 128 MiB');
-            return {payload,sha256:await bytes.sha256(content),size:content.length};
+            return {payload,missing,sha256:await bytes.sha256(content),size:content.length};
         }
         try{
             const first=await collect(),next=await collect();
@@ -79,7 +106,7 @@ async function prepareIDBRecordCopy(host,ids,signal){
             const back=data.parse(await blob.text());
             if(back.payload!==first.payload||back.byteCount!==first.size||back.sha256!==first.sha256)
                 throw Error('结构副本回读不一致');
-            check();return ok({blob,sha256:first.sha256,ids:selected});
+            check();return ok({blob,sha256:first.sha256,ids:selected,missing:first.missing});
         }finally{db.close();}
     }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
 }
