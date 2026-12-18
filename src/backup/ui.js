@@ -191,7 +191,7 @@ function installBackupUI(host, api) {
                 if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
                 addImplicit(page.value.entries); cursor = page.value.nextCursor;
             } else {
-                const results = await Promise.allSettled([api.listBackupChoices?api.listBackupChoices():enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectCurrentProgress()]);
+                const results = await Promise.allSettled([api.listBackupChoices?api.listBackupChoices():enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectOrdinaryCurrent?api.inspectOrdinaryCurrent():api.inspectCurrentProgress()]);
                 if (token !== generation || disposed) return;
                 inventory = []; notices = []; cursor = null;
                 const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
@@ -293,8 +293,9 @@ function installBackupUI(host, api) {
                     const capturedAt=new Date().toISOString();
                     const session=selected.some(i=>i.key==='current-session')?api.captureSessionSnapshot():null;
                     if(session&&!session.ok){say('完整会话采集失败：'+describe(session));return;}
-                    const captured = api.captureNativeSave({ historyDepth: 'all', token: current.revision }, { signal: signal });
+                    const captured = (api.captureOrdinaryCurrent||api.captureNativeSave)({ historyDepth: 'all', token: current.revision }, { signal: signal });
                     if (!captured.ok) { say('当前进度采集失败，请刷新并重新选择：' + describe(captured)); return; }
+                    for(const w of captured.warnings||[])slotWarnings.add('当前进度 '+(w.reason||w.code)+' '+(w.path||''));
                     retainSave({ kind: 'current', text: captured.value.text });
                     if(session){
                         const bytes=createByteTools(host);

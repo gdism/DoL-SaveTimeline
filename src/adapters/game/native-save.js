@@ -1,3 +1,24 @@
+// Ordinary files only. Exact session and recovery signatures keep the strict codec.
+function projectOrdinarySave(host,known,source){
+    const slotArrays = [], slotAliases = [], slotClasses = [], slotMarkers = [];
+    const projection = createDataTools(host.JSON, {
+        encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses, slotMarkers
+    });
+    const frozen = projection.nativeData(source);
+    const parts=[frozen,slotArrays,slotAliases,slotClasses,slotMarkers];
+    while(parts.length>1&&!parts[parts.length-1].length)parts.pop();
+    const fingerprint=parts.length===1?frozen:parts;
+    const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
+        count:slotArrays.length,reason:'按普通存档格式转换数组，空位转为 null，额外属性不写入。'}] : [];
+    if (slotMarkers.length) warnings.push({code:'NATIVE_SLOT_MARKER_PRESERVED',...slotMarkers[0],
+        count:slotMarkers.length,reason:'保留原存档标记，读档能力另行核验。'});
+    if (slotClasses.length) warnings.push({code:'NATIVE_CLASS_PROJECTED',path:slotClasses[0].path,
+        count:slotClasses.length,reason:'模组对象仅导出公开数据字段，不保留类方法。'});
+    if (slotAliases.length) warnings.push({code:'NATIVE_ALIAS_PROJECTED',path:slotAliases[0].path,
+        count:slotAliases.length,reason:'共享对象按值展开，普通存档不保留引用关系。'});
+    return {frozen,fingerprint,warnings};
+}
+
 function createNativeSaveCodec(host) {
     const known = createKnownGameMethods(host, true);
     // Native .save uses SugarCube markers only; never emit internal AB2 type tags.
@@ -140,7 +161,7 @@ function createNativeSaveCodec(host) {
             return ok({text: text, summary: summary, formatVersion: 'dol-native-save-v1'}, checked.warnings);
         } catch (error) { return fail(error, 'encode-native'); }
     }
-    function stateSignature() {
+    function stateSignature(ordinary) {
         const state = host.State;
         const signature = {
             history: state.history, variables: state.variables,
@@ -150,7 +171,7 @@ function createNativeSaveCodec(host) {
             signature.seed = state.prng.seed;
             signature.pull = state.prng.pull;
         }
-        return sourceData.signature(signature);
+        return ordinary?data.stringify(projectOrdinarySave(host,known,signature).fingerprint):sourceData.signature(signature);
     }
     function captureCurrent(policy) {
         try {
@@ -160,7 +181,8 @@ function createNativeSaveCodec(host) {
             if (!host.Config || !host.Config.saves || !host.Story || !host.LZString ||
                     typeof state.marshalForSave !== 'function') return failure('ENGINE_UNSUPPORTED', 'capture');
             const gameVersion=host.StartConfig?.version,namespace=host.Config.saves.id;
-            const before = stateSignature();
+            const ordinary=policy.ordinaryFile===true;
+            const before = stateSignature(ordinary);
             if (state.variables.ironmanmode) return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'ironman path not validated' });
             if (typeof host.Config.saves.isAllowed === 'function' && !host.Config.saves.isAllowed()) {
                 return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'game disallows saving' });
@@ -175,9 +197,10 @@ function createNativeSaveCodec(host) {
                 Object.defineProperty(envelope.state,'loadedVersion',{value:gameVersion,writable:true,enumerable:true,configurable:true});
             }
             if (host.Config.saves.version) envelope.version = host.Config.saves.version;
-            const encoded = encode(envelope, host.Story.domId);
-            if (host.StartConfig?.version!==gameVersion||host.Config.saves.id!==namespace||stateSignature() !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
-            return encoded;
+            const projection=ordinary?projectOrdinarySave(host,known,envelope):null;
+            const encoded=projection?encodeNativeEnvelope(projection.frozen,host.Story.domId):encode(envelope,host.Story.domId);
+            if (host.StartConfig?.version!==gameVersion||host.Config.saves.id!==namespace||stateSignature(ordinary) !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
+            return projection&&encoded.ok?ok(encoded.value,[...projection.warnings,...(encoded.warnings||[])]):encoded;
         } catch (error) { return fail(error, 'capture'); }
     }
     return Object.freeze({ encode: encode, encodeNativeEnvelope: encodeNativeEnvelope,

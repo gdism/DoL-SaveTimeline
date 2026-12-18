@@ -106,3 +106,26 @@ test('current inspection invokes no save permission callback and a consumed toke
     });
     assert.equal(r.before,0);assert.equal(r.calls,1);assert.equal(r.captured.ok,true);assert.equal(r.reused.code,'SOURCE_CHANGED');
 });
+
+test('manual ordinary current uses native marshal and reports array loss without relaxing strict capture',()=>{
+ const e=setup(),r=run(e,function(){
+  const ordinary=createCurrentCapture(host,codec,true);
+  const colors=[1,,3];colors.extra='red';
+  State.history[0].variables.colors=colors;
+  State.history[0].variables.mod=['(revive:unknown)','unchanged'];
+  const old=ordinary.inspect();colors.extra='blue';
+  const stale=ordinary.capture({historyDepth:'all',token:old.value.token});
+  const strict=current.capture({historyDepth:'all'});
+  const selected=ordinary.inspect();
+  const file=ordinary.capture({historyDepth:'all',token:selected.value.token});
+  const decoded=file.ok&&codec.decode(file.value.text,Config.saves.id,Story.domId);
+  Config.saves.isAllowed=()=>false;
+  const denied=ordinary.capture({historyDepth:'all'});
+  return {file,stale,strict,denied,vars:decoded?.value?.nativeEnvelope.state.history[0].variables,extra:colors.extra};
+ });
+ assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.strict.ok,false);
+ assert.equal(r.file.ok,true,JSON.stringify(r.file));assert.equal(r.denied.code,'CAPTURE_RESTRICTED');
+ assert.ok(r.file.warnings.some(w=>w.code==='NATIVE_ARRAY_PROJECTED'));
+ assert.equal(r.extra,'blue');assert.equal(JSON.stringify(r.vars.colors),'[1,null,3]');
+ assert.equal(r.vars.mod[1],'unchanged');assert.equal(e.effects.onSave+e.effects.onLoad,0);
+});

@@ -12,6 +12,7 @@ function createBackupModule(adapter, services, host, options) {
         return nativeRecoveryService;
     }
     function recoveryFor(operationId){return nativeRecoveryService?.ownsPrepared(operationId)?nativeRecoveryService:recovery();}
+    const ordinaryCurrent=host?createCurrentCapture(host,adapter.createSaveCodec(),true):null;
     const current = host ? createCurrentCapture(host, adapter.createSaveCodec()) : null;
     const manual = host ? createManualCurrentBackup(host, current, services) : null;
     const upgradePolicy = host ? createFirstExportUpgradePolicy(host, options?.firstExportUpgradePolicy) : null;
@@ -131,6 +132,8 @@ function createBackupModule(adapter, services, host, options) {
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
+        inspectOrdinaryCurrent:()=>ordinaryCurrent?ordinaryCurrent.inspect():failure('ENGINE_UNSUPPORTED','inspect-current'),
+        captureOrdinaryCurrent:(policy,options)=>ordinaryCurrent?ordinaryCurrent.capture(policy,options):failure('ENGINE_UNSUPPORTED','capture-current'),
         inspectCurrentProgress: function () {
             return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
         },
@@ -182,7 +185,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
         releaseExport: function (handle) { return services.release(handle); },
-        dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); nativeRecoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
+        dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); nativeRecoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); ordinaryCurrent?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }
     return api;

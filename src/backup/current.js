@@ -1,6 +1,6 @@
 // A synchronous capture section, not a global patch of SugarCube's frozen Engine/State.
-function createCurrentCapture(host, codec) {
-    const data = createDataTools(host.JSON, createKnownGameMethods(host, true)), maxSignatureChars = 32 * 1024 * 1024;
+function createCurrentCapture(host, codec, ordinaryFile=false) {
+    const known=createKnownGameMethods(host,true), data = createDataTools(host.JSON, known), maxSignatureChars = 32 * 1024 * 1024;
     let selected = null, busy = false, disposed = false;
     function error(code, reason) { const e = new Error(reason); e.code = code; throw e; }
     function ready() {
@@ -16,10 +16,11 @@ function createCurrentCapture(host, codec) {
     }
     function fingerprint() {
         const state = host.State;
-        const text = data.signature({ id: host.Config.saves.id, domId: host.Story.domId,
+        const input = { id: host.Config.saves.id, domId: host.Story.domId,
             version: host.Config.saves.version, history: state.history, variables: state.variables,
             index: state.activeIndex, expired: state.expired || [], qc: state.qc,
-            seed: state.prng?.seed, pull: state.prng?.pull });
+            seed: state.prng?.seed, pull: state.prng?.pull };
+        const text=ordinaryFile?data.stringify(projectOrdinarySave(host,known,input).fingerprint):data.signature(input);
         if (text.length > maxSignatureChars) error('CAPTURE_LIMIT', 'Current source signature exceeds 32 Mi characters');
         return text;
     }
@@ -58,7 +59,7 @@ function createCurrentCapture(host, codec) {
                 host.document.addEventListener(type, block, { capture: true, passive: false }); listeners.push(type);
             }
             // No await, timer, network, storage or consumer progress callback in this section.
-            const result = codec.captureCurrent({ historyDepth: 'all' });
+            const result = codec.captureCurrent({ historyDepth: 'all',ordinaryFile });
             if (disposed) error('MODULE_DISPOSED', 'Module disposed during capture');
             if (signal?.aborted) error('CANCELLED', 'Capture cancelled before publication');
             if (!host.Engine.isIdle() || !matches(source)) error('SOURCE_CHANGED', 'Current source changed during capture');
