@@ -1427,6 +1427,15 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
         if(process.argv.includes('--editable-slots-consumer')&&profile==='combined'&&report.currentSessionCold){const probe=require('../tests/browser-editable-slots-consumer.cjs');report.editableSlotsCold=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(report.currentSessionInput)+','+JSON.stringify(report.editableSlotsImport)+')',report,'editableSlotsCold',300);if(report.editableSlotsCold.status!=='passed')throw Error('Editable slots cold restore failed');save();}
         if(process.argv.includes('--full-restore-recording-witness')&&profile==='combined'){const probe=require('../tests/browser-full-restore-recording-witness.cjs');report.fullRestoreRecordingWitness=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(process.argv.includes('--require-full-restore-recording'))+')',report,'fullRestoreRecordingWitness',180);if(report.fullRestoreRecordingWitness.status!=='passed')throw Error('Full restore count witness failed');save();}
         if(process.argv.includes('--loaded-slots-ui')&&profile==='combined'&&report.currentSessionCold){const probe=require('../tests/browser-loaded-slots-ui.cjs');report.loadedSlotsUICold=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(report.currentSessionInput)+','+JSON.stringify(report.loadedSlotsUI)+')',report,'loadedSlotsUICold',300);if(report.loadedSlotsUICold.status!=='passed')throw Error('Cold player loaded slots failed');save();}
+        if(process.argv.includes('--module-removal')&&profile==='combined'){
+            report.stage='module-removal';save();
+            const standalone={name:'AutoBackup2-backup-only',
+                base64:fs.readFileSync(path.join(build,'AutoBackup2-backup-only-0.1.0-m0.mod.zip')).toString('base64'),
+                sha:digest(fs.readFileSync(path.join(build,'backup-only','script/entry.js')))};
+            report.moduleRemoval=await require('../tests/browser-module-removal.cjs')({
+                client,waitFor,digest,combined:{...packages[0],sha:digest(expectedSource)},standalone});
+            save();
+        }
         report.status='passed';
         console.log(profile+': packaged source and independent startup passed');
     } catch(error) {
