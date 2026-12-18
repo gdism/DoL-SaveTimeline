@@ -397,3 +397,39 @@ test('passive slot markers round trip without evaluating expressions or admittin
  assert.equal(r.decoded.value.typedSupported,false);
  assert.equal(r.decoded.value.nativeEnvelope.state.history[0].variables.mod[1].text,'globalThis.slotExecuted=true');
 });
+
+test('DoL+ outfit color IDB delta regression for reported slots 1, 2 and 4',async()=>{
+ const results=await run(setup(),async function(){
+  const ids=[1,2,4],items=ids.map(slot=>{
+   const colors=slot===2?['red','green','blue']:['red',,'blue'];
+   if(slot!==1)colors.custom='extension';
+   const state={...base.state,delta:State.deltaEncode(base.state.history)};
+   delete state.history;
+   state.delta=JSON._real_parse(JSON._real_stringify(state.delta));
+   state.delta[0].variables.outfit=[{},{},{},{colors:{under_uppercustom:colors}}];
+   return {slot,data:state};
+  });
+  host.idb.getAllSaves=async()=>items;
+  host.idb.getSaveDetails=async()=>items.map(({slot})=>({...detail,slot}));
+  host.idb.getItem=async id=>items.find(v=>v.slot===id);
+  const list=await reader.enumerateRevisions(['idb']),out=[];
+  for(const item of list.value.slots){
+   const original=items.find(v=>String(v.slot)===item.slotRef.id);
+   let oldError;
+   try{dataTools.nativeData({envelope:{state:original.data}});}catch(e){oldError=[e.message,e.path];}
+   const read=await reader.read(item.slotRef,item.revision);
+   if(!read.ok)throw Error(JSON.stringify(read));
+   const state=codec.decode(read.value.text,Config.saves.id,Story.domId).value.nativeEnvelope.state;
+   const color=State.deltaDecode(state.delta)[0].variables.outfit[3].colors.under_uppercustom;
+   out.push({id:item.slotRef.id,status:item.status,path:item.warnings[0].path,oldError,color,extra:Object.hasOwn(color,'custom')});
+  }
+  return out;
+ });
+ const path='$.envelope.state.delta[0].variables.outfit[3].colors.under_uppercustom';
+ assert.equal(results.length,3);
+ for(const row of results){
+  assert.deepEqual([...row.oldError],['sparse or extended array',path]);
+  assert.equal(row.status,'observed');assert.equal(row.path,path);
+  assert.deepEqual([...row.color],['red',row.id==='2'?'green':null,'blue']);assert.equal(row.extra,false);
+ }
+});

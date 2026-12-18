@@ -25,6 +25,10 @@ module.exports=async function modSlots(){
     const q=store.get(id);
     q.onsuccess=()=>{
      const item=q.result,frames=item.data.history||item.data.delta;
+     const vars=frames[0].variables;
+     const colors=id===2?['red','green','blue']:['red',,'blue'];
+     if(id!==1)colors.custom='extension';
+     vars.outfit=[{},{},{},{colors:{under_uppercustom:colors}}];
      const shared={value:id},arr=[1,,3];arr.note='extra';
      frames[0].variables.ab2ModProbe=id===1?arr:id===2?{a:shared,b:shared}:{a:shared,b:shared,arr};
      store.put(item);
@@ -36,6 +40,9 @@ module.exports=async function modSlots(){
  const inventory=async()=>take(await a.enumerateSlotRevisions(['idb'])).slots.filter(s=>ids.includes(+s.slotRef.id));
  const before=await inventory();
  if(before.length!==3||before.some(s=>!s.warnings?.length||s.status!=='observed'))throw Error('Missing projected slots '+JSON._real_stringify(before));
+ const paths=before.map(s=>s.warnings.find(w=>w.code==='NATIVE_ARRAY_PROJECTED')?.path);
+ if(paths.some(path=>path!=='$.envelope.state.delta[0].variables.outfit[3].colors.under_uppercustom'))
+  throw Error('Expected reported path '+JSON._real_stringify(paths));
  by('shell-launch').click();
  const row=id=>document.querySelector('[data-key="slot:idb:manual:'+id+'"]');
  by('backup-refresh').click();
@@ -68,6 +75,9 @@ module.exports=async function modSlots(){
   if(take(a.captureSessionSnapshot()).wire!==current)throw Error('early apply');
   take(await a.applySessionRestore(ready.operationId));
   await idle();
+  const colors=sc.State.history[0].variables.outfit[3].colors.under_uppercustom;
+  if(colors[0]!=='red'||colors[1]!== (id===2?'green':null)||colors[2]!=='blue'||Object.hasOwn(colors,'custom'))
+   throw Error('Outfit mismatch '+id);
   const v=sc.State.history[0].variables.ab2ModProbe;
   const arr=id===1?v:v?.arr;
   if(id!==2&&(!arr||arr[1]!==null||arr[2]!==3||Object.hasOwn(arr,'note')))throw Error('array mismatch '+id);
@@ -76,5 +86,5 @@ module.exports=async function modSlots(){
  }
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
- return {status:'passed',restored,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',restored,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };
