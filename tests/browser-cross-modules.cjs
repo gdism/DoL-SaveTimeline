@@ -69,6 +69,25 @@ module.exports=async function crossModules(input){
    ensure(newer!==current&&flow.inspect().phase==='ready','expected newer progress before confirmation');
   }
   stage('cross-apply');const proto=IDBObjectStore.prototype,add=proto.add;
+  if(input.close){
+   stage('close-after-confirmation');
+   let stop;
+   const barrier=new Promise(resolve=>{stop=resolve;});
+   try{
+    proto.add=function(value,...args){
+     if(this.transaction.db.name==='AutoBackup2.CloneExecution'&&this.name==='events'&&
+        value.operationId===state.operationId&&value.stage==='data-armed'){
+      // Model losing the process after commit, before the awaiting code runs.
+      this.transaction.oncomplete=()=>stop(value.revision);
+     }
+     return add.call(this,value,...args);
+    };
+    const revision=await Promise.race([barrier,flow.apply().then(v=>{throw Error('Missed interruption '+v.code);})]);
+    ensure(flow.inspect().active&&take(b.captureSessionSnapshot()).wire===current,'application raced close');
+    return {status:'passed',interrupted:true,operationId:state.operationId,protectionId:state.protectionId,
+      sha:input.sha,revision,native,nodeId,nodeHash};
+   }finally{proto.add=add;}
+  }
   let lateCancel=null,done;
   try{
    if(input.faults)proto.add=function(value,...args){
