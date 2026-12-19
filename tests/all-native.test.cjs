@@ -200,7 +200,7 @@ test('ordinary all routes failed and one-sided slots to inert copies and cannot 
    const listed=[1,2,4].map(id=>({slotRef:{backend:'idb',kind:'manual',id:String(id)},
     metadataOnly:true,status:'observed',revision:'list-'+id,...(id===4?{missing:'details'}:{})}));
    api.listBackupChoices=async()=>ok({slots:listed,backends:[{backend:'idb',keysChecked:true,status:'available'},{backend:'legacy',status:'available'}]});
-   api.readListedSlot=async ref=>ref.id==='1'?ok({text:'normal',revision:'a'.repeat(64)}):failure('UNKNOWN_TYPE','conversion');
+   api.readListedSlot=async ref=>ref.id==='1'?ok({text:'normal',revision:'a'.repeat(64)},[{code:'NATIVE_ARRAY_PROJECTED'}]):failure('UNKNOWN_TYPE','conversion');
    api.checkSlotRevision=async()=>ok({status:'observed',revision:'a'.repeat(64)});
    api.prepareIDBRecordCopy=async(ids,s,tokens)=>ok({graphVerified:true,blob:{text:async()=>JSON.stringify([ids,tokens])}});
    const policy={includeCurrent:false,preserveOriginals:true};
@@ -211,7 +211,7 @@ test('ordinary all routes failed and one-sided slots to inert copies and cannot 
  })()`);
  assert.equal(r.q.ok,true,JSON.stringify(r.q));assert.equal(r.q.value.scope,'partial-native-with-originals');
  assert.equal(r.q.value.saves.length,1);assert.equal(r.q.value.missingItems.length,2);
- assert.equal(r.q.value.idbCopy,'[[2,4],["list-2","list-4"]]');
+ assert.equal(r.q.value.idbCopy,'[[2,4,1],["list-2","list-4","list-1"]]');
  assert.equal(r.clone.code,'REQUEST_INVALID');assert.equal(r.stale.code,'SOURCE_CHANGED');
 });
 

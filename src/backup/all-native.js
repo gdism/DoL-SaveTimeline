@@ -19,7 +19,7 @@ function createAllNativeCollector(host, api) {
             const preserve=input.preserveOriginals===true;
             if(Object.hasOwn(input,'preserveOriginals')&&(!preserve||Object.keys(input).some(k=>!['includeCurrent','preserveOriginals'].includes(k))))
                 issue('REQUEST_INVALID','Only ordinary backup may offer preservation-only copies');
-            const failedIDB=[],missingItems=[];
+            const failedIDB=[],projectedIDB=[],missingItems=[];
             if(input.includePhysicalAttachments&&(!input.includeImplicitRecords||!input.includeStoredAttachments))issue('REQUEST_INVALID','Physical snapshot requires normal metadata and stored attachment selection');
             if(input.includeCurrentSession&&!input.includeCurrent)issue('REQUEST_INVALID','Complete current session requires current native body');let currentSession=null;
             let attachmentBudgets=null;
@@ -130,6 +130,8 @@ function createAllNativeCollector(host, api) {
                     continue;
                 }
                 const source=value(result);
+                if(item.listed!==undefined&&needsIDBOriginal(result))
+                    projectedIDB.push({slotRef:item.slotRef,revision:item.listed});
                 if(!sha.test(source.revision)||item.listed===undefined&&source.revision!==item.revision)
                     issue('SOURCE_CHANGED','Native slot changed during collection');
                 retain({kind:'slot',text:source.text,slotRef:{...item.slotRef},sourceRevision:source.revision});
@@ -169,8 +171,8 @@ function createAllNativeCollector(host, api) {
                 missingItems.push({kind:'legacy',ref:'saves',code:legacyFailure});
             }
             let idbCopy;
-            if(failedIDB.length){
-                idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
+            if(failedIDB.length||projectedIDB.length){
+                idbCopy=await preserveFailedIDBChoices(api,[...failedIDB,...projectedIDB],signal);
                 check(signal);
             }
             const final=await scan();check(signal);
@@ -178,7 +180,7 @@ function createAllNativeCollector(host, api) {
             if(preserve&&!await verifySelectedSlotRevisions(api,saves.filter(s=>s.slotRef?.backend==='idb'),signal))
                 issue(signal.aborted?'CANCELLED':'SOURCE_CHANGED','IDB content changed during collection');
             check(signal);
-            return ok({scope:idbCopy||legacyCopy?'partial-native-with-originals':'all-native-saves',
+            return ok({scope:missingItems.length?'partial-native-with-originals':idbCopy?'native-with-originals':'all-native-saves',
                 ...(idbCopy?{idbCopy}:{}),...(legacyCopy?{legacyCopy}:{}),...(missingItems.length?{missingItems}:{}),saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),

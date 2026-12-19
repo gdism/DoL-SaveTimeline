@@ -41,7 +41,7 @@ async function verifyArchiveIDBCopy(host, wire, missing, saves) {
         }
         if(!present)invalid();
         if(!Number.isSafeInteger(id)||id<0||id>=10000||
-            !gaps.has('idb:'+id)||converted.has(String(id)))invalid();
+            gaps.has('idb:'+id)===converted.has(String(id)))invalid();
     }
     return {ids,sha256:copy.sha256,loadable:false,graphVerified:false};
 }
@@ -163,6 +163,9 @@ function createFullArchive(host) {
                 const copy=await verifyArchiveIDBCopy(host,input.idbCopy,missingItems,input.saves);
                 cancelled(signal);
                 manifest.selection.idbOriginals=copy.ids;
+                const converted=new Set(input.saves.filter(s=>s.slotRef?.backend==='idb').map(s=>s.slotRef.id));
+                for(const id of copy.ids)if(converted.has(String(id)))
+                    warnings.push({code:'IDB_PROJECTION_WITH_ORIGINAL',slotId:id,reason:'普通档可能丢失结构；同时收录只读 IDB 结构副本。'});
                 await add('originals/idb.json',byteTools.bytes(input.idbCopy),{
                     kind:'idb-originals',formatVersion:'ab2-idb-copy-v1',sourceRevision:copy.sha256
                 });

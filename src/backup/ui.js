@@ -291,7 +291,8 @@ function installBackupUI(host, api) {
                     request.missingItems = [savedOnly];
                     if (savedOnly.kind === 'rewind') request.missingItems.push({ kind: 'current', ref: 'current', code: 'NOT_SELECTED' });
                 }
-                if(result.value.idbCopy||result.value.legacyCopy){
+                if(result.value.idbCopy)request.idbCopy=result.value.idbCopy;
+                if(result.value.missingItems?.length){
                     retryRequest={...request,...(result.value.idbCopy?{idbCopy:result.value.idbCopy}:{}),
                         ...(result.value.legacyCopy?{legacyCopy:result.value.legacyCopy}:{}),
                         missingItems:[...(request.missingItems||[]),...result.value.missingItems]};
@@ -349,6 +350,7 @@ function installBackupUI(host, api) {
                         for(const w of result.warnings||[]){
                             if(w.code?.startsWith('NATIVE_'))slotWarnings.add(item.label.split(' · ')[0]+' '+w.reason+' '+(w.path||''));
                         }
+                        if(item.slotRef.backend==='idb'&&item.metadataOnly&&needsIDBOriginal(result))failedIDB.push(item);
                         retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: result.value.revision });
                     } else if (item.group === 'implicit') {
                         const result = await api.readImplicit(item.backupId);
@@ -372,7 +374,7 @@ function installBackupUI(host, api) {
                 if(failedIDB.length){
                     try{
                         request.idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
-                        slotWarnings.add('缺件包将保留 IDB 结构副本 originals/idb.json，不能直接读档。');
+                        slotWarnings.add('原始 IDB 记录已另附在 originals/idb.json，不能直接读档。');
                     }catch(error){
                         slotWarnings.add('IDB 结构副本未保留：'+error.message);
                         missingItems.push({kind:'idb-originals',ref:'originals/idb.json',code:'IDB_COPY_FAILED'});
@@ -444,7 +446,7 @@ function installBackupUI(host, api) {
             if(request.idbCopy)slotWarnings.add('originals/idb.json 只保留结构副本，不能直接读档。');
             prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
             const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
-            say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :
+            say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；不含 mod、设置、日志或回溯链。' :
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
                 (warningCodes.includes('IMPLICIT_ATTACHMENT_NOT_INCLUDED')?'有隐式主体未附对应链，不能据此整组恢复到原备份库。':'')+

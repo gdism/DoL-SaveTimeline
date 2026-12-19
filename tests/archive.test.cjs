@@ -432,12 +432,18 @@ test('v14 preserves unconvertible IDB data only in partial packages and never pu
   const again=await inspector.inspect(mixed.value.bytes,BB);
   request.missingItems[0].ref='idb:1';
   const wrong=await builder.build(request);
-  return {stopped,checked,again,wrong};
+  request.missingItems=[];
+  request.saves=[{kind:'slot',slotRef:{backend:'idb',kind:'manual',id:'4'},text,sourceRevision:'a'.repeat(64)}];
+  const paired=await builder.build(request);
+  const projected=await inspector.inspect(paired.value.bytes,BB);
+  return {stopped,checked,again,wrong,projected};
  });
  assert.equal(r.stopped?.code,'MISSING_CONTENT',JSON.stringify(r));
  assert.equal(r.checked.ok,true,JSON.stringify(r.checked));assert.equal(r.checked.value.saves.length,0);
  assert.equal(r.checked.value.manifest.completion,'partial');assert.equal(r.checked.value.idbOriginals.loadable,false);
  assert.equal(r.again.value.saves.length,1);assert.equal(r.wrong.ok,false);
+ assert.equal(r.projected.value.saves.length,1);assert.equal(r.projected.value.idbOriginals.ids[0],4);
+ assert.equal(r.projected.value.manifest.warnings[0].code,'IDB_PROJECTION_WITH_ORIGINAL');
 });
 
 test('v14 opaque legacy container survives without parsing its inner text or publishing a save',async()=>{

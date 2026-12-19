@@ -156,7 +156,7 @@ function createFullArchiveInspector(host){
             if(!manifest||manifest.bytes.length>8388608)error('ARCHIVE_FORMAT_INVALID','Missing or oversized manifest');
             const m=raw.parsePlain(decoder.decode(manifest.bytes),8388608);
             if(!Number.isInteger(m.packageVersion)||m.packageVersion<1||m.packageVersion>14||
-                (m.packageVersion===14&&(m.completion!=='partial'||!Array.isArray(m.entries)||!m.entries.some(e=>
+                (m.packageVersion===14&&(!Array.isArray(m.entries)||!m.entries.some(e=>
                     e?.kind==='idb-originals'&&e.path==='originals/idb.json'&&Array.isArray(m.selection?.idbOriginals)&&m.selection.idbOriginals.length||
                     e?.kind==='legacy-original'&&e.path==='originals/legacy.json'&&m.selection?.legacyOriginal?.loadable===false)))||
                 !uuid(m.requestId)||!text(m.producerVersion)||m.coverage?.scope!=='selected-content'||

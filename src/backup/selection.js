@@ -96,6 +96,9 @@ async function selectedLiveLibrary(api,budgets,signal){
     return {wire,budgets:createDataTools(JSON).nativeData(budgets)};
 }
 
+function needsIDBOriginal(result){
+    return result.warnings?.some(w=>['NATIVE_ARRAY_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_ALIAS_PROJECTED'].includes(w.code));
+}
 async function preserveFailedIDBChoices(api,items,signal){
     const ids=items.map(item=>Number(item.slotRef.id));
     const result=await api.prepareIDBRecordCopy(ids,signal,items.map(item=>item.revision));
