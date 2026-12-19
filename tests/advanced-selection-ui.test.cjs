@@ -84,3 +84,18 @@ test('selective recheck excludes unrelated slots and releases a stale handle',as
  item.checked=true;item.onchange();by('main').click();await settle();
  assert.deepEqual(seen,['1']);assert.deepEqual(released,['h']);
 });
+
+test('ordinary all rejects a slot body changed while packing even when listing metadata stayed constant',async()=>{
+ const {api,by,released}=setup();
+ const ref={id:'1',backend:'idb',kind:'manual'};
+ api.collectAllNativeSaves=async()=>({ok:true,value:{
+  saves:[{kind:'slot',text:'frozen',slotRef:ref,sourceRevision:'before'}],
+  counts:{current:0,slots:1,implicit:0}}});
+ let checked=0;
+ api.checkSlotRevision=async(s,revision)=>{
+  assert.equal(s.id,'1');assert.equal(revision,'before');checked++;
+  return {ok:true,value:{status:'observed',revision:'after'}};
+ };
+ by('all-native').click();await settle();
+ assert.equal(checked,1);assert.deepEqual(released,['h']);assert.ok(by('main').disabled);
+});

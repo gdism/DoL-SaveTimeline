@@ -415,7 +415,9 @@ function installBackupUI(host, api) {
                 }
                 return;
             }
-            if (!collected) {
+            // The collector's bookend check predates ZIP creation. Every ordinary
+            // publication must recheck its exact sources after the asynchronous build.
+            {
                 const manifest=result.value.manifest;
                 const original=request.idbCopy?{ids:manifest?.selection?.idbOriginals,
                     sha256:manifest?.entries?.find(e=>e.kind==='idb-originals')?.sourceRevision}:null;
