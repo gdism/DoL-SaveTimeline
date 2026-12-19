@@ -13,7 +13,8 @@ function setup(extra={}){
  for(const name of ['selection','ui'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/'+name+'.js'),'utf8'),context);
  const ok=value=>({ok:true,value}),no={ok:false,code:'UNAVAILABLE'},requests=[],released=[];
  const state={revision:'a',change:false,missing:false};
- const api={inspectConnectedRewindExport:()=>no,inspectMods:()=>no,inspectCurrentProgress:()=>no,listImplicit:()=>ok({entries:[]}),
+ const api={inspectConnectedRewindExport:()=>no,inspectMods:()=>no,inspectCurrentProgress:()=>{throw Error('no deep inspection in listing');},
+  observeOrdinaryCurrent:()=>no,listBackupChoices:()=>api.enumerateSlotRevisions(),listImplicit:()=>ok({entries:[]}),
   enumerateSlotRevisions:()=>ok({backends:[],slots:['1','2'].map(id=>({slotRef:{backend:'idb',kind:'manual',id},status:'observed',revision:state.revision}))}),
   readSlot:async ref=>state.missing&&ref.id==='2'?no:ok({revision:state.revision,text:'body'}),
   prepareFullExport:async request=>{requests.push(request);if(state.change)state.revision='b';return ok({handle:'h',byteCount:42});},
