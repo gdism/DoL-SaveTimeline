@@ -256,7 +256,7 @@ test('BBBA layout: single sidebar entry, backup tab order, centralized real budg
     assert.equal(doc.getElementById('ab2-shell-launch'), null);
 });
 
-test('plain copy avoids 全量->完整 corruption, 0.5s hover tip, 5s quiet refresh, and log export work', async () => {
+test('plain copy avoids 全量->完整 corruption, 0.5s hover tip, event-driven quiet refresh, and log export work', async () => {
     const env = createMockEnv(false);
     const { doc, shell, calls, timers, intervals, downloads } = env;
 
@@ -269,13 +269,11 @@ test('plain copy avoids 全量->完整 corruption, 0.5s hover tip, 5s quiet refr
     assert.ok(!sample.includes('隐式备份') && !sample.includes('缺件包') && !sample.includes('manifest') && !sample.includes('CODEC_UNSUPPORTED_TYPE'));
     assert.ok(sample.includes('自动备份') && sample.includes('不完整备份包') && sample.includes('清单') && sample.includes('并非存档损坏'));
 
-    // 5s quiet refresh runs only when open & idle
-    const refreshLoop = [...intervals.values()].find(i => i.ms === 5000);
-    assert.ok(refreshLoop);
-    refreshLoop.fn();
+    // Opening and selecting the tab refresh on demand. No polling of game or DOM.
+    assert.equal(intervals.size, 0);
     assert.equal(calls.quiet, 1);
     calls.busy = true;
-    refreshLoop.fn();
+    shell.selectTab('backup');
     assert.equal(calls.quiet, 1);
 
     // 0.5s hover tip appears after 500ms and hides on mousedown

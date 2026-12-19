@@ -147,3 +147,18 @@ test('ordinary inspection ignores array methods controlled by a mod',()=>{
  });
  assert.equal(r.ran,0);
 });
+
+test('observing progress touches neither history bodies nor live payload and preserves selection',()=>{
+ const r=run(setup(),function(){
+  const ordinary=createCurrentCapture(host,codec,true);
+  const chosen=ordinary.inspect();
+  let reads=0;
+  for(const vars of [State.variables,State.history[0].variables])
+    Object.defineProperty(vars,'trap',{enumerable:true,configurable:true,get(){reads++;throw Error('body');}});
+  const observed=ordinary.observe();
+  delete State.variables.trap;delete State.history[0].variables.trap;
+  return {reads,observed,file:ordinary.capture({historyDepth:'all',token:chosen.value.token})};
+ });
+ assert.equal(r.reads,0);assert.equal(r.observed.value.historyCount,2);
+ assert.equal(r.observed.value.token,undefined);assert.equal(r.file.ok,true);
+});

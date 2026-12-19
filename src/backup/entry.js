@@ -143,6 +143,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
         collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
+        observeOrdinaryCurrent:()=>ordinaryCurrent?ordinaryCurrent.observe():failure('ENGINE_UNSUPPORTED','observe-current'),
         inspectOrdinaryCurrent:()=>ordinaryCurrent?ordinaryCurrent.inspect():failure('ENGINE_UNSUPPORTED','inspect-current'),
         captureOrdinaryCurrent:(policy,options)=>ordinaryCurrent?ordinaryCurrent.capture(policy,options):failure('ENGINE_UNSUPPORTED','capture-current'),
         inspectCurrentProgress: function () {
@@ -154,7 +155,7 @@ function createBackupModule(adapter, services, host, options) {
         prepareLegacyTextCopy:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-legacy-text')):prepareLegacyTextCopy(host,options),
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
-        listBackupChoices:()=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host)).then(r=>services.reportSlotResult('listing',r)),
+        listBackupChoices:(options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host),options).then(r=>services.reportSlotResult('listing',r)),
         checkSlotRevision:(ref,expected)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','check-slot-revision')):
             backupSlotReader().readRevision(ref,expected).then(r=>services.reportSlotResult('revision',r,ref)),
         readListedSlot:(ref,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','read-listed-slot')):backupSlotReader().readListed(ref,listed).then(r=>services.reportSlotResult('selected',r,ref)),

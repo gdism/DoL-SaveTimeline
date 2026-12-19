@@ -165,8 +165,11 @@ function createSlotReader(host,passiveLegacy=false,readPair,inventoryKeys) {
     function asFailure(e, phase, slotRef) {
         return failure(e.code || 'SLOT_READ_FAILED', phase, {slotRef:slotRef || null, reason:e.message, path:e.path || null, ...(e.cause ? {cause:{...sourceFailureDetails({details:{cause:e.cause}}), slotRef:slotRef || null}} : {})});
     }
-    async function listChoices(readKeys){
-        const legacy=await enumerate(['legacy'],true);
+    async function listChoices(readKeys,options){
+        // Legacy stores every slot inside one compressed value. Only open it on explicit demand.
+        const legacy=options?.metadataOnly
+            ? ok({slots:[],backends:[{backend:'legacy',status:'deferred'}]})
+            : await enumerate(['legacy'],true);
         if(!legacy.ok)return legacy;
         const {slots,backends}=legacy.value;
         try{

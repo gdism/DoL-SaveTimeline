@@ -524,6 +524,22 @@ test('ordinary legacy reads game-bound raw text or UTF16 without invoking reviva
  assert.equal(r.reads,5);assert.equal(r.revivals,0);assert.equal(r.decompressions,3);
 });
 
+test('quiet listing never opens the legacy container or reads a slot body',async()=>{
+ const r=await run(setup(),async function(){
+  let reads=0;
+  host.Save={slots:{length:1,get(){reads++;}}};
+  host.localStorage={getItem(){reads++;return 'packed';}};
+  const id=Story.domId;
+  host.storage={name:'localStorage',id,persistent:true,_prefix:id+'.',_engine:host.localStorage};
+  host.idb.getItem=()=>{reads++;};
+  const list=await createSlotReader(host,true).listChoices(undefined,{metadataOnly:true});
+  return {reads,list};
+ });
+ assert.equal(r.reads,0);
+ assert.equal(r.list.value.backends.find(b=>b.backend==='legacy').status,'deferred');
+ assert.equal(r.list.value.backends.find(b=>b.backend==='idb').status,'available');
+});
+
 test('passive legacy inventory reads the entire stored range once and never falls back to revival',async()=>{
  const r=await run(setup(),async function(){
   let getters=0,reads=0,parses=0,changed=false;

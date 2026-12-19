@@ -5,9 +5,6 @@ function installAutoBackupShell(host, api, hooks) {
     const win = doc.defaultView || (typeof window !== 'undefined' ? window : host);
     const setTimer = (fn, ms) => (host.setTimeout || setTimeout)(fn, ms);
     const clearTimer = id => (host.clearTimeout || clearTimeout)(id);
-    const setLoop = (fn, ms) => (host.setInterval || setInterval)(fn, ms);
-    const clearLoop = id => (host.clearInterval || clearInterval)(id);
-
     const SHELL_ID = 'ab2-shell';
     const TABS = [
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
@@ -158,7 +155,7 @@ function installAutoBackupShell(host, api, hooks) {
     ].join('\n');
 
     let shell = null, tip = null, launchBtn = null, badge = null, backupBar = null;
-    let tipTimer = null, tipOwner = null, copyTimer = null, refreshTimer = null, relocateTimer = null;
+    let tipTimer = null, tipOwner = null;
     let activeTab = 'backup', activeLibSub = 'loaded', disposed = false;
     const cleanup = [], slots = {};
 
@@ -615,7 +612,8 @@ function installAutoBackupShell(host, api, hooks) {
         }
         hideTip();
         if (!shell.hidden) {
-            if (activeTab === 'library') selectLibrarySubtab(activeLibSub);
+            if (activeTab === 'backup') runQuietRefresh();
+            else if (activeTab === 'library') selectLibrarySubtab(activeLibSub);
             else if (activeTab === 'other') void refreshFirstExportStatus();
             else if (activeTab === 'rewind') {
                 const rp = doc.getElementById('ab2-rewind-panel');
@@ -655,26 +653,16 @@ function installAutoBackupShell(host, api, hooks) {
         }
     }
 
-    function startCopyLoop() {
-        if (copyTimer || disposed) return;
-        copyTimer = setLoop(() => { try { applyCopy(); } catch (_) {} }, 500);
-    }
-    function stopCopyLoop() { if (copyTimer) { clearLoop(copyTimer); copyTimer = null; } }
-
     function runQuietRefresh() {
         if (!shell || shell.hidden || disposed || doc.hidden) return;
         if (activeTab !== 'backup' || hooks?.isBusy?.()) return;
         if (badge) badge.textContent = '静默刷新中…';
-        Promise.resolve(hooks?.refreshQuiet?.()).finally(() => {
-            if (badge && !disposed) badge.textContent = '已自动刷新';
+        Promise.resolve(hooks?.refreshQuiet?.()).then(() => {
+            if (badge && !disposed) badge.textContent = '需要时可手动刷新来源';
+        }, () => {
+            if (badge && !disposed) badge.textContent = '刷新失败，请手动重试';
         });
     }
-
-    function startRefreshLoop() {
-        if (refreshTimer || disposed) return;
-        refreshTimer = setLoop(runQuietRefresh, 5000);
-    }
-    function stopRefreshLoop() { if (refreshTimer) { clearLoop(refreshTimer); refreshTimer = null; } }
 
     function tipInfoFor(node) {
         let elNode = node;
@@ -758,9 +746,6 @@ function installAutoBackupShell(host, api, hooks) {
         syncSidebarPosition();
         shell.hidden = false;
         selectTab(key || activeTab || 'backup');
-        applyCopy();
-        startCopyLoop();
-        startRefreshLoop();
         const activeBtn = shell.querySelector?.('.ab2-tab.tab-selected');
         activeBtn?.focus?.();
     }
@@ -769,8 +754,6 @@ function installAutoBackupShell(host, api, hooks) {
         if (!shell || disposed) return;
         hideTip();
         shell.hidden = true;
-        stopCopyLoop();
-        stopRefreshLoop();
         hooks?.deactivateLoadedSlots?.();
         hooks?.closeLibraryInline?.();
     }
@@ -779,7 +762,7 @@ function installAutoBackupShell(host, api, hooks) {
     relocate();
     selectTab('backup');
     selectLibrarySubtab('loaded');
-    relocateTimer = setLoop(() => { if (!disposed) { relocate(); if (shell && !shell.hidden) syncSidebarPosition(); } }, 1500);
+    on(win, 'resize', () => { if (!disposed && !shell.hidden) syncSidebarPosition(); });
     on(doc.body, 'click', event => {
         if (!shell || shell.hidden || disposed) return;
         const bar = doc.getElementById('ui-bar');
@@ -791,6 +774,9 @@ function installAutoBackupShell(host, api, hooks) {
     if (host.jQuery) {
         const target = host.jQuery(doc), ev = ':storyready.ab2Shell';
         target.on(ev, relocate);
+        const passage = ':passageend.ab2Shell';
+        target.on(passage, runQuietRefresh);
+        cleanup.push(() => target.off(passage, runQuietRefresh));
         cleanup.push(() => target.off(ev, relocate));
     }
 
@@ -810,9 +796,6 @@ function installAutoBackupShell(host, api, hooks) {
             if (disposed) return;
             disposed = true;
             hideTip();
-            stopCopyLoop();
-            stopRefreshLoop();
-            if (relocateTimer) { clearLoop(relocateTimer); relocateTimer = null; }
             for (const fn of cleanup) try { fn(); } catch (_) {}
             shell?.remove();
             tip?.remove();

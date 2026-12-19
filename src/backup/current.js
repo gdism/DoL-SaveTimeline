@@ -35,6 +35,13 @@ function createCurrentCapture(host, codec, ordinaryFile=false) {
             record.allowed === host.Config.saves.isAllowed && record.marshal === host.State.marshalForSave && record.signature === fingerprint();
     }
     function fail(e, phase) { return failure(e.code || 'CAPTURE_FAILED', phase, { reason: e.message, path: e.path || null }); }
+    // A listing is never a capture token. Bind the actual source only on Prepare.
+    function observe() {
+        try {
+            ready();
+            return ok({ historyCount: host.State.history.length, activeIndex: host.State.activeIndex });
+        } catch (e) { return fail(e, 'observe-current'); }
+    }
     function inspect() {
         try {
             ready();
@@ -70,5 +77,5 @@ function createCurrentCapture(host, codec, ordinaryFile=false) {
             if (acquired) busy = false;
         }
     }
-    return Object.freeze({ inspect: inspect, capture: capture, dispose: function () { disposed = true; selected = null; } });
+    return Object.freeze({ observe, inspect: inspect, capture: capture, dispose: function () { disposed = true; selected = null; } });
 }

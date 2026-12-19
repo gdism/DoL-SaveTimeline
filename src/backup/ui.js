@@ -199,18 +199,23 @@ function installBackupUI(host, api) {
                 if (!page.ok) { say('读取下一页失败：' + describe(page)); return; }
                 addImplicit(page.value.entries); cursor = page.value.nextCursor;
             } else {
-                const results = await Promise.allSettled([api.listBackupChoices?api.listBackupChoices():enumerateBackupChoices(api), api.listImplicit({ limit: 100 }), api.inspectMods(), api.inspectOrdinaryCurrent?api.inspectOrdinaryCurrent():api.inspectCurrentProgress()]);
+                const results = await Promise.allSettled([api.listBackupChoices({metadataOnly:quiet}), api.listImplicit({ limit: 100 }), api.inspectMods(), api.observeOrdinaryCurrent()]);
                 if (token !== generation || disposed) return;
+                const priorLegacy = quiet ? inventory.filter(item => item.slotRef?.backend === 'legacy') : [];
                 inventory = []; notices = []; cursor = null;
                 const values = results.map((result, index) => result.status === 'fulfilled' ? result.value :
                     failure('SOURCE_READ_FAILED', 'ui-refresh', { reason: ['槽位', '隐式库', 'mod', '当前进度'][index] + '：' + String(result.reason?.message || result.reason) }));
                 const [slots, hidden, mods, current] = values;
-                inventory.push({ key: 'current', group: 'current', label: '当前进度' + (current.ok ? ' · 全部原生历史 ' + current.value.historyCount + ' 帧' : ''),
+                inventory.push({ key: 'current', group: 'current', label: '当前进度' + (current.ok ? ' · 准备时采集全部原生历史 ' + current.value.historyCount + ' 帧' : ''),
                     available: current.ok, reason: current.ok ? '' : describe(current), revision: current.ok ? current.value.token : null });
                 inventory.push({key:'current-session',group:'session',requires:'current',label:'当前完整会话（同时勾选当前进度）',
                     available:current.ok&&typeof api.captureSessionSnapshot==='function',reason:'当前会话不可用',revision:current.ok?current.value.token:null});
                 if (slots.ok) {
                     for(const backend of slots.value.backends||[]){
+                        if(backend.backend==='legacy' && backend.status==='deferred'){
+                            inventory.push(...priorLegacy);
+                            notices.push('旧式槽位需手动点击“刷新来源”读取。本次未重新检查，准备时会核对所选版本。');
+                        }
                         if(backend.status==='failed')notices.push(backend.backend+' 列表读取失败：'+describe(backend.error));
                         if(backend.metadataOnly)notices.push((backend.keysChecked?'IDB 已核对正文位置。':'IDB 未核对正文位置，仅显示有详情的位置。')+'准备时读取当时的正文并核验，普通档不保留所有原库结构。');
                     }
@@ -305,7 +310,7 @@ function installBackupUI(host, api) {
                     const capturedAt=new Date().toISOString();
                     const session=selected.some(i=>i.key==='current-session')?api.captureSessionSnapshot():null;
                     if(session&&!session.ok){say('完整会话采集失败：'+describe(session));return;}
-                    const captured = (api.captureOrdinaryCurrent||api.captureNativeSave)({ historyDepth: 'all', token: current.revision }, { signal: signal });
+                    const captured = (api.captureOrdinaryCurrent||api.captureNativeSave)({ historyDepth: 'all' }, { signal: signal });
                     if (!captured.ok) { say('当前进度采集失败，请刷新并重新选择：' + describe(captured)); return; }
                     for(const w of captured.warnings||[])slotWarnings.add('当前进度 '+(w.reason||w.code)+' '+(w.path||''));
                     retainSave({ kind: 'current', text: captured.value.text });
