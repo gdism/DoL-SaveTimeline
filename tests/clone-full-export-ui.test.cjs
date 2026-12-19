@@ -9,6 +9,19 @@ function fixture(){
  var flow=createCloneFullExportFlow(host,api);`,ctx);
  return {calls,control,run:s=>vm.runInContext(s,ctx)};
 }
+test('ready state reports lossy conversions before download without exposing arbitrary warning text',async()=>{
+ const e=fixture();
+ const r=await e.run(`(async()=>{
+  const original=api.prepareCloneContentExport;
+  api.prepareCloneContentExport=async(...args)=>({...await original(...args),
+   warnings:[{code:'NATIVE_ARRAY_PROJECTED',reason:'secret'},{code:'NATIVE_ALIAS_PROJECTED'}]});
+  await flow.prepare(config);
+  return flow.inspect().result;
+ })()`);
+ assert.match(r.value.conversionNotice,/数组空位/);
+ assert.match(r.value.conversionNotice,/共享引用/);
+ assert.doesNotMatch(r.value.conversionNotice,/secret/);
+});
 test('full export freezes parameters; preparation cannot download and success requires independent click',{timeout:5000},async()=>{
  const e=fixture();const pending=e.run('var p=flow.prepare(config);config.budgets.runtimeLogBudget.maxEntries=1;p');const r=await pending;
  assert.equal(r.ok,true);assert.equal(e.control.request.runtimeLogBudget.maxEntries,20000);assert.deepEqual(e.calls,['prepare']);

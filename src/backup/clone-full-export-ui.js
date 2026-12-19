@@ -30,8 +30,16 @@ function createCloneFullExportFlow(host, api, ownerDisposed) {
                     q?.selectionForced !== true || q.pendingLogsIncluded !== true || q.completion !== 'complete' ||
                     !Array.isArray(q.missingItems) || q.missingItems.length)
                 throw Object.assign(Error('共用清单完整准备回执尚未核验'), { code: 'EXPORT_PREPARATION_UNVERIFIED' });
+            const notices=[];
+            const labels={NATIVE_ARRAY_PROJECTED:'数组空位或额外属性',NATIVE_ALIAS_PROJECTED:'共享引用',
+                NATIVE_CLASS_PROJECTED:'对象原型及私有状态'};
+            for(const warning of r.warnings||[]){
+                const code=warning?.code;
+                if(typeof code==='string'&&Object.hasOwn(labels,code)&&!notices.includes(labels[code]))notices.push(labels[code]);
+            }
+            const conversionNotice=notices.length?'注意，普通存档转换可能丢失'+notices.join('、')+'。完整清单不保证原库结构无损。':'';
             prepared = candidate; candidate = null;
-            result = ok({ prepared: true, filename: prepared.filename, byteCount: prepared.byteCount, sha256: prepared.sha256,
+            result = ok({ prepared: true, conversionNotice, filename: prepared.filename, byteCount: prepared.byteCount, sha256: prepared.sha256,
                 selectionForced: true, completion: 'complete', cloneContentExport: data.nativeData(q), downloadRequested: false, diskConfirmed: false, fullClone: false });
             phase = 'ready'; return result;
         } catch (e) { result = failure(e.code || 'EXPORT_PREPARATION_FAILED', 'prepare-player-full-export', { reason: e.message, downloadRequested: false, diskConfirmed: false }); phase = e.code === 'CANCELLED' ? 'cancelled' : 'error'; return result; }
@@ -94,7 +102,7 @@ function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
         else if (localError) message.textContent = '尚未准备：' + localError + '。补齐后手动重试。';
         else if (s.active) message.textContent = '正在收集并核验完整清单，尚未请求下载。';
         else if (s.phase === 'download-requested') message.textContent = '已向浏览器请求下载，请在下载列表确认文件落盘；模组不能确认磁盘已保存。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
-        else if (s.phase === 'ready') message.textContent = '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
+        else if (s.phase === 'ready') message.textContent = (r?.value?.conversionNotice||'') + '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
         else if (r && !r.ok) message.textContent = '未完成：' + r.code + (r.details?.reason ? '：' + r.details.reason : '') +
             (r.details?.missingItems?.length ? '；缺件：' + r.details.missingItems.map(v => v.name || v.ref || v.kind || v.code).join('；') : '') + '。未自动缩减或重试；请处理原因后手动重试。';
         else if (s.phase === 'cancelled') message.textContent = '已取消准备，未请求下载；持久数据未删除。';
