@@ -214,3 +214,17 @@ test('ordinary all routes failed and one-sided slots to inert copies and cannot 
  assert.equal(r.q.value.idbCopy,'[[2,4],["list-2","list-4"]]');
  assert.equal(r.clone.code,'REQUEST_INVALID');assert.equal(r.stale.code,'SOURCE_CHANGED');
 });
+
+test('only explicit ordinary-all can preserve an unreadable legacy store',async()=>{
+ const r=await setup(0).run(`(async()=>{
+  let count=0;
+  api.listBackupChoices=async()=>ok({slots:[],backends:[{backend:'idb',status:'available',keysChecked:true},
+   {backend:'legacy',status:'failed',error:{code:'SLOT_READ_FAILED'}}]});
+  api.prepareLegacyTextCopy=async()=>{count++;return ok({blob:{text:async()=>'legacy-packet'}});};
+  const output=await collector.collect({includeCurrent:false,preserveOriginals:true});
+  return {count,output};
+ })()`);
+ assert.equal(r.count,1);assert.equal(r.output.value.legacyCopy,'legacy-packet');
+ assert.equal(r.output.value.scope,'partial-native-with-originals');
+ assert.equal(r.output.value.missingItems[0].kind,'legacy');
+});

@@ -433,3 +433,24 @@ test('v14 preserves unconvertible IDB data only in partial packages and never pu
  assert.equal(r.checked.value.manifest.completion,'partial');assert.equal(r.checked.value.idbOriginals.loadable,false);
  assert.equal(r.again.value.saves.length,1);assert.equal(r.wrong.ok,false);
 });
+
+test('v14 opaque legacy container survives without parsing its inner text or publishing a save',async()=>{
+ const e=inspectionSetup(),r=await run(e,async function(){
+  const raw='unreadable (revive:eval)'+String.fromCharCode(0xd800);
+  request.mods=null;request.saves=[];request.missingPolicy='explicit-partial';
+  request.missingItems=[{kind:'legacy',ref:'saves',code:'SLOT_READ_FAILED'}];
+  const packet={format:'ab2-legacy-text-v1',domId:Story.domId,key:'saves',raw,codeUnits:raw.length};
+  request.legacyCopy=JSON._real_stringify(packet);
+  const built=await builder.build(request);
+  if(!built.ok)return built;
+  const result=await inspector.inspect(built.value.bytes,BB);
+  const parsed=await createZipStore(host).read(built.value.bytes,BB);
+  const source=parsed.files.find(f=>f.path==='originals/legacy.json');
+  const unchanged=JSON._real_parse(new host.TextDecoder().decode(source.bytes)).raw===raw;
+  request.legacyCopy=JSON._real_stringify({...packet,domId:'different'});
+  return {result,unchanged,wrong:await builder.build(request)};
+ });
+ assert.equal(r.result?.ok,true,JSON.stringify(r));assert.equal(r.unchanged,true);
+ assert.equal(r.result.value.saves.length,0);assert.equal(r.result.value.legacyOriginal.loadable,false);
+ assert.equal(r.wrong.ok,false);
+});

@@ -59,14 +59,23 @@ function createAllNativeCollector(host, api) {
                 if(preserve&&!slots.backends?.some(b=>b.backend==='idb'&&b.keysChecked===true))
                     issue('MISSING_CONTENT','Cannot verify every IDB source position');
                 if(!Array.isArray(slots.backends)||!Array.isArray(slots.slots))issue('MISSING_CONTENT','Invalid native backend inventory');
+                let legacyFailure=null;
                 for (const backend of ['idb','legacy']) {
                     const rows=slots.backends.filter(item=>item.backend===backend);
+                    if(preserve&&backend==='legacy'&&rows.length===1&&rows[0].status==='failed'&&rows[0].error?.code!=='SOURCE_CHANGED'){
+                        legacyFailure=rows[0].error?.code||'SLOT_READ_FAILED';
+                        continue;
+                    }
                     if (rows.length!==1 || rows[0].status!=='available')
                         issue('MISSING_CONTENT','Native backend '+backend+' could not be enumerated',sourceFailureDetails(rows[0]?.error));
                 }
                 const native=[],implicit=[],known=new Set(),cursors=new Set();let cursor=null;
                 for(const item of slots.slots){
                     if(item.status==='empty')continue;
+                    if(preserve&&item.slotRef?.backend==='legacy'&&item.status==='failed'&&item.error?.code!=='SOURCE_CHANGED'){
+                        legacyFailure=item.error?.code||'SLOT_READ_FAILED';
+                        continue;
+                    }
                     if(preserve&&item.slotRef?.backend==='idb'){
                         const ref=item.slotRef,key=slotKey(ref);
                         if(item.status!=='observed'||!item.metadataOnly||typeof item.revision!=='string'||known.has(key))
@@ -100,14 +109,20 @@ function createAllNativeCollector(host, api) {
                 }while(cursor!==null);
                 native.sort((a,b)=>compare(slotKey(a.slotRef),slotKey(b.slotRef)));
                 implicit.sort((a,b)=>compare(a.backupId,b.backupId));
-                return {slots:native,implicit:implicit};
+                return {slots:native,implicit:implicit,legacyFailure};
             }
             const initial=await scan();
+            let legacyFailure=initial.legacyFailure,legacyCopy,failedLegacy=0;
             let completed=saves.length,total=Number(input.includeCurrent)+initial.slots.length+initial.implicit.length;
             for(const item of initial.slots){
                 const result=item.missing?failure('SLOT_INCOMPLETE','collect-all-native'):
                     item.listed!==undefined?await api.readListedSlot(item.slotRef,item.listed):await api.readSlot(item.slotRef,item.revision);
                 check(signal);
+                if(preserve&&item.slotRef.backend==='legacy'&&!result.ok&&!['SOURCE_CHANGED','CANCELLED','MODULE_DISPOSED'].includes(result.code)){
+                    legacyFailure=result.code;failedLegacy++;
+                    options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total});
+                    continue;
+                }
                 if(item.listed!==undefined&&!result.ok&&!['SOURCE_CHANGED','CANCELLED','MODULE_DISPOSED'].includes(result.code)){
                     failedIDB.push({slotRef:item.slotRef,revision:item.listed});
                     missingItems.push({kind:'slot',ref:'idb:'+item.slotRef.id,code:result.code});
@@ -148,6 +163,11 @@ function createAllNativeCollector(host, api) {
                 const frozen=value(await api.prepareStoredTimelineAttachmentSnapshot(attachmentBudgets.snapshot,{signal}));check(signal);const verified=value(await createStoredAttachmentSnapshot(host,()=>disposed).verify(frozen.wire,attachmentBudgets.snapshot,{signal,expectedWireSha256:frozen.wireSha256}));check(signal);if(!verified.compatible)issue('ENVIRONMENT_MISMATCH','Physical snapshot production environment differs');
                 storedAttachmentSnapshot=freezeTree({wire:frozen.wire,budget:data.nativeData(attachmentBudgets.snapshot)});physicalAttachmentCoverage=freezeTree(createArchiveStoredAttachmentSnapshot(host).normalCoverage(verified,implicitRecords));
             }
+            if(legacyFailure){
+                const copy=value(await api.prepareLegacyTextCopy({signal}));
+                legacyCopy=await copy.blob.text();check(signal);
+                missingItems.push({kind:'legacy',ref:'saves',code:legacyFailure});
+            }
             let idbCopy;
             if(failedIDB.length){
                 idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
@@ -158,12 +178,12 @@ function createAllNativeCollector(host, api) {
             if(preserve&&!await verifySelectedSlotRevisions(api,saves.filter(s=>s.slotRef?.backend==='idb'),signal))
                 issue(signal.aborted?'CANCELLED':'SOURCE_CHANGED','IDB content changed during collection');
             check(signal);
-            return ok({scope:idbCopy?'partial-native-with-originals':'all-native-saves',
-                ...(idbCopy?{idbCopy,missingItems}:{}),saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
+            return ok({scope:idbCopy||legacyCopy?'partial-native-with-originals':'all-native-saves',
+                ...(idbCopy?{idbCopy}:{}),...(legacyCopy?{legacyCopy}:{}),...(missingItems.length?{missingItems}:{}),saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
-                counts:{current:Number(input.includeCurrent),slots:initial.slots.length-failedIDB.length,implicit:initial.implicit.length},
-                consistency:'bookend-checked',nativeOnly:!idbCopy&&timelineAttachments.length===0},warnings);
+                counts:{current:Number(input.includeCurrent),slots:initial.slots.length-failedIDB.length-failedLegacy,implicit:initial.implicit.length},
+                consistency:'bookend-checked',nativeOnly:!legacyCopy&&!idbCopy&&timelineAttachments.length===0},warnings);
         }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message,...(error.cause?{cause:error.cause}:{})});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}
     }

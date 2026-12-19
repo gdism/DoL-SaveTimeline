@@ -46,6 +46,16 @@ async function verifyArchiveIDBCopy(host, wire, missing, saves) {
     return {ids,sha256:copy.sha256,loadable:false,graphVerified:false};
 }
 
+function verifyArchiveLegacyCopy(host,wire,missing){
+    const packet=createDataTools(host.JSON).parse(wire);
+    if(!packet||Object.keys(packet).length!==5||packet.format!=='ab2-legacy-text-v1'||packet.key!=='saves'||
+        typeof packet.domId!=='string'||!packet.domId||packet.domId!==host.Story?.domId||
+        typeof packet.raw!=='string'||packet.raw.length>64*1024*1024||packet.raw.length!==packet.codeUnits||
+        !missing.some(item=>item.kind==='legacy'&&item.ref==='saves'))
+        throw Object.assign(Error('Invalid legacy preservation packet'),{code:'ARCHIVE_FORMAT_INVALID'});
+    return {domId:packet.domId,codeUnits:packet.codeUnits,loadable:false};
+}
+
 function createFullArchive(host) {
     const data=createDataTools(host.JSON),byteTools=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host),continuity=createContinuityCodec(host);
     const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -62,8 +72,10 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','idbCopy','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary','currentSession','persistentRuntimeConfigurations','storedAttachmentSnapshot'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','idbCopy','legacyCopy','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary','currentSession','persistentRuntimeConfigurations','storedAttachmentSnapshot'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
+        if(Object.hasOwn(input,'legacyCopy')&&(typeof input.legacyCopy!=='string'||!input.legacyCopy||
+            input.confirmedCollection||input.storedAttachmentSnapshot))issue('REQUEST_INVALID','Legacy preservation requires ordinary export');
         if(Object.hasOwn(input,'idbCopy') && (typeof input.idbCopy!=='string'||!input.idbCopy||
             input.confirmedCollection||input.storedAttachmentSnapshot))issue('REQUEST_INVALID','IDB preservation packet requires a selected-content export');
         if(Object.hasOwn(input,'confirmedCollection'))input.confirmedCollection=createConfirmedCollectionReceipt(host).copy(input.confirmedCollection);
@@ -118,9 +130,9 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.idbCopy&&!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.legacyCopy&&!input.idbCopy&&!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();let storedSnapshotProof=null;
-            const manifest={packageVersion:input.idbCopy?14:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.idbCopy||input.legacyCopy?14:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -140,6 +152,12 @@ function createFullArchive(host) {
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
                 files.push({path:path,bytes:bytes});entries.push(Object.assign({entryId:host.crypto.randomUUID(),kind:metadata.kind,path:path,bytes:bytes.length,sha256:sha256,formatVersion:metadata.formatVersion},metadata));
+            }
+            if(input.legacyCopy){
+                manifest.selection.legacyOriginal=verifyArchiveLegacyCopy(host,input.legacyCopy,missingItems);
+                await add('originals/legacy.json',byteTools.bytes(input.legacyCopy),{
+                    kind:'legacy-original',formatVersion:'ab2-legacy-text-v1'
+                });
             }
             if(input.idbCopy){
                 const copy=await verifyArchiveIDBCopy(host,input.idbCopy,missingItems,input.saves);

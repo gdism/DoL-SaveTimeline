@@ -103,13 +103,17 @@ async function preserveFailedIDBChoices(api,items,signal){
     return result.value.blob.text();
 }
 
-async function recheckAdvancedHandle(api,saves,handle,signal,current,original){
+async function recheckAdvancedHandle(api,saves,handle,signal,current,original,legacyCopy){
     let keep=false,released=false;
     function release(){
         if(!released){released=true;api.releaseExport(handle);}
     }
     signal.addEventListener('abort',release,{once:true});
     try{
+        if(legacyCopy&&!signal.aborted){
+            const checked=await api.prepareLegacyTextCopy({signal});
+            if(!checked.ok||await checked.value.blob.text()!==legacyCopy)return false;
+        }
         if(original&&!signal.aborted){
             const checked=await api.checkIDBRecordCopy(original.ids,original.sha256,signal);
             if(!checked.ok)return false;
