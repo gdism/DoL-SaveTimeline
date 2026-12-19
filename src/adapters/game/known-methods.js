@@ -39,16 +39,26 @@ function createKnownGameMethods(host, nativeProjection = false){
     }
     function encodePrototype(proto){return proto&&proto===clothesPrototype()?'dol-clothes-item-v1':null;}
     function decodePrototype(kind){return !nativeProjection&&kind==='dol-clothes-item-v1'?clothesPrototype():null;}
-    // Match native public fields only. Never consult or execute a mod serializer.
+    const builtinPrototypes = new Set([
+        Date.prototype, RegExp.prototype, Map.prototype, Set.prototype, Array.prototype,
+        Number.prototype, String.prototype, Boolean.prototype, Symbol.prototype, BigInt.prototype,
+        Function.prototype, Error.prototype, Promise.prototype, WeakMap.prototype, WeakSet.prototype,
+        ArrayBuffer.prototype, DataView.prototype
+    ].concat(typeof Uint8Array === 'function' ? [Object.getPrototypeOf(Uint8Array.prototype)] : []).filter(Boolean));
+    // Ordinary JSON carries own enumerable fields, never a constructor or prototype.
+    // The name is diagnostic only. Do not inspect source, run getters or invoke toJSON.
     function slotClass(proto){
-        if (!nativeProjection || Object.getPrototypeOf(proto)!==Object.prototype ||
-            Object.getOwnPropertySymbols(proto).length) return null;
-        const d=Object.getOwnPropertyDescriptors(proto),ctor=d.constructor?.value;
-        if (typeof ctor!=='function'||Object.getOwnPropertyDescriptor(ctor,'prototype')?.value!==proto ||
-            Object.hasOwn(d,'toJSON')||Object.values(d).some(v=>v.enumerable||v.get||v.set||typeof v.value!=='function'))return null;
-        const source=Function.prototype.toString.call(ctor);
-        if(!/^class\s/.test(source)||source.includes('#'))return null;
-        return Object.getOwnPropertyDescriptor(ctor,'name')?.value||null;
+        if(!nativeProjection)return null;
+        let label='anonymous',depth=0;
+        for(let cur=proto;cur&&cur!==Object.prototype;cur=Object.getPrototypeOf(cur)){
+            if(++depth>128||builtinPrototypes.has(cur)||Object.hasOwn(cur,'toJSON'))return null;
+            const ctor=Object.getOwnPropertyDescriptor(cur,'constructor')?.value;
+            if(typeof ctor==='function'&&depth===1){
+                const name=Object.getOwnPropertyDescriptor(ctor,'name')?.value;
+                if(typeof name==='string'&&name)label=name.slice(0,128);
+            }
+        }
+        return label;
     }
     return Object.freeze({slotClass,encode:encode,decode:decode,encodePrototype:encodePrototype,decodePrototype:decodePrototype,literalArrays:true,extendedArrays:true,nullObjects:true});
 }

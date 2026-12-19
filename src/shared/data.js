@@ -133,15 +133,15 @@ function createDataTools(json, methods) {
             if (gameType && ownNames.length!==keys.length)
                 reject(path+'.'+ownNames.find(key=>!descriptors[key].enumerable),'hidden game object field');
             if (proto !== Object.prototype && proto !== null && !gameType) {
-                const name=methods?.slotClasses && /\.variables(?:\.|\[|$)/.test(path) && methods.slotClass(proto);
-                if (typeof name!=='string'||!keys.length||ownNames.length!==keys.length)
+                const name=methods?.slotClasses && methods.slotClass(proto);
+                if (typeof name!=='string'||ownNames.length!==keys.length)
                     reject(path, 'unsupported object prototype');
                 methods.slotClasses.push({path,name});
             }
             const result = {};
             for (const key of keys) {
                 checkKey(key, path + '.' + key);
-                result[key] = visit(v[key], path + '.' + key, depth + 1);
+                result[key] = visit(descriptors[key].value, path + '.' + key, depth + 1);
             }
             // Native SugarCube JSON flattens this audited public-field class; internal snapshots retain its type.
             return gameType&&!methods?.plainGameObjects?['(revive:ab2-game-object)',{type:gameType,properties:result}]:proto===null&&methods?.nullObjects?['(revive:ab2-null-object)',result]:result;

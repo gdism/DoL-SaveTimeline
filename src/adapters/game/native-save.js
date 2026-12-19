@@ -13,7 +13,7 @@ function projectOrdinarySave(host,known,source){
     if (slotMarkers.length) warnings.push({code:'NATIVE_SLOT_MARKER_PRESERVED',...slotMarkers[0],
         count:slotMarkers.length,reason:'保留原存档标记，读档能力另行核验。'});
     if (slotClasses.length) warnings.push({code:'NATIVE_CLASS_PROJECTED',path:slotClasses[0].path,
-        count:slotClasses.length,reason:'模组对象仅导出公开数据字段，不保留类方法。'});
+        count:slotClasses.length,reason:'普通档仅保留对象自身的公开数据，不保留原型、私有状态、继承的字段或方法。'});
     if (slotAliases.length) warnings.push({code:'NATIVE_ALIAS_PROJECTED',path:slotAliases[0].path,
         count:slotAliases.length,reason:'共享对象按值展开，普通存档不保留引用关系。'});
     return {frozen,fingerprint,warnings};

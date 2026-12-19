@@ -362,21 +362,55 @@ test('mod public field class projects only its data and never runs extension hoo
  const r=await run(setup(),async function(){
   let calls=0;
   class ModState { n=9; getNumber(){calls++;return this.n;} }
+  function LegacyMod(v){ this.v=v; }
+  LegacyMod.prototype.helper=function(){ calls++; return this.v; };
+  class BaseMod { a=1; baseFn(){ calls++; return this.a; } }
+  class SubMod extends BaseMod { b=2; color='#ff00aa'; subFn(){ calls++; return this.b; } }
+  class EmptyMod {}
   const v=base.state.history[0].variables;
   v.item=new ModState();
+  v.legacy=new LegacyMod(4);
+  v.sub=new SubMod();
+  v.empty=new EmptyMod();
   const result=await reader.read(ref);
   const wire=codec.decode(result.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+  const strictTools=createDataTools(host.JSON,createKnownGameMethods(host,false));
+  const strictCodes=[];
+  for(const sample of [v.item,v.legacy,v.sub,v.empty]){
+   try{strictTools.nativeData({variables:{sample}});strictCodes.push('OK');}catch(e){strictCodes.push(e.code);}
+  }
   v.item={n:9};const stale=await reader.read(ref,result.value.revision);
+  delete v.legacy;delete v.sub;delete v.empty;
   class Custom { n=9; toJSON(){calls++;return 5;} }
+  class SubCustom extends Custom { m=1; }
   class Private { n=9; #extra=0; }
+  class SubPrivate extends Private { m=1; }
   class Access { n=9; get x(){calls++;return 3;} }
+  class SubMap extends Map {}
+  const hidden=new ModState();Object.defineProperty(hidden,'secret',{value:1,enumerable:false});
   const codes=[];
-  for(const cls of [Custom,Private,Access]){v.item=new cls();codes.push((await reader.read(ref)).code);}
-  return {item:wire.state.history[0].variables.item,calls,stale,codes,warnings:result.warnings};
+  const extra=Object.create({inherited:33,get value(){calls++;return 1;}});
+  extra.n=9;
+  for(const inst of [new Private(),new SubPrivate(),new Access(),extra]){
+   v.item=inst;
+   const projected=await reader.read(ref);
+   if(!projected.ok||!projected.warnings.some(w=>w.code==='NATIVE_CLASS_PROJECTED'))throw Error('missing loss notice');
+   const fields=codec.decode(projected.value.text,Config.saves.id,Story.domId).value.nativeEnvelope.state.history[0].variables.item;
+   if(fields.n!==9||Object.hasOwn(fields,'inherited')||Object.hasOwn(fields,'value'))throw Error('not own data');
+  }
+  for(const inst of [new Custom(),new SubCustom(),new SubMap(),hidden]){
+   v.item=inst;codes.push((await reader.read(ref)).code);
+  }
+  return {vars:wire.state.history[0].variables,calls,stale,codes,strictCodes,warnings:result.warnings};
  });
- assert.equal(JSON.stringify(r.item),'{"n":9}');assert.equal(r.calls,0);
+ assert.equal(JSON.stringify(r.vars.item),'{"n":9}');
+ assert.equal(JSON.stringify(r.vars.legacy),'{"v":4}');
+ assert.equal(JSON.stringify(r.vars.sub),'{"a":1,"b":2,"color":"#ff00aa"}');
+ assert.equal(JSON.stringify(r.vars.empty),'{}');
+ assert.equal(r.calls,0);
  assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.warnings[0].code,'NATIVE_CLASS_PROJECTED');
- assert.ok(r.codes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'));
+ assert.ok(r.codes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'),JSON.stringify(r.codes));
+ assert.ok(r.strictCodes.every(code=>code==='CODEC_UNSUPPORTED_TYPE'),JSON.stringify(r.strictCodes));
 });
 
 test('pre-existing slot markers round trip as inert data, including unfamiliar names and lengths',async()=>{
