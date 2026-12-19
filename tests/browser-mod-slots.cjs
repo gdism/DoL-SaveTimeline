@@ -174,6 +174,27 @@ module.exports=async function modSlots(sourceSha){
  if(orphans[0]?.missing!=='详情'||orphans[1]?.missing!=='正文')throw Error('missing one-sided rows');
  const partial=take(await a.prepareIDBRecordCopy([97,98],null,orphans.map(s=>s.revision)));
  if(!partial.graphVerified||partial.missing.length!==2)throw Error('incorrect missing flags');
+ stage('all-preservation');
+ await idle();
+ by('shell-launch').click();
+ await wait(()=>!by('backup-all-native').disabled,'ordinary action');
+ let preserved;
+ try{
+  URL.createObjectURL=function(v){preserved=v;return create.call(this,v);};
+  by('backup-all-native').click();
+  await wait(()=>!by('backup-partial').hidden&&!by('backup-all-native').disabled,'confirm IDB preservation');
+  if(!by('backup-message').textContent.includes('idb:97')||!by('backup-message').textContent.includes('idb:98'))
+   throw Error('Missing ordinary gaps');
+  by('backup-partial').click();
+  await wait(()=>preserved&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'preservation ZIP');
+ }finally{URL.createObjectURL=create;}
+ const mixed=new Uint8Array(await preserved.arrayBuffer());
+ const verified=take(await a.inspectFullArchive(mixed,b.zipBudget,o));
+ if(verified.manifest.completion!=='partial'||verified.idbOriginals?.loadable!==false||
+    ![97,98].every(id=>verified.idbOriginals.ids.includes(id))||
+    verified.saves.some(s=>['97','98'].includes(s.slotRef?.id)))throw Error('Originals admitted for loading');
+ const recovered=take(await a.inspectPartialArchive(mixed,b.zipBudget,o));
+ if(recovered.saves.length!==verified.saves.length)throw Error('Normal subset differs');
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
@@ -194,5 +215,5 @@ module.exports=async function modSlots(sourceSha){
  const rows=large.slots.filter(s=>s.metadataOnly);
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
- return {status:'passed',loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };

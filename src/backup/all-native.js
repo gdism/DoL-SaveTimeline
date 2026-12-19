@@ -13,9 +13,13 @@ function createAllNativeCollector(host, api) {
         let controller,forward;
         try{
             const input=data.parsePlain(data.stringify(data.nativeData(policy)),4096);
-            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['includeCurrent','includeCurrentSession','includeImplicitRecords','includeStoredAttachments','includePhysicalAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
+            if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['preserveOriginals','includeCurrent','includeCurrentSession','includeImplicitRecords','includeStoredAttachments','includePhysicalAttachments','attachmentBudgets'].includes(k))||typeof input.includeCurrent!=='boolean'||
                     ['includeCurrentSession','includeImplicitRecords','includeStoredAttachments','includePhysicalAttachments'].some(k=>Object.hasOwn(input,k)&&typeof input[k]!=='boolean')||
                     Object.hasOwn(input,'attachmentBudgets')&&!input.includeStoredAttachments)issue('REQUEST_INVALID','Explicit current/metadata/attachment selection required');
+            const preserve=input.preserveOriginals===true;
+            if(Object.hasOwn(input,'preserveOriginals')&&(!preserve||Object.keys(input).some(k=>!['includeCurrent','preserveOriginals'].includes(k))))
+                issue('REQUEST_INVALID','Only ordinary backup may offer preservation-only copies');
+            const failedIDB=[],missingItems=[];
             if(input.includePhysicalAttachments&&(!input.includeImplicitRecords||!input.includeStoredAttachments))issue('REQUEST_INVALID','Physical snapshot requires normal metadata and stored attachment selection');
             if(input.includeCurrentSession&&!input.includeCurrent)issue('REQUEST_INVALID','Complete current session requires current native body');let currentSession=null;
             let attachmentBudgets=null;
@@ -48,7 +52,12 @@ function createAllNativeCollector(host, api) {
                 if(session)currentSession={wire:session.wire,capturedAt,nativeSha256:await createByteTools(host).sha256(createByteTools(host).bytes(value(result).text))};
             }
             async function scan(){
-                check(signal);const revisions=typeof api.enumerateSlotRevisions==='function';const slots=value(await (revisions?api.enumerateSlotRevisions(['idb','legacy']):api.enumerateSlots(['idb','legacy'])));check(signal);
+                check(signal);
+                const revisions=typeof api.enumerateSlotRevisions==='function';
+                const slots=value(await (preserve?api.listBackupChoices():revisions?api.enumerateSlotRevisions(['idb','legacy']):api.enumerateSlots(['idb','legacy'])));
+                check(signal);
+                if(preserve&&!slots.backends?.some(b=>b.backend==='idb'&&b.keysChecked===true))
+                    issue('MISSING_CONTENT','Cannot verify every IDB source position');
                 if(!Array.isArray(slots.backends)||!Array.isArray(slots.slots))issue('MISSING_CONTENT','Invalid native backend inventory');
                 for (const backend of ['idb','legacy']) {
                     const rows=slots.backends.filter(item=>item.backend===backend);
@@ -58,6 +67,14 @@ function createAllNativeCollector(host, api) {
                 const native=[],implicit=[],known=new Set(),cursors=new Set();let cursor=null;
                 for(const item of slots.slots){
                     if(item.status==='empty')continue;
+                    if(preserve&&item.slotRef?.backend==='idb'){
+                        const ref=item.slotRef,key=slotKey(ref);
+                        if(item.status!=='observed'||!item.metadataOnly||typeof item.revision!=='string'||known.has(key))
+                            issue('SOURCE_READ_FAILED','Unverified or duplicate IDB listing');
+                        known.add(key);
+                        native.push({slotRef:{...ref},listed:item.revision,missing:item.missing||null});
+                        continue;
+                    }
                     if(item.status!==(revisions?'observed':'readable')){ const cause=sourceFailureDetails(item.error); cause.slotRef={...item.slotRef}; issue('MISSING_CONTENT','Unreadable native slot '+item.slotRef.backend+'/'+item.slotRef.id+' at '+(cause.phase||'read-slot')+(cause.path?' '+cause.path:'')+': '+(cause.reason||cause.code||'Read failed'),cause); }
                     const ref=item.slotRef;
                     if(!ref||!['idb','legacy'].includes(ref.backend)||!['manual','auto'].includes(ref.kind)||typeof ref.id!=='string'||!sha.test(item.revision))issue('SOURCE_READ_FAILED','Invalid native slot inventory');
@@ -88,9 +105,19 @@ function createAllNativeCollector(host, api) {
             const initial=await scan();
             let completed=saves.length,total=Number(input.includeCurrent)+initial.slots.length+initial.implicit.length;
             for(const item of initial.slots){
-                const result=await api.readSlot(item.slotRef,item.revision);check(signal);const source=value(result);
-                if(source.revision!==item.revision)issue('SOURCE_CHANGED','Native slot changed during collection');
-                retain({kind:'slot',text:source.text,slotRef:{...item.slotRef},sourceRevision:item.revision});
+                const result=item.missing?failure('SLOT_INCOMPLETE','collect-all-native'):
+                    item.listed!==undefined?await api.readListedSlot(item.slotRef,item.listed):await api.readSlot(item.slotRef,item.revision);
+                check(signal);
+                if(item.listed!==undefined&&!result.ok&&!['SOURCE_CHANGED','CANCELLED','MODULE_DISPOSED'].includes(result.code)){
+                    failedIDB.push({slotRef:item.slotRef,revision:item.listed});
+                    missingItems.push({kind:'slot',ref:'idb:'+item.slotRef.id,code:result.code});
+                    options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total});
+                    continue;
+                }
+                const source=value(result);
+                if(!sha.test(source.revision)||item.listed===undefined&&source.revision!==item.revision)
+                    issue('SOURCE_CHANGED','Native slot changed during collection');
+                retain({kind:'slot',text:source.text,slotRef:{...item.slotRef},sourceRevision:source.revision});
                 for(const w of result.warnings||[])warnings.push({...w,source:slotKey(item.slotRef)});
                 options?.onProgress?.({phase:'collecting-native-saves',completed:++completed,total:total});check(signal);
             }
@@ -121,13 +148,22 @@ function createAllNativeCollector(host, api) {
                 const frozen=value(await api.prepareStoredTimelineAttachmentSnapshot(attachmentBudgets.snapshot,{signal}));check(signal);const verified=value(await createStoredAttachmentSnapshot(host,()=>disposed).verify(frozen.wire,attachmentBudgets.snapshot,{signal,expectedWireSha256:frozen.wireSha256}));check(signal);if(!verified.compatible)issue('ENVIRONMENT_MISMATCH','Physical snapshot production environment differs');
                 storedAttachmentSnapshot=freezeTree({wire:frozen.wire,budget:data.nativeData(attachmentBudgets.snapshot)});physicalAttachmentCoverage=freezeTree(createArchiveStoredAttachmentSnapshot(host).normalCoverage(verified,implicitRecords));
             }
+            let idbCopy;
+            if(failedIDB.length){
+                idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
+                check(signal);
+            }
             const final=await scan();check(signal);
             if(data.stringify(initial)!==data.stringify(final))issue('SOURCE_CHANGED','Normal-save source inventory changed; collect again explicitly');
-            return ok({scope:'all-native-saves',saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
+            if(preserve&&!await verifySelectedSlotRevisions(api,saves.filter(s=>s.slotRef?.backend==='idb'),signal))
+                issue(signal.aborted?'CANCELLED':'SOURCE_CHANGED','IDB content changed during collection');
+            check(signal);
+            return ok({scope:idbCopy?'partial-native-with-originals':'all-native-saves',
+                ...(idbCopy?{idbCopy,missingItems}:{}),saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
-                counts:{current:Number(input.includeCurrent),slots:initial.slots.length,implicit:initial.implicit.length},
-                consistency:'bookend-checked',nativeOnly:timelineAttachments.length===0},warnings);
+                counts:{current:Number(input.includeCurrent),slots:initial.slots.length-failedIDB.length,implicit:initial.implicit.length},
+                consistency:'bookend-checked',nativeOnly:!idbCopy&&timelineAttachments.length===0},warnings);
         }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message,...(error.cause?{cause:error.cause}:{})});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}
     }

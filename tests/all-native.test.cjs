@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {webcrypto}=require('node:crypto');
 function setup(count=3){
     const c=vm.createContext({testCrypto:webcrypto,TestAbortController:AbortController});
-    for(const file of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/record-content.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
+    for(const file of ['src/shared/result.js','src/shared/data.js','src/shared/bytes.js','src/backup/record-content.js','src/backup/selection.js','src/backup/all-native.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),c);
     vm.runInContext(`var host={JSON,AbortController:TestAbortController},fault={},enumerations=0,queries=0,reads=0,captures=0,current='current-before-await';
         function row(){return {backupId:testCrypto.randomUUID(),recordSha256:'a'.repeat(64),payloadSha256:'b'.repeat(64),revision:1,status:'ready',profileRef:null};}
         var library=Array.from({length:${count}},row),slots=[{slotRef:{backend:'idb',kind:'manual',id:'1'},revision:'c'.repeat(64),status:'readable'},
@@ -192,4 +192,25 @@ test('all normal files use ordinary current with attributed losses, exact sessio
  assert.equal(r.ordinary.warnings[1].source,'idb:manual:1');
  assert.equal(r.exact.value.currentSession.wire,'exact');
  assert.equal(r.captures,1);
+});
+
+test('ordinary all routes failed and one-sided slots to inert copies and cannot downgrade a clone',async()=>{
+ const r=await setup(0).run(`(async()=>{
+   api.enumerateSlotRevisions=()=>{throw Error('unexpected deep observation')};
+   const listed=[1,2,4].map(id=>({slotRef:{backend:'idb',kind:'manual',id:String(id)},
+    metadataOnly:true,status:'observed',revision:'list-'+id,...(id===4?{missing:'details'}:{})}));
+   api.listBackupChoices=async()=>ok({slots:listed,backends:[{backend:'idb',keysChecked:true,status:'available'},{backend:'legacy',status:'available'}]});
+   api.readListedSlot=async ref=>ref.id==='1'?ok({text:'normal',revision:'a'.repeat(64)}):failure('UNKNOWN_TYPE','conversion');
+   api.checkSlotRevision=async()=>ok({status:'observed',revision:'a'.repeat(64)});
+   api.prepareIDBRecordCopy=async(ids,s,tokens)=>ok({graphVerified:true,blob:{text:async()=>JSON.stringify([ids,tokens])}});
+   const policy={includeCurrent:false,preserveOriginals:true};
+   const q=await collector.collect(policy),clone=await collector.collect({...policy,includeCurrent:true,includeCurrentSession:true});
+   api.checkSlotRevision=async()=>failure('SOURCE_CHANGED','read');
+   const stale=await collector.collect(policy);
+   return {q,clone,stale};
+ })()`);
+ assert.equal(r.q.ok,true,JSON.stringify(r.q));assert.equal(r.q.value.scope,'partial-native-with-originals');
+ assert.equal(r.q.value.saves.length,1);assert.equal(r.q.value.missingItems.length,2);
+ assert.equal(r.q.value.idbCopy,'[[2,4],["list-2","list-4"]]');
+ assert.equal(r.clone.code,'REQUEST_INVALID');assert.equal(r.stale.code,'SOURCE_CHANGED');
 });

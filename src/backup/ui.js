@@ -264,7 +264,7 @@ function installBackupUI(host, api) {
     }
     async function prepare(usePartial, collectAll, savedOnly = null) {
         if (busy || disposed) return;
-        const selected = model.snapshot(); if (!collectAll && !selected.length) return;
+        const selected = model.snapshot(); if (!collectAll && !selected.length && !(usePartial && retryRequest)) return;
         if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
             say('本次超过技术上限：最多选择 4093 份正常存档，且仍受总字节限制。请缩小范围。'); return;
         }
@@ -274,12 +274,12 @@ function installBackupUI(host, api) {
         try {
             let request, collected;const slotWarnings=new Set();
             if (collectAll) {
-                const result = await api.collectAllNativeSaves({ includeCurrent: !savedOnly }, { signal: signal, onProgress: progress => {
+                const result = await api.collectAllNativeSaves({ includeCurrent: !savedOnly, preserveOriginals:true }, { signal: signal, onProgress: progress => {
                     if (!signal.aborted && token === generation) say('正在收集全部正常存档：' + progress.completed + ' / ' + progress.total + '；完成后会复核来源变化。');
                 } });
                 if (signal.aborted || disposed || token !== generation) return;
                 if (!result.ok) { say('全部正常存档收集失败，未准备截断包：' + describe(result)); return; }
-                if (savedOnly && !result.value.saves.length) { say('当前没有可独立导出的槽位或隐式存档。'); return; }
+                if (savedOnly && !result.value.saves.length && !result.value.idbCopy) { say('当前没有可独立导出的槽位或隐式存档。'); return; }
                 collected = result;
                 for(const w of result.warnings||[]){
                     if(w.code?.startsWith('NATIVE_')&&w.reason)
@@ -290,6 +290,14 @@ function installBackupUI(host, api) {
                     request.missingPolicy = 'explicit-partial';
                     request.missingItems = [savedOnly];
                     if (savedOnly.kind === 'rewind') request.missingItems.push({ kind: 'current', ref: 'current', code: 'NOT_SELECTED' });
+                }
+                if(result.value.idbCopy){
+                    retryRequest={...request,idbCopy:result.value.idbCopy,
+                        missingItems:[...(request.missingItems||[]),...result.value.missingItems]};
+                    partial.hidden=false;
+                    say('普通档未全部转换。'+result.value.missingItems.map(m=>m.ref+' ['+m.code+']').join('；')+
+                        '。这些槽位只保留 IDB 结构副本，不能直接加载。请确认是否导出缺件包。');
+                    return;
                 }
             } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
             else {
