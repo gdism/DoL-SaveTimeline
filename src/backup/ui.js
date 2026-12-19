@@ -87,8 +87,8 @@ function installBackupUI(host, api) {
         return result.code + (missing?.length ? '：' + missing.map(item => (item.name || item.ref || item.kind) + ' [' + item.code + ']').join('；') :
             result.details?.reason ? '：' + result.details.reason : '');
     }
-    function release() { recordCopy=null; if (prepared) api.releaseExport(prepared.handle); prepared = null; }
-    function invalidate() { release(); retryRequest = null; partial.hidden = true; }
+    function release(cause) { recordCopy=null; if (prepared) api.releaseExport(prepared.handle,cause); prepared = null; }
+    function invalidate(cause='selection') { release(cause); retryRequest = null; partial.hidden = true; }
     function checkbox(text, parent) {
         const label = element('label', undefined, parent), input = element('input', undefined, label);
         input.type = 'checkbox'; element('span', text, label); return input;
@@ -189,7 +189,7 @@ function installBackupUI(host, api) {
     async function refreshSources(append, quiet = false) {
         if (busy || disposed) return;
         if (quiet && (recordCopy || prepared || retryRequest)) return;
-        if (!quiet) invalidate();
+        if (!quiet) invalidate('refresh');
         busy = true; const token = ++generation; render();
         if (!quiet) say('正在枚举来源；不会创建备份。');
         try {
@@ -270,7 +270,7 @@ function installBackupUI(host, api) {
         }
         busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
         if (!usePartial) { retryRequest = null; partial.hidden = true; }
-        release(); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
+        release('reprepare'); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
             let request, collected;const slotWarnings=new Set();
             if (collectAll) {
@@ -407,7 +407,7 @@ function installBackupUI(host, api) {
             const result = await api.prepareFullExport(request, { signal: signal, onProgress: progress => {
                 if (!signal.aborted) say('正在准备：' + progress.phase + '；已完成 ' + (progress.completed ?? '?') + ' / ' + (progress.total ?? '?') + ' 项；已处理 ' + (progress.byteCount ?? '?') + ' 字节。');
             } });
-            if (signal.aborted || token !== generation || disposed) { if (result.ok) api.releaseExport(result.value.handle); return; }
+            if (signal.aborted || token !== generation || disposed) { if (result.ok) api.releaseExport(result.value.handle,'obsolete'); return; }
             if (!result.ok) {
                 say('准备失败：' + describe(result));
                 if (result.details?.missingItems?.length && ['MOD_PACKAGE_UNAVAILABLE', 'MISSING_CONTENT'].includes(result.code)) {
@@ -424,7 +424,7 @@ function installBackupUI(host, api) {
                     if(!signal.aborted&&token===generation&&!disposed){invalidate();say('准备期间槽位已变更或无法复核，请刷新并重新选择。');}
                     return;
                 }
-                if(signal.aborted||token!==generation||disposed){api.releaseExport(result.value.handle);return;}
+                if(signal.aborted||token!==generation||disposed){api.releaseExport(result.value.handle,'obsolete');return;}
             }
             const counts = collected?.value.counts;
             if (savedOnly) {
@@ -433,7 +433,7 @@ function installBackupUI(host, api) {
                     request.missingItems.some((item,i) => item.code !== gap[i]?.code || item.kind !== gap[i]?.kind || item.ref !== gap[i]?.ref) || !Array.isArray(manifest.entries) ||
                     manifest.entries.filter(e => e.kind === 'slot-save').length !== counts.slots ||
                     manifest.entries.filter(e => e.kind === 'implicit-save').length !== counts.implicit) {
-                    api.releaseExport(result.value.handle);
+                    api.releaseExport(result.value.handle,'coverage');
                     say('已有存档未全部通过核验，未提供下载。请在高级备份中逐项检查。');
                     return;
                 }
@@ -451,7 +451,7 @@ function installBackupUI(host, api) {
         } catch (error) { if (!signal.aborted) say('准备失败：' + error.message); }
         finally { if (token === generation && !disposed) { busy = false; controller = null; render(); } }
     }
-    function stop() { ++generation; controller?.abort(); controller = null; busy = false; invalidate(); render(); say('已取消；未发布的包不可下载。'); }
+    function stop() { ++generation; controller?.abort(); controller = null; busy = false; invalidate('cancel'); render(); say('已取消；未发布的包不可下载。'); }
     function mount() {
         if (disposed || root) return;
         const container = doc.getElementById('ui-bar-body'); if (!container) return;
@@ -484,7 +484,7 @@ function installBackupUI(host, api) {
                 }
                 const chosen=model.snapshot().filter(v=>v.slotRef?.backend==='idb');
                 const ids=chosen.map(v=>Number(v.slotRef.id));
-                invalidate();busy=true;const token=++generation;controller=new host.AbortController();render();
+                invalidate('copy');busy=true;const token=++generation;controller=new host.AbortController();render();
                 try{
                     const result=await api.prepareIDBRecordCopy(ids,controller.signal,chosen.map(v=>v.revision));
                     if(disposed||token!==generation||controller.signal.aborted)return;
@@ -505,7 +505,7 @@ function installBackupUI(host, api) {
             const label=element('label',title,componentBudget),input=element('input',undefined,label);
             label.style.flexWrap='wrap';input.style.width='8em';input.style.maxWidth='100%';
             input.id='ab2-backup-'+id;input.type='number';input.min='1';input.max=String(max);input.step='1';input.value=String(value);
-            listen(input,'input',()=>{invalidate();render();});return input;
+            listen(input,'input',()=>{invalidate('limits');render();});return input;
         }
         logEntryLimit=logLimit('日志条数上限','log-max-entries',defaults.maxEntries,20000);
         logByteLimit=logLimit('日志UTF-8编码字节上限','log-max-bytes',defaults.maxBytes,16777216);
@@ -563,5 +563,5 @@ function installBackupUI(host, api) {
     }
     mount();
     if (host.jQuery) { const target = host.jQuery(doc), event = ':storyready.ab2BackupUI'; target.on(event, mount); cleanup.push(() => target.off(event, mount)); }
-    return { dispose: function () { disposed = true; ++generation; controller?.abort(); shell?.dispose(); manager?.dispose(); nativeRestore?.dispose(); cloneContinuation?.dispose(); cloneImport?.dispose(); cloneFullExport?.dispose(); firstExportInquiry?.dispose(); loadedSlotsUI?.dispose(); release(); for (const fn of cleanup) fn(); root?.remove(); } };
+    return { dispose: function () { disposed = true; ++generation; controller?.abort(); shell?.dispose(); manager?.dispose(); nativeRestore?.dispose(); cloneContinuation?.dispose(); cloneImport?.dispose(); cloneFullExport?.dispose(); firstExportInquiry?.dispose(); loadedSlotsUI?.dispose(); release('dispose'); for (const fn of cleanup) fn(); root?.remove(); } };
 }

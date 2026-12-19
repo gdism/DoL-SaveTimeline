@@ -39,11 +39,15 @@ function createBackupServices(host, mode) {
         }catch(e){return failure(typeof e.code==='string'?e.code:'BACKUP_OPERATION_FAILED',phase,{reason:e.message});}
         finally{controllers.delete(controller);options?.signal?.removeEventListener('abort',forward);}
     }
-    function release(handle){
+    const releaseCauses=new Set(['selection','refresh','cancel','reprepare','dispose','limits','copy',
+        'source-recheck','original-recheck','legacy-recheck','obsolete','coverage']);
+    function release(handle,cause){
         const item=exports.get(handle);
         if(!item)return failure('EXPORT_HANDLE_INVALID','release-export');
-        try{host.URL.revokeObjectURL(item.url);return ok({released:true});}
-        catch(e){return failure('EXPORT_RELEASE_FAILED','release-export',{reason:e.message});}
+        const facts={releaseReason:releaseCauses.has(cause)?cause:'caller',downloadRequested:item.downloadRequested,
+            heldMs:Math.max(0,Date.now()-item.retainedAt)};
+        try{host.URL.revokeObjectURL(item.url);return ok({released:true,...facts});}
+        catch(e){return failure('EXPORT_RELEASE_FAILED','release-export',{...facts,reason:e.message});}
         finally{exports.delete(handle);}
     }
     function retain(payload,metadata,mime){
@@ -51,7 +55,7 @@ function createBackupServices(host, mode) {
         if(exports.size>=maxExports)return failure('EXPORT_LIMIT','prepare-export',{reason:'Release an existing export first'});
         if(!host.Blob||!host.URL?.createObjectURL||!host.document)return failure('ENGINE_UNSUPPORTED','prepare-export',{reason:'Browser download unavailable'});
         const handle=host.crypto.randomUUID(),blob=new host.Blob([payload],{type:mime});
-        const item=Object.assign({url:host.URL.createObjectURL(blob)},metadata);exports.set(handle,item);
+        const item=Object.assign({url:host.URL.createObjectURL(blob),downloadRequested:false,retainedAt:Date.now()},metadata);exports.set(handle,item);
         return ok(Object.assign({handle:handle},metadata));
     }
     async function prepare(backupId){
@@ -77,7 +81,7 @@ function createBackupServices(host, mode) {
         let anchor;
         try{
             anchor=host.document.createElement('a');anchor.href=item.url;anchor.download=item.filename;anchor.hidden=true;
-            host.document.body.appendChild(anchor);anchor.click();
+            host.document.body.appendChild(anchor);anchor.click();item.downloadRequested=true;
             return ok({status:'download-requested',diskConfirmed:false,filename:item.filename,sha256:item.sha256,byteCount:item.byteCount,completion:item.completion});
         }catch(e){return failure('DOWNLOAD_REQUEST_FAILED','request-download',{reason:e.message});}
         finally{anchor?.remove();}

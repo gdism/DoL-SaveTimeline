@@ -104,21 +104,26 @@ async function preserveFailedIDBChoices(api,items,signal){
 }
 
 async function recheckAdvancedHandle(api,saves,handle,signal,current,original,legacyCopy){
-    let keep=false,released=false;
+    let keep=false,released=false,cause='source-recheck';
     function release(){
-        if(!released){released=true;api.releaseExport(handle);}
+        if(!released){released=true;api.releaseExport(handle,signal.aborted?'cancel':cause);}
     }
     signal.addEventListener('abort',release,{once:true});
     try{
         if(legacyCopy&&!signal.aborted){
+            cause='legacy-recheck';
             const checked=await api.prepareLegacyTextCopy({signal});
             if(!checked.ok||await checked.value.blob.text()!==legacyCopy)return false;
         }
         if(original&&!signal.aborted){
+            cause='original-recheck';
             const checked=await api.checkIDBRecordCopy(original.ids,original.sha256,signal);
             if(!checked.ok)return false;
         }
-        keep=!signal.aborted&&await verifySelectedSlotRevisions(api,saves,signal)&&!signal.aborted&&current();
+        cause='source-recheck';
+        if(signal.aborted||!await verifySelectedSlotRevisions(api,saves,signal))return false;
+        cause='obsolete';
+        keep=!signal.aborted&&current();
         return keep;
     }finally{
         signal.removeEventListener('abort',release);

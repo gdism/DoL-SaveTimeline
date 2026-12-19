@@ -200,7 +200,7 @@ function createBackupModule(adapter, services, host, options) {
         readLegacyBackupPage:(query,options)=>createLegacyBackupReader(host||{},()=>disposed).page(query,options),
         prepareFullExport: function (request, options) { return services.prepareFull(request, options); },
         requestExportDownload: function (handle) { return services.download(handle); },
-        releaseExport: function (handle) { return services.release(handle); },
+        releaseExport: function (handle,cause) { return services.release(handle,cause); },
         dispose: function () { runtimeConfigurationStartup?.dispose();runtimeActivation?.dispose();disposed = true; recoveryService?.dispose(); nativeRecoveryService?.dispose(); operations?.value?.dispose(); contentCollection?.dispose(); nativeCollection?.dispose(); current?.dispose(); ordinaryCurrent?.dispose(); manual?.dispose(); ui?.dispose(); services.dispose(); }
     });
     if (host) { nativeCollection = createAllNativeCollector(host, api); ui = installBackupUI(host, api); }

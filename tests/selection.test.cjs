@@ -109,7 +109,7 @@ test('preservation binds listed IDs and releases prepared ZIP if original record
    return {ok:true,value:{graphVerified:true,blob:new Blob(['inert'])}};
   },
   checkIDBRecordCopy:async(ids,hash)=>({ok:ids[0]===4&&hash==='same'}),
-  releaseExport:h=>released.push(h)
+  releaseExport:(h,cause)=>released.push([h,cause])
  };
  const wire=await context.preserveFailedIDBChoices(api,[{slotRef:{id:'4'},revision:'v4'}],signal);
  assert.equal(wire,'inert');
@@ -117,5 +117,5 @@ test('preservation binds listed IDs and releases prepared ZIP if original record
   const keep=await context.recheckAdvancedHandle(api,[],hash,signal,()=>true,{ids:[4],sha256:hash});
   assert.equal(keep,hash==='same');
  }
- assert.deepEqual(released,['different']);
+ assert.deepEqual(released,[['different','original-recheck']]);
 });

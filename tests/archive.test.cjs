@@ -124,10 +124,16 @@ test('ZIP download receipts preserve partial status, require user activation and
         const download=services.download(prepared.value.handle),blob=[...blobs.values()][0];
         delete host.navigator.userActivation;
         const unsupported=services.download(prepared.value.handle);
-        const bytes=new Uint8Array(await blob.arrayBuffer());services.release(prepared.value.handle);
-        return {prepared,blocked,download,unsupported,bytes,remaining:blobs.size};
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        const released=services.release(prepared.value.handle,'refresh');
+        const other=await services.prepareFull(request);
+        const discarded=services.release(other.value.handle,'untrusted private text');
+        return {prepared,blocked,download,unsupported,bytes,released,discarded,remaining:blobs.size};
     });
     assert.equal(r.prepared.ok,true,JSON.stringify(r.prepared));assert.equal(r.prepared.value.completion,'partial');
+    assert.equal(r.released.value.releaseReason,'refresh');assert.equal(r.released.value.downloadRequested,true);
+    assert.ok(r.released.value.heldMs>=0);assert.equal(r.discarded.value.releaseReason,'caller');
+    assert.equal(r.discarded.value.downloadRequested,false);
     assert.equal(r.unsupported.value.status,'download-requested');assert.equal(r.blocked.code,'USER_ACTION_REQUIRED');assert.equal(r.download.value.diskConfirmed,false);assert.equal(r.download.value.completion,'partial');
     assert.equal(r.remaining,0);assert.equal(createHash('sha256').update(r.bytes).digest('hex'),r.prepared.value.sha256);
 });
