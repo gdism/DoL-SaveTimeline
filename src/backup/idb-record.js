@@ -197,3 +197,22 @@ async function prepareIDBRecordCopy(host,ids,signal,listed){
         }finally{db.close();}
     }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
 }
+
+// Re-read both stores together once before offering a prepared preservation packet.
+async function checkIDBRecordCopy(host,ids,sha256,signal){
+    const name=host.idb?.dbName;
+    try{
+        if(!name||signal?.aborted||!Array.isArray(ids)||!ids.length||ids.length>4093||
+            ids.some(id=>!Number.isSafeInteger(id)||id<0||id>=10000))throw Error('Invalid selection');
+        const selected=ids.slice(),db=await openExistingSlotDatabase(host,name);
+        try{
+            const rows=await readSlotPairs(db,selected);
+            if(signal?.aborted)throw Error('Cancelled');
+            const wire=createDataTools(host.JSON).stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
+            const b=createByteTools(host);
+            if(await b.sha256(b.bytes(wire))!==sha256||host.idb.dbName!==name||signal?.aborted)
+                throw Error('Original source changed');
+            return ok({unchanged:true});
+        }finally{db.close();}
+    }catch(e){return failure(signal?.aborted?'CANCELLED':'SOURCE_CHANGED','recheck-idb-originals',{reason:e.message});}
+}

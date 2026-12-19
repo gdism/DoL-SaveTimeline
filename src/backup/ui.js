@@ -220,7 +220,7 @@ function installBackupUI(host, api) {
                         if(backend.metadataOnly)notices.push((backend.keysChecked?'IDB 已核对正文位置。':'IDB 未核对正文位置，仅显示有详情的位置。')+'准备时读取当时的正文并核验，普通档不保留所有原库结构。');
                     }
                     for (const item of slots.value.slots) inventory.push({ key: 'slot:' + item.slotRef.backend + ':' + item.slotRef.kind + ':' + item.slotRef.id,
-                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id + (item.missing?' · 缺'+item.missing+'，可另存结构副本':item.metadataOnly?' · 正文待核验':''), metadataOnly:item.metadataOnly,
+                        group: 'slots', label: item.slotRef.backend + ' / ' + item.slotRef.kind + ' / ' + item.slotRef.id + (item.missing?' · 缺'+item.missing+'，可另存结构副本':item.metadataOnly?' · 正文待核验':''), metadataOnly:item.metadataOnly, missingPart:item.missing,
                         available: item.status === (typeof api.enumerateSlotRevisions==='function'?'observed':'readable'), reason: item.error?.code || item.status, slotRef: Object.assign({}, item.slotRef),
                         revision: item.revision, byteCount: item.byteCount, slotStatus: item.status, slotFailure: item.error, slotWarnings: item.warnings });
                 } else notices.push('槽位枚举失败：' + describe(slots));
@@ -293,7 +293,7 @@ function installBackupUI(host, api) {
                 }
             } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
             else {
-                const saves = [], missingItems = []; let textChars = 0;
+                const saves = [], missingItems = [], failedIDB = []; let textChars = 0;
                 function retainSave(save) {
                     textChars += save.text.length;
                     if (textChars > 64 * 1024 * 1024) throw new Error('ARCHIVE_LIMIT：所选存档累计超过 64 Mi 字符，请缩小范围');
@@ -322,14 +322,17 @@ function installBackupUI(host, api) {
                 for (const item of selected) {
                     if (signal.aborted || disposed) return;
                     if (item.group === 'slots') {
-                        const result = item.metadataOnly ? await api.readListedSlot(item.slotRef,item.revision) :
+                        const result = item.missingPart ? failure('SLOT_INCOMPLETE','prepare-slot',{reason:'缺'+item.missingPart}) :
+                            item.metadataOnly ? await api.readListedSlot(item.slotRef,item.revision) :
                             await api.readSlot(item.slotRef, item.revision);
                         if (signal.aborted || disposed || token !== generation) return;
                         if (!result.ok) {
                             if (result.code === 'SOURCE_CHANGED') { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
                             const info=[result.code,result.details?.reason,result.details?.path].filter(Boolean).join(' · ');
                             slotWarnings.add(item.label.split(' · ')[0]+' 读取失败 '+info);
-                            missingItems.push({ kind: 'slot', ref: item.label, code: result.code }); continue;
+                            const idb=item.slotRef.backend==='idb';
+                            if(idb)failedIDB.push(item);
+                            missingItems.push({ kind: 'slot', ref: idb?'idb:'+item.slotRef.id:item.label, code: result.code }); continue;
                         }
                         if(!result.value.revision||(!item.metadataOnly&&result.value.revision!==item.revision)){invalidate();say('槽位已变更，请刷新后重试。');return;}
                         for(const w of result.warnings||[]){
@@ -355,6 +358,16 @@ function installBackupUI(host, api) {
                 const info = selected.find(item => item.key === 'mod-info');
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
+                if(failedIDB.length){
+                    try{
+                        request.idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
+                        slotWarnings.add('缺件包将保留 IDB 结构副本 originals/idb.json，不能直接读档。');
+                    }catch(error){
+                        slotWarnings.add('IDB 结构副本未保留：'+error.message);
+                        missingItems.push({kind:'idb-originals',ref:'originals/idb.json',code:'IDB_COPY_FAILED'});
+                    }
+                    if(signal.aborted||disposed||token!==generation)return;
+                }
                 if(live)request.liveTimeline=await selectedLiveLibrary(api,admission.budgets.liveTimelineBudgets,signal);
                 if(signal.aborted||disposed||token!==generation)return;
                 if(loaded){
@@ -392,7 +405,10 @@ function installBackupUI(host, api) {
                 return;
             }
             if (!collected) {
-                const unchanged=await recheckAdvancedHandle(api,request.saves,result.value.handle,signal,()=>token===generation&&!disposed);
+                const manifest=result.value.manifest;
+                const original=request.idbCopy?{ids:manifest?.selection?.idbOriginals,
+                    sha256:manifest?.entries?.find(e=>e.kind==='idb-originals')?.sourceRevision}:null;
+                const unchanged=await recheckAdvancedHandle(api,request.saves,result.value.handle,signal,()=>token===generation&&!disposed,original);
                 if(!unchanged){
                     if(!signal.aborted&&token===generation&&!disposed){invalidate();say('准备期间槽位已变更或无法复核，请刷新并重新选择。');}
                     return;
@@ -411,6 +427,7 @@ function installBackupUI(host, api) {
                     return;
                 }
             }
+            if(request.idbCopy)slotWarnings.add('originals/idb.json 只保留结构副本，不能直接读档。');
             prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
             const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
             say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；仅正常主体，不含 mod、设置、日志或回溯链。' :

@@ -98,3 +98,24 @@ test('cancel releases unpublished handle immediately even if slot backend stalls
  controller.abort();assert.deepEqual(releases,['h']);
  resume({ok:false});assert.equal(await pending,false);assert.deepEqual(releases,['h']);
 });
+
+test('preservation binds listed IDs and releases prepared ZIP if original records changed',async()=>{
+ const context=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8'),context);
+ const released=[],signal=new AbortController().signal;
+ const api={
+  prepareIDBRecordCopy:async(ids,s,listed)=>{
+   assert.equal(ids.join(','),'4');assert.equal(listed.join(','),'v4');assert.equal(s,signal);
+   return {ok:true,value:{graphVerified:true,blob:new Blob(['inert'])}};
+  },
+  checkIDBRecordCopy:async(ids,hash)=>({ok:ids[0]===4&&hash==='same'}),
+  releaseExport:h=>released.push(h)
+ };
+ const wire=await context.preserveFailedIDBChoices(api,[{slotRef:{id:'4'},revision:'v4'}],signal);
+ assert.equal(wire,'inert');
+ for(const hash of ['same','different']){
+  const keep=await context.recheckAdvancedHandle(api,[],hash,signal,()=>true,{ids:[4],sha256:hash});
+  assert.equal(keep,hash==='same');
+ }
+ assert.deepEqual(released,['different']);
+});

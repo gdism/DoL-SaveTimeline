@@ -154,6 +154,7 @@ function createBackupModule(adapter, services, host, options) {
         },
         prepareLegacyTextCopy:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-legacy-text')):prepareLegacyTextCopy(host,options),
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),
+        checkIDBRecordCopy:(ids,sha,signal)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','recheck-idb-originals')):checkIDBRecordCopy(host,ids,sha,signal),
         prepareIDBRecordCopy:(ids,signal,listed)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-idb-records')):prepareIDBRecordCopy(host,ids,signal,listed),
         listBackupChoices:(options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','list-backup-choices')):backupSlotReader().listChoices(()=>readBackupSlotKeys(host),options).then(r=>services.reportSlotResult('listing',r)),
         checkSlotRevision:(ref,expected)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','check-slot-revision')):

@@ -96,13 +96,24 @@ async function selectedLiveLibrary(api,budgets,signal){
     return {wire,budgets:createDataTools(JSON).nativeData(budgets)};
 }
 
-async function recheckAdvancedHandle(api,saves,handle,signal,current){
+async function preserveFailedIDBChoices(api,items,signal){
+    const ids=items.map(item=>Number(item.slotRef.id));
+    const result=await api.prepareIDBRecordCopy(ids,signal,items.map(item=>item.revision));
+    if(!result.ok||!result.value.graphVerified)throw Error(result.details?.reason||result.code||'IDB_COPY_FAILED');
+    return result.value.blob.text();
+}
+
+async function recheckAdvancedHandle(api,saves,handle,signal,current,original){
     let keep=false,released=false;
     function release(){
         if(!released){released=true;api.releaseExport(handle);}
     }
     signal.addEventListener('abort',release,{once:true});
     try{
+        if(original&&!signal.aborted){
+            const checked=await api.checkIDBRecordCopy(original.ids,original.sha256,signal);
+            if(!checked.ok)return false;
+        }
         keep=!signal.aborted&&await verifySelectedSlotRevisions(api,saves,signal)&&!signal.aborted&&current();
         return keep;
     }finally{

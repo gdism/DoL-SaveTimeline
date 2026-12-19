@@ -406,3 +406,30 @@ test('partial inspection verifies declared native files independently without re
  assert.equal((await inspect('STORE')).ok,false);
  assert.equal(e.effects.onLoad+e.effects.onSave,0);
 });
+
+test('v14 preserves unconvertible IDB data only in partial packages and never publishes it as a save',async()=>{
+ const e=inspectionSetup();
+ e.run(fs.readFileSync(path.join(root,'src/backup/idb-record.js'),'utf8'));
+ const r=await run(e,async function(){
+  const graph=encodeIDBRecordGraph([[{slot:4,data:{mod:new Map([[1,2]])}},undefined]]);
+  const payload=JSON._real_stringify(['ab2-idb-records-v1','owned',[4],graph]);
+  const b=createByteTools(host),content=b.bytes(payload);
+  request.idbCopy=JSON._real_stringify({format:'ab2-idb-copy-v1',payload,byteCount:content.length,sha256:await b.sha256(content)});
+  request.mods=null;request.saves=[];request.missingItems=[{kind:'slot',ref:'idb:4',code:'SLOT_READ_FAILED'}];
+  const stopped=await builder.build(request);
+  request.missingPolicy='explicit-partial';
+  const result=await builder.build(request);
+  if(!result.ok)return result;
+  const checked=await inspector.inspect(result.value.bytes,BB);
+  request.saves=[{kind:'current',text}];
+  const mixed=await builder.build(request);
+  const again=await inspector.inspect(mixed.value.bytes,BB);
+  request.missingItems[0].ref='idb:1';
+  const wrong=await builder.build(request);
+  return {stopped,checked,again,wrong};
+ });
+ assert.equal(r.stopped?.code,'MISSING_CONTENT',JSON.stringify(r));
+ assert.equal(r.checked.ok,true,JSON.stringify(r.checked));assert.equal(r.checked.value.saves.length,0);
+ assert.equal(r.checked.value.manifest.completion,'partial');assert.equal(r.checked.value.idbOriginals.loadable,false);
+ assert.equal(r.again.value.saves.length,1);assert.equal(r.wrong.ok,false);
+});

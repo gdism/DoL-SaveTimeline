@@ -1,3 +1,51 @@
+// Uploaded graphs are inert. Validate the packet binding, never reconstruct foreign objects.
+async function verifyArchiveIDBCopy(host, wire, missing, saves) {
+    const data=createDataTools(host.JSON), bytes=createByteTools(host);
+    const invalid=()=>{throw Object.assign(Error('Invalid preservation-only IDB packet'),{code:'ARCHIVE_FORMAT_INVALID'});};
+    if(typeof wire!=='string'||wire.length>96*1024*1024)invalid();
+    const copy=data.parse(wire);
+    if(!copy||copy.format!=='ab2-idb-copy-v1'||Object.keys(copy).length!==4||
+        typeof copy.payload!=='string'||typeof copy.sha256!=='string')invalid();
+    const content=bytes.bytes(copy.payload);
+    if(copy.byteCount!==content.length||await bytes.sha256(content)!==copy.sha256)invalid();
+    const packet=data.parse(copy.payload);
+    if(!Array.isArray(packet)||packet.length!==4)invalid();
+    const [format,name,ids,graph]=packet;
+    if(format!=='ab2-idb-records-v1'||typeof name!=='string'||!name||!Array.isArray(ids)||
+        !ids.length||ids.length>4093||new Set(ids).size!==ids.length||!Array.isArray(graph)||graph.length!==2||
+        !Array.isArray(graph[0])||graph[0][0]!=='ref'||graph[0][1]!==0||!Array.isArray(graph[1])||
+        graph[1][0]?.[0]!=='array'||graph[1][0][1]!==ids.length)invalid();
+    function node(ref){
+        if(!Array.isArray(ref)||ref.length!==2||ref[0]!=='ref'||!Number.isSafeInteger(ref[1])||
+            !Array.isArray(graph[1][ref[1]]))invalid();
+        return graph[1][ref[1]];
+    }
+    function rows(ref,count){
+        const [kind,length,entries]=node(ref);
+        if(kind!=='array'||length!==count||!Array.isArray(entries)||entries.length!==count||
+            entries.some((p,i)=>!Array.isArray(p)||p.length!==2||p[0]!==String(i)))invalid();
+        return entries;
+    }
+    const pairs=rows(graph[0],ids.length);
+    const gaps=new Set(missing.filter(m=>m.kind==='slot').map(m=>m.ref));
+    const converted=new Set(saves.filter(s=>s.slotRef?.backend==='idb').map(s=>s.slotRef.id));
+    for(const [index,id] of ids.entries()){
+        let present=false;
+        for(const [,ref] of rows(pairs[index][1],2)){
+            if(Array.isArray(ref)&&ref.length===1&&ref[0]==='undefined')continue;
+            const [kind,fields]=node(ref);
+            if(!['object','dictionary'].includes(kind)||!Array.isArray(fields))invalid();
+            const keys=fields.filter(p=>Array.isArray(p)&&p[0]==='slot');
+            if(keys.length!==1||keys[0][1]!==id)invalid();
+            present=true;
+        }
+        if(!present)invalid();
+        if(!Number.isSafeInteger(id)||id<0||id>=10000||
+            !gaps.has('idb:'+id)||converted.has(String(id)))invalid();
+    }
+    return {ids,sha256:copy.sha256,loadable:false,graphVerified:false};
+}
+
 function createFullArchive(host) {
     const data=createDataTools(host.JSON),byteTools=createByteTools(host),zip=createZipStore(host),validator=createNativeSaveValidator(host),continuity=createContinuityCodec(host);
     const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -14,8 +62,10 @@ function createFullArchive(host) {
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
         const input=data.nativeData(request);
-        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary','currentSession','persistentRuntimeConfigurations','storedAttachmentSnapshot'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
+        if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','idbCopy','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary','currentSession','persistentRuntimeConfigurations','storedAttachmentSnapshot'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
+        if(Object.hasOwn(input,'idbCopy') && (typeof input.idbCopy!=='string'||!input.idbCopy||
+            input.confirmedCollection||input.storedAttachmentSnapshot))issue('REQUEST_INVALID','IDB preservation packet requires a selected-content export');
         if(Object.hasOwn(input,'confirmedCollection'))input.confirmedCollection=createConfirmedCollectionReceipt(host).copy(input.confirmedCollection);
         if(!Array.isArray(input.saves)||!['stop','explicit-partial'].includes(input.missingPolicy))issue('REQUEST_INVALID','Explicit saves and missing policy required');
         if(input.saves.length>4093)issue('ARCHIVE_LIMIT','Normal-save count exceeds ZIP capacity reserved for required metadata');
@@ -68,9 +118,9 @@ function createFullArchive(host) {
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.idbCopy&&!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();let storedSnapshotProof=null;
-            const manifest={packageVersion:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.idbCopy?14:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -90,6 +140,14 @@ function createFullArchive(host) {
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
                 files.push({path:path,bytes:bytes});entries.push(Object.assign({entryId:host.crypto.randomUUID(),kind:metadata.kind,path:path,bytes:bytes.length,sha256:sha256,formatVersion:metadata.formatVersion},metadata));
+            }
+            if(input.idbCopy){
+                const copy=await verifyArchiveIDBCopy(host,input.idbCopy,missingItems,input.saves);
+                cancelled(signal);
+                manifest.selection.idbOriginals=copy.ids;
+                await add('originals/idb.json',byteTools.bytes(input.idbCopy),{
+                    kind:'idb-originals',formatVersion:'ab2-idb-copy-v1',sourceRevision:copy.sha256
+                });
             }
             for(let n=0;n<input.saves.length;n++){
                 cancelled(signal);const save=input.saves[n],checked=validator.verify(save.text);
