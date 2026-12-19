@@ -16,3 +16,21 @@ test('portable slot rows require original entry closure and reject duplicate ide
 test('protected preparation passes exact complete wire without applying; late cancellation releases only capability',async()=>{for(const mode of ['normal','cancel']){const e=setup();e.context.mode=mode;const r=await run(e,async function(){const saved=await service.save(selection,'owned',budget),c=new AbortController();if(mode==='cancel')fault.prepare=()=>c.abort();const before=sessions.capture().value.wire,result=await service.prepareRestore({slotId:selection.slotId,recordSha256:saved.value.recordSha256},budget,undefined,{signal:c.signal});return {result,calls,unchanged:before===sessions.capture().value.wire};});assert.equal(r.result.ok,mode==='normal',JSON.stringify(r));assert.equal(r.unchanged,true);if(mode==='normal')assert.equal(r.result.value.stateApplied,false);else{assert.equal(r.result.details.preparationReleased,true);assert.equal(r.result.details.storedCopyDeleted,false);}}});
 
 test('confirmed editable defaults fill missing only, direct save and snapshot work without caller budget',async()=>{const e=setup(),r=await run(e,async function(){const defaults=copyLoadedSlotBudget(host),explicit=copyLoadedSlotBudget(host,{maxEntries:3});const saved=await service.save(selection,'default'),rows=await service.snapshot();const out=[];for(const b of [null,[],{extra:1},{maxMs:0},{maxBytes:134217729}]){try{copyLoadedSlotBudget(host,b);out.push(null);}catch(e){out.push(e.code);}}return {defaults,explicit,saved,count:rows.length,out};});assert.deepEqual(JSON.parse(JSON.stringify(r.defaults)),{maxEntries:4096,maxBytes:134217728,maxMs:120000});assert.equal(r.explicit.maxEntries,3);assert.equal(r.explicit.maxMs,120000);assert.equal(r.saved.ok,true);assert.equal(r.count,1);assert.ok(r.out.every(v=>v==='REQUEST_INVALID'));});
+
+test('listing projects metadata without reading or verifying session bodies; actual reads remain strict',async()=>{
+ const r=await run(setup(),async function(){
+  await service.save(selection,'owned',budget);
+  const stored=rows.get(selection.slotId);
+  let reads=0;
+  store.listMetadata=async(b,s,check,project)=>{
+   check();
+   return [project({...stored,get nativeText(){reads++;throw Error('body');},get session(){reads++;throw Error('session');}})];
+  };
+  const entries=await service.listMetadata(budget);
+  stored.nativeText='changed';
+  const result=await service.read({slotId:stored.slotId,recordSha256:stored.recordSha256},budget);
+  return {reads,entries,result};
+ });
+ assert.equal(r.reads,0);assert.equal(r.entries[0].title,'owned');
+ assert.equal('session' in r.entries[0],false);assert.equal(r.result.code,'HASH_MISMATCH');
+});

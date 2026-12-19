@@ -23,12 +23,26 @@ function createLoadedSlots(host, api, isDisposed, providedStore) {
         check(); return { budget, check, options, environment };
     }
     function sized(row, w) { const text = data.stringify(row); if (text.length > w.budget.maxBytes || bytes.bytes(text).length > w.budget.maxBytes) issue('LOADED_SLOT_BUDGET_EXCEEDED', 'Editable slot encoded bytes exceeded'); }
-    async function validate(row, w) {
-        w.check(); const r = copy(row); sized(r, w); const keys = ['format', 'slotId', 'revision', 'status', 'origin', 'environment', 'updatedAt', 'title', 'nativeText', 'session', 'recordSha256'];
+    function validateMetadata(r, w, keys) {
         if (!r || Object.keys(r).length !== keys.length || keys.some(k => !Object.hasOwn(r, k)) || r.format !== 'ab2-loaded-slot-v1' || !id(r.slotId) || !Number.isSafeInteger(r.revision) || r.revision < 1 ||
                 !['saved', 'deleted'].includes(r.status) || !same(r.environment, w.environment) || typeof r.updatedAt !== 'string' || !Number.isFinite(Date.parse(r.updatedAt)) || new Date(r.updatedAt).toISOString() !== r.updatedAt ||
                 typeof r.title !== 'string' || r.title.length > 256 || !sha(r.recordSha256)) issue('LOADED_SLOT_INVALID', 'Unknown editable slot row');
         if (r.origin !== null && (!importedId(r.origin.loadedSaveId) || r.origin.loadedSaveId !== r.slotId || !sha(r.origin.recordSha256) || Object.keys(r.origin).length !== 2) || importedId(r.slotId) !== (r.origin !== null)) issue('LOADED_SLOT_INVALID', 'Editable slot source binding differs');
+    }
+    async function listMetadata(input, options) {
+        const w=work(input,options);
+        const rows=await storage().listMetadata(w.budget,options?.signal,w.check,row=>{
+            const {format,slotId,revision,status,origin,environment,updatedAt,title,recordSha256}=row;
+            const info={format,slotId,revision,status,origin,environment,updatedAt,title,recordSha256};
+            validateMetadata(info,w,Object.keys(info));
+            return {slotId,revision,status,origin,updatedAt,title,recordSha256};
+        });
+        w.check();
+        return rows||[];
+    }
+    async function validate(row, w) {
+        w.check(); const r = copy(row); sized(r, w); const keys = ['format', 'slotId', 'revision', 'status', 'origin', 'environment', 'updatedAt', 'title', 'nativeText', 'session', 'recordSha256'];
+        validateMetadata(r, w, keys);
         const { recordSha256, ...body } = r; if (await hash(body) !== recordSha256) issue('HASH_MISMATCH', 'Editable slot checksum differs'); w.check();
         if (r.status === 'deleted') { if (r.nativeText !== null || r.session !== null) issue('LOADED_SLOT_INVALID', 'Deleted slot must not expose an active body'); }
         else { if (typeof r.nativeText !== 'string' || !r.nativeText.length || r.nativeText.length > 8388608) issue('LOADED_SLOT_INVALID', 'Bound native body required'); await sessions.verify(r.session, r.nativeText, {signal:w.options?.signal,check:w.check}); }
@@ -73,6 +87,6 @@ function createLoadedSlots(host, api, isDisposed, providedStore) {
         if(!uuid(operationId)||(complete?prepared.value.targetSha256!==complete.sessionSha256:prepared.value.targetNativeSha256!==await bytes.sha256(bytes.bytes(loaded.text))))issue('LOADED_SLOT_INVALID','Protected editable slot target differs');
         return ok({...prepared.value,slotId:s.slotId,loadedSlotRecordSha256:s.recordSha256,currentProgressScope:complete?'complete-current-session':'native-history-only',nativeSlotsWritten:false,settingsApplied:false,fullClone:false});
     }catch(e){let release=null;if(operationId)try{release=api.releaseSafetyPreparation(operationId);}catch(_){}return failure(e.code||'LOADED_SLOT_PREPARE_FAILED','prepare-loaded-slot-restore',{reason:e.message,operationId,preparationReleased:release?.ok===true,storedCopyDeleted:false,persistentDataWritten:!!operationId,stateApplied:false,fullClone:false});}}
-    return Object.freeze({save:(s,title,b,c,o)=>mutate('save',s,title,b,c,o),remove:(s,b,c,o)=>mutate('delete',s,'',b,c,o),read,snapshot,prepareRestore,validateRows:importRows,
+    return Object.freeze({save:(s,title,b,c,o)=>mutate('save',s,title,b,c,o),remove:(s,b,c,o)=>mutate('delete',s,'',b,c,o),read,listMetadata,snapshot,prepareRestore,validateRows:importRows,
         importRows:async(rows,b,origins,o)=>{let committed=false;try{const v=await importRows(rows,b,origins,o);const saved=await storage().importSet(v.rows,o?.signal,v.w.check);committed=saved.added>0;for(const row of v.rows)if(!same(await storage().read(row.slotId),row))issue('LOADED_SLOT_READBACK_FAILED','Imported editable slot readback differs');return {...saved,committed};}catch(e){e.committed=committed;throw e;}}});
 }

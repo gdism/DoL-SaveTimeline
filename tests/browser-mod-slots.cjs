@@ -8,7 +8,7 @@ module.exports=async function modSlots(sourceSha){
    if(test())return;
    await new Promise(f=>setTimeout(f,50));
   }
-  throw Error(label+' '+by('backup-message')?.textContent);
+  throw Error(label+' '+by(label.includes('loaded')?'loaded-message':'backup-message')?.textContent);
  }
  const idle=()=>wait(()=>!r||(!take(r.inspectReadPriority()).realtimeBusy&&take(r.inspectAutomaticTimelineRecording()).queues.allCapturedVerified),'busy');
  window.__ab2ModExecuted=0;
@@ -115,6 +115,26 @@ module.exports=async function modSlots(sourceSha){
  if(window.__ab2ModExecuted||preservedOnly.length!==1||restored.length!==2)throw Error('Unexpected restoration scope');
  const after=await inventory();
  if(before.some(s=>!after.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))throw Error('native revision changed');
+ stage('loaded-ui-export');
+ if(by('shell').hidden)by('shell-launch').click();
+ by('tab-library').click();
+ await wait(()=>list.every(v=>by('loaded-preview-'+v.loadedSaveId)),'loaded metadata');
+ if(document.querySelector('#ab2-loaded-list [data-preview="ready"]'))throw Error('unexpected automatic preview');
+ for(const v of list){
+  const button=by('loaded-preview-'+v.loadedSaveId);
+  button.click();
+  await wait(()=>button.closest('.savesListRow').dataset.preview==='ready','requested loaded preview');
+ }
+ const first=list[0],button=by('loaded-export-'+first.loadedSaveId);
+ if(!button||!button.closest('.savesListRow').querySelector('details')?.textContent.includes(first.recordSha256))
+  throw Error('record details missing');
+ button.click();
+ await wait(()=>!by('loaded-download').parentElement.hidden,'loaded download ready');
+ by('loaded-download').click();
+ const exportedText=archive.saves.find(v=>v.entryId===first.entryId).text;
+ const loadedSha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(exportedText))),v=>v.toString(16).padStart(2,'0')).join('');
+ by('shell-close').click();
+ if(!by('loaded-download').parentElement.hidden)throw Error('download retained after close');
  stage('reexport');
  const snapshot=take(await a.prepareLoadedLibrarySnapshot(b,o));
  const recheck=take(await a.verifyLoadedLibrarySnapshot(snapshot.wire,b,o));
@@ -153,7 +173,7 @@ module.exports=async function modSlots(sourceSha){
  const orphans=[97,98].map(id=>observed.find(s=>s.slotRef.id===String(id)));
  if(orphans[0]?.missing!=='详情'||orphans[1]?.missing!=='正文')throw Error('missing one-sided rows');
  const partial=take(await a.prepareIDBRecordCopy([97,98],null,orphans.map(s=>s.revision)));
- if(partial.missing.length!==2)throw Error('incorrect missing flags');
+ if(!partial.graphVerified||partial.missing.length!==2)throw Error('incorrect missing flags');
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
@@ -174,5 +194,5 @@ module.exports=async function modSlots(sourceSha){
  const rows=large.slots.filter(s=>s.metadataOnly);
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
- return {status:'passed',inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };

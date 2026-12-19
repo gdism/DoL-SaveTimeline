@@ -1535,6 +1535,8 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             const receipt=JSON.parse(fs.readFileSync(path.join(dir,original+'.json'),'utf8'));
             if(receipt.sha256!==digest(expected)||receipt.byteCount!==expected.length||receipt.parsed!==false||
                 !fs.readFileSync(path.join(dir,original)).equals(expected))throw Error('Original file bytes differ');
+            const loadedName='AutoBackup-loaded-'+report.modSlots.loadedSha.slice(0,16)+'.save';
+            if(digest(fs.readFileSync(path.join(dir,loadedName)))!==report.modSlots.loadedSha)throw Error('Loaded download differs');
             const legacyName='AutoBackup-legacy-'+report.modSlots.legacySha.slice(0,16)+'.json';
             for(let i=0;i<100&&!fs.existsSync(path.join(dir,legacyName));i++)await new Promise(f=>setTimeout(f,50));
             if(digest(fs.readFileSync(path.join(dir,legacyName)))!==report.modSlots.legacySha)throw Error('Legacy text download differs');

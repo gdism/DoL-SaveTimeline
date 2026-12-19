@@ -110,7 +110,7 @@ function installLoadedSlotsUI(host,api,fallback){
  const style=el('style',undefined,panel);style.textContent='#ab2-loaded-panel{position:fixed;inset:6vh 4vw;z-index:10050;background:#222;color:#eee;border:1px solid #aaa;padding:1em;overflow:auto;text-align:left}#ab2-loaded-panel[hidden]{display:none!important}#ab2-loaded-panel .savesListRow{min-width:42em;border-bottom:1px solid #555;padding:.4em}#ab2-loaded-panel .saveGroup{display:grid;grid-template-columns:2em 10em minmax(8em,1fr) minmax(10em,2fr) 4em;gap:.5em}#ab2-loaded-panel .saveName,#ab2-loaded-panel .saveDetails{overflow-wrap:anywhere}#ab2-loaded-panel button{margin:.2em;font:inherit}#ab2-loaded-panel label{display:block;margin:.5em 0}#ab2-loaded-panel :focus-visible{outline:2px solid currentColor}';
  el('h2','已载入存档',panel);el('p','存档使用独立库，原生槽位不覆盖。列表为元数据观察，读档时完整核验并先保护当前进度。删除清空独立槽位，来源ZIP继续保留；完整原生页面其余功能仍待接入。',panel);
  const budgetParent=el('div',undefined,panel),title=el('input',undefined,el('label','保存说明（最多256字符）',panel));budgetParent.id='ab2-loaded-budget-host';title.id='ab2-loaded-title';title.maxLength=256;
- const controls=el('div',undefined,panel),button=(text,id,parent,fn)=>{const n=el('button',text,parent);n.type='button';n.id='ab2-loaded-'+id;if(/^(save|load|delete|export)-/.test(id))n.onclick=fn;else on(n,'click',fn);return n;};
+ const controls=el('div',undefined,panel),button=(text,id,parent,fn)=>{const n=el('button',text,parent);n.type='button';n.id='ab2-loaded-'+id;if(/^(save|load|delete|export|preview)-/.test(id))n.onclick=fn;else on(n,'click',fn);return n;};
  const message=el('p','请核对可修改的处理预算后刷新列表。',panel);message.id='ab2-loaded-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const list=el('div',undefined,panel);list.id='ab2-loaded-list';const confirmBox=el('section',undefined,panel),prompt=el('p',undefined,confirmBox),ack=el('input',undefined,el('label','我已核对以上操作并确认',confirmBox));ack.type='checkbox';ack.id='ab2-loaded-confirm';confirmBox.hidden=true;
  const describe=r=>r?.ok?'操作完成':(r?.code||'OPERATION_FAILED')+(r?.details?.reason?'：'+r.details.reason:'');
@@ -181,7 +181,7 @@ function installLoadedSlotsUI(host,api,fallback){
  function draw(){
   stopPreviews();
   list.replaceChildren();
-  const rows=[...metadata.values()].sort((a,b)=>a.slotId.localeCompare(b.slotId)),pending=[];
+  const rows=[...metadata.values()].sort((a,b)=>a.slotId.localeCompare(b.slotId));
   const header=el('div',undefined,list);header.className='savesListRow';
   const group=el('div',undefined,header);group.className='saveGroup';
   for(const text of ['#','保存/读取','存档名称','段落 / 天数 / 时间','删除'])el('div',text,group);
@@ -201,17 +201,24 @@ function installLoadedSlotsUI(host,api,fallback){
    el('div','位置 '+row.slotId,more);
    el('div','记录 SHA-256 '+row.recordSha256,more);
    if(row.updatedAt)el('div',row.updatedAt,more);
-   if(!empty)pending.push({row,show:info=>{
-    if(info.title&&!row.revision)name.textContent=info.title;
-    const time=info.time===null?row.updatedAt:new Date(info.time).toLocaleString();
-    summary.textContent=[info.passage,info.days===null?'':'第 '+info.days+' 天',time].filter(Boolean).join(' · ');
-    n.dataset.preview='ready';
-   }});
+   if(!empty&&config&&api.readLoadedSlot){
+    const preview=button('预览','preview-'+row.slotId,details,async()=>{
+     if(busy||disposed||preview.disabled)return;
+     previews?.abort();
+     const job=previews=new host.AbortController();
+     preview.disabled=true;
+     try{
+      await populateLoadedSummaries(host,api,config,[{row,show:info=>{
+       if(info.title&&!row.revision)name.textContent=info.title;
+       const time=info.time===null?row.updatedAt:new Date(info.time).toLocaleString();
+       summary.textContent=[info.passage,info.days===null?'':'第 '+info.days+' 天',time].filter(Boolean).join(' · ');
+       n.dataset.preview='ready';
+      }}],job.signal);
+      if(!job.signal.aborted&&n.dataset.preview!=='ready')summary.textContent='预览不可用，原件保留';
+     }finally{preview.disabled=false;}
+    });
+   }
    const remove=button('删除','delete-'+row.slotId,g,()=>choose('delete',row));remove.disabled=empty;
-  }
-  if(pending.length&&config&&api.readLoadedSlot){
-   previews=new host.AbortController();
-   void populateLoadedSummaries(host,api,config,pending,previews.signal);
   }
  }
  const refresh=button('刷新列表','refresh',controls,()=>void refreshRows()),create=button('保存到新的独立位置','new',controls,()=>{if(config)choose('save',{slotId:host.crypto.randomUUID(),recordSha256:null});}),more=button('继续读取来源','more',controls,()=>void refreshRows(true)),prev=button('上一页','prev',controls,()=>{page--;clear();draw();}),next=button('下一页','next',controls,()=>{page++;clear();draw();});

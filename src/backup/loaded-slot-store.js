@@ -33,6 +33,19 @@ function createLoadedSlotStore(host) {
         if ((old?.recordSha256 ?? null) !== expected) throw error('TARGET_CHANGED', 'Editable slot changed before commit');
         check?.(); t.store.put(row); t.done({ committed: true });
     }));});
+    // v1 stores metadata beside the body. Project each cursor value immediately;
+    // never accumulate the full rows, stringify their bodies or validate sessions here.
+    const listMetadata = (budget, signal, check, project) => transaction('readonly', signal, check, t => {
+        const rows = []; let total = 0;
+        t.then(t.store.openCursor(), c => {
+            if (!c) { t.done(rows); return; }
+            if (rows.length >= budget.maxEntries) throw error('LOADED_SLOT_BUDGET_EXCEEDED', 'Editable slot listing exceeded count');
+            const row = project(c.value);
+            total += new host.TextEncoder().encode(data.stringify(row)).length;
+            if (total > budget.maxBytes) throw error('LOADED_SLOT_BUDGET_EXCEEDED', 'Editable slot listing exceeded bytes');
+            rows.push(row); c.continue();
+        });
+    });
     const snapshot = (budget, signal, check) => transaction('readonly', signal, check, t => {
         const rows = []; let total = 0;
         t.then(t.store.openCursor(), c => { if (!c) { t.done(rows); return; }
@@ -66,5 +79,5 @@ function createLoadedSlotStore(host) {
             }next();
         }));
     };
-    return Object.freeze({ read, replace, snapshot, importSet, deactivateExactBatch });
+    return Object.freeze({ read, replace, listMetadata, snapshot, importSet, deactivateExactBatch });
 }
