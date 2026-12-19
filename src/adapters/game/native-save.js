@@ -195,7 +195,13 @@ function createNativeSaveCodec(host) {
             signature.seed = state.prng.seed;
             signature.pull = state.prng.pull;
         }
-        return ordinary?data.stringify(projectOrdinarySave(host,known,signature).fingerprint):sourceData.signature(signature);
+        if(!ordinary)return sourceData.signature(signature);
+        signature.id=host.Config.saves.id;
+        signature.domId=host.Story.domId;
+        signature.version=host.Config.saves.version;
+        const text=data.stringify(projectOrdinarySave(host,known,signature).fingerprint);
+        if(text.length>maxExpandedChars)throw Object.assign(Error('Current source signature exceeds 32 Mi characters'),{code:'CAPTURE_LIMIT'});
+        return text;
     }
     function captureCurrent(policy) {
         try {

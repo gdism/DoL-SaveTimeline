@@ -32,7 +32,7 @@ function createCurrentCapture(host, codec, ordinaryFile=false) {
     function matches(record) {
         return record.state === host.State && record.engine === host.Engine && record.saves === host.Config.saves &&
             record.history === host.State.history && record.variables === host.State.variables &&
-            record.allowed === host.Config.saves.isAllowed && record.marshal === host.State.marshalForSave && record.signature === fingerprint();
+            record.allowed === host.Config.saves.isAllowed && record.marshal === host.State.marshalForSave && (record.signature === null || record.signature === fingerprint());
     }
     function fail(e, phase) { return failure(e.code || 'CAPTURE_FAILED', phase, { reason: e.message, path: e.path || null }); }
     // A listing is never a capture token. Bind the actual source only on Prepare.
@@ -59,7 +59,9 @@ function createCurrentCapture(host, codec, ordinaryFile=false) {
             ready();
             if (!policy || policy.historyDepth !== 'all') error('CAPTURE_POLICY_REQUIRED', 'Explicit historyDepth: all required');
             if (signal?.aborted) error('CANCELLED', 'Capture cancelled before entry');
-            const source = policy.token === undefined ? bound(fingerprint()) : selected;
+            // An unselected ordinary capture has no earlier body to compare. The codec
+            // brackets native marshal with full signatures. Bind object identities here.
+            const source = policy.token === undefined ? bound(ordinaryFile?null:fingerprint()) : selected;
             if (!source || policy.token !== undefined && source.token !== policy.token || !matches(source)) error('SOURCE_CHANGED', 'Refresh and reselect current progress');
             selected = null; busy = true; acquired = true;
             if (host.document?.addEventListener) for (const type of ['click', 'dblclick', 'keydown', 'pointerdown', 'mousedown', 'touchstart', 'submit']) {

@@ -44,8 +44,8 @@ function createAllNativeCollector(host, api) {
             if(input.includeCurrent){
                 const capturedAt=new Date().toISOString(),session=input.includeCurrentSession?value(api.captureSessionSnapshot()):null;
                 const ordinary=!input.includeCurrentSession&&api.inspectOrdinaryCurrent&&api.captureOrdinaryCurrent;
-                const inspected=value(ordinary?api.inspectOrdinaryCurrent():api.inspectCurrentProgress());
-                const policy={historyDepth:'all',token:inspected.token};
+                const policy={historyDepth:'all'};
+                if(!ordinary||!preserve)policy.token=value(ordinary?api.inspectOrdinaryCurrent():api.inspectCurrentProgress()).token;
                 const result=ordinary?api.captureOrdinaryCurrent(policy,{signal}):api.captureNativeSave(policy,{signal});
                 retain({kind:'current',text:value(result).text});
                 for(const w of result.warnings||[])warnings.push({...w,source:'current'});

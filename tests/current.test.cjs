@@ -162,3 +162,19 @@ test('observing progress touches neither history bodies nor live payload and pre
  assert.equal(r.reads,0);assert.equal(r.observed.value.historyCount,2);
  assert.equal(r.observed.value.token,undefined);assert.equal(r.file.ok,true);
 });
+
+test('direct ordinary capture has two body guards, one projection and no redundant outer signatures',()=>{
+ const r=run(setup(),function(){
+  const project=projectOrdinarySave,ordinary=createCurrentCapture(host,codec,true);
+  let calls=0;
+  projectOrdinarySave=(...args)=>{calls++;return project(...args);};
+  const normal=ordinary.capture({historyDepth:'all'}),count=calls;
+  Config.saves.isAllowed=()=>{State.variables.value=987;return true;};
+  const mutated=ordinary.capture({historyDepth:'all'});
+  Config.saves.isAllowed=()=>{Config.saves.version='changed';return true;};
+  const config=ordinary.capture({historyDepth:'all'});
+  return {normal,count,mutated,config};
+ });
+ assert.equal(r.normal.ok,true);assert.equal(r.count,3);
+ assert.equal(r.mutated.code,'SOURCE_CHANGED');assert.equal(r.config.code,'SOURCE_CHANGED');
+});
