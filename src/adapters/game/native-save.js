@@ -19,6 +19,26 @@ function projectOrdinarySave(host,known,source){
     return {frozen,fingerprint,warnings};
 }
 
+// Only exact immutable strings produced by this instance of the bundle qualify.
+// One-shot, bounded hints for the ordinary ZIP writer. Never used for imports.
+const localNativeWires = new WeakMap();
+function rememberNativeWire(host,text,proof){
+    let state=localNativeWires.get(host);
+    if(!state){state={items:new Map(),chars:0};localNativeWires.set(host,state);}
+    if(state.items.has(text))return;
+    while(state.items.size>=64||state.chars+text.length>8*1024*1024){
+        const oldest=state.items.keys().next().value;
+        state.items.delete(oldest);state.chars-=oldest.length;
+    }
+    state.items.set(text,proof);state.chars+=text.length;
+}
+function takeNativeWire(host,text){
+    const state=localNativeWires.get(host),proof=state?.items.get(text);
+    if(!proof)return null;
+    state.items.delete(text);state.chars-=text.length;
+    return proof.id===host.Config?.saves?.id&&proof.domId===host.Story?.domId?proof:null;
+}
+
 function createNativeSaveCodec(host) {
     const known = createKnownGameMethods(host, true);
     // Native .save uses SugarCube markers only; never emit internal AB2 type tags.
@@ -154,11 +174,15 @@ function createNativeSaveCodec(host) {
             if (jsonText.length > maxExpandedChars) throw new Error('expanded save limit exceeded');
             const body = host.LZString.compressToBase64(jsonText);
             const trailer = {}; trailer[domId] = body.length;
-            const text = body + host.LZString.compressToBase64(data.stringify(trailer));
-            const checked = decode(text, nativeEnvelope.id, domId);
-            if (!checked.ok) return checked;
-            if (data.stringify(checked.value.nativeEnvelope) !== jsonText) throw new Error('native wire round-trip mismatch');
-            return ok({text: text, summary: summary, formatVersion: 'dol-native-save-v1'}, checked.warnings);
+            const trailerText=data.stringify(trailer),tail=host.LZString.compressToBase64(trailerText);
+            const text=body+tail;
+            if(text.length>maxCompressedChars)throw Error('compressed save limit exceeded');
+            if(decodeNativeBase64(body,maxExpandedChars)!==jsonText||decodeNativeBase64(tail,65536)!==trailerText||
+                data.parsePlain(trailerText,65536)[domId]!==body.length)throw Error('native wire round-trip mismatch');
+            if(!compressed(nativeEnvelope)){
+                rememberNativeWire(host,text,{id:nativeEnvelope.id,domId,offset:body.length,summary:{...summary}});
+            }
+            return ok({text,summary,formatVersion:'dol-native-save-v1'});
         } catch (error) { return fail(error, 'encode-native'); }
     }
     function stateSignature(ordinary) {

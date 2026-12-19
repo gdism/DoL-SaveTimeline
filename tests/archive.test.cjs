@@ -454,3 +454,27 @@ test('v14 opaque legacy container survives without parsing its inner text or pub
  assert.equal(r.result.value.saves.length,0);assert.equal(r.result.value.legacyOriginal.loadable,false);
  assert.equal(r.wrong.ok,false);
 });
+
+test('ordinary writer reuses only local immutable output, external inspection remains passive and independent',async()=>{
+ const e=inspectionSetup();
+ const r=await run(e,async function(){
+  const lz=host.LZString;
+  let bodies=0,revivals=0;
+  host.LZString={...lz,compressToBase64(text){if(text.includes('"history"'))bodies++;return lz.compressToBase64(text);}};
+  const original=createDataTools;
+  createDataTools=(...args)=>({...original(...args),fromNativeData(){revivals++;throw Error('revival');}});
+  const fresh=createNativeSaveCodec(host);
+  const envelope={id:Config.saves.id,state:{index:0,history:[{title:'one',variables:{opaque:['(revive:eval)','evil()']}}]}};
+  const encoded=fresh.encodeNativeEnvelope(envelope,Story.domId);
+  encoded.value.summary.historyCount=300;
+  request.saves=[{kind:'current',text:encoded.value.text}];request.mods=null;
+  const packed=await createFullArchive(host).build(request),atWrite=bodies;
+  const inspected=await createFullArchiveInspector(host).inspect(packed.value.bytes,BB);
+  const atInspect=bodies;
+  request.saves[0].text+='AAAA';
+  const invalid=await createFullArchive(host).build(request);
+  return {revivals,atWrite,atInspect,inspected,invalid};
+ });
+ assert.equal(r.atWrite,1);assert.equal(r.atInspect,2);
+ assert.equal(r.revivals,0);assert.equal(r.inspected.ok,true);assert.equal(r.invalid.ok,false);
+});

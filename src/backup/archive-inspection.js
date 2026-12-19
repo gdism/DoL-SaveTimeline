@@ -48,7 +48,7 @@ function createFullArchiveInspector(host){
                 if(e.path!==expected||e.formatVersion!=='dol-native-save-v1'||Object.hasOwn(e,'provenance'))error('ARCHIVE_FORMAT_INVALID','Save entry path or format differs');
                 const metadata={kind};for(const k of ['slotRef','backupId','nativeOnly','profileRef','sourceRevision'])if(Object.hasOwn(e,k))metadata[k]=e[k];
                 const selected=wanted.get(key(metadata));if(!selected||seen.has(key(metadata))||Object.keys(selected.metadata).length!==Object.keys(metadata).length||Object.keys(metadata).some(k=>!same(metadata[k],selected.metadata[k])))error('ARCHIVE_FORMAT_INVALID','Save selection binding differs');
-                let normal;try{normal=decoder.decode(f.bytes);}catch(_){error('ARCHIVE_FORMAT_INVALID','Native save text is not UTF-8');}const valid=validator.verify(normal);if(!valid.ok)error(valid.code,valid.details?.reason||valid.code);
+                let normal;try{normal=decoder.decode(f.bytes);}catch(_){error('ARCHIVE_FORMAT_INVALID','Native save text is not UTF-8');}const valid=validator.verifyForArchive(normal);if(!valid.ok)error(valid.code,valid.details?.reason||valid.code);
                 if(e.historyCount!==valid.value.summary.historyCount||e.activeIndex!==valid.value.summary.activeIndex)error('HASH_MISMATCH','Native summary differs');seen.add(key(metadata));saves.push({...metadata,text:normal,entryId:e.entryId,sha256:e.sha256});
             }else if(m.packageVersion>=4&&e.kind==='timeline-attachment'){
                 exact(e,['entryId','kind','path','bytes','sha256','formatVersion','backupId']);if(!uuid(e.backupId)||attachmentFiles.has(e.backupId)||e.path!=='attachments/'+e.backupId+'.ab2chain.json'||e.formatVersion!=='ab2-normal-timeline-attachment-v1')error('ARCHIVE_FORMAT_INVALID','Unknown selected attachment entry');attachmentFiles.set(e.backupId,{entry:e,wire:decoder.decode(f.bytes)});
@@ -202,7 +202,7 @@ function createFullArchiveInspector(host){
                 }catch(_){problem('SAVE_BINDING_INVALID');continue;}
                 let normal;
                 try{normal=decoder.decode(f.bytes);}catch(_){problem('SAVE_FORMAT_INVALID');continue;}
-                const valid=validator.verify(normal);
+                const valid=validator.verifyForArchive(normal);
                 if(!valid.ok){problem(valid.code);continue;}
                 const {summary,nativeEnvelope}=valid.value;
                 if(e.historyCount!==summary.historyCount||e.activeIndex!==summary.activeIndex){problem('HASH_MISMATCH');continue;}

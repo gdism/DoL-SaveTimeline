@@ -168,7 +168,8 @@ function createFullArchive(host) {
                 });
             }
             for(let n=0;n<input.saves.length;n++){
-                cancelled(signal);const save=input.saves[n],checked=validator.verify(save.text);
+                if(n&&typeof host.setTimeout==='function')await new Promise(resolve=>host.setTimeout(resolve,0));
+                cancelled(signal);const save=input.saves[n],checked=validator.verifyForWrite(save.text);
                 if(!checked.ok){
                     if(input.missingPolicy==='stop')return checked;
                     missingItems.push({kind:'save',ref:String(n),code:checked.code});continue;
