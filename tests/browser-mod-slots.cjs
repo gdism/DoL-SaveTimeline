@@ -13,16 +13,32 @@ module.exports=async function modSlots(sourceSha){
   spans.push({stage:name,at});
   window.__ab2EntryRestoreProgress={stage:name,at,...(expected?{expected}:{})};
  }
+ function measure(name,call,asyncCall=false){
+  stage(name);
+  const span=spans.at(-1),start=performance.now(),value=call(),returned=performance.now();
+  span.syncMs=returned-start;
+  if(!asyncCall){span.totalMs=span.syncMs;return value;}
+  return value.then(result=>{
+   const end=performance.now();
+   span.awaitMs=end-returned;span.totalMs=end-start;
+   return result;
+  });
+ }
  function finishTiming(){
   const end=performance.now();spans.at(-1).elapsedMs=end-spans.at(-1).at;
   if(observer)observe(observer.takeRecords());
+  const boundaryTasks=[];
   for(const s of spans){
    const hits=longTasks.filter(t=>t.at<s.at+s.elapsedMs&&t.at+t.ms>s.at);
-   s.longestOverlappingTaskMs=observer?hits.reduce((v,t)=>Math.max(v,t.ms),0):null;
+   s.longestContainedTaskMs=observer?hits.filter(t=>t.at>=s.at&&t.at+t.ms<=s.at+s.elapsedMs).reduce((v,t)=>Math.max(v,t.ms),0):null;
   }
-  return {spans,longTaskSupported:!!observer,longTaskCount:observer?longTasks.length:null,
+  for(const t of longTasks){
+   const phases=spans.filter(s=>t.at<s.at+s.elapsedMs&&t.at+t.ms>s.at).map(s=>s.stage);
+   if(phases.length>1)boundaryTasks.push({...t,phases});
+  }
+  return {spans,boundaryTasks,longTaskSupported:!!observer,longTaskCount:observer?longTasks.length:null,
    longestObservedTaskMs:observer?longTasks.reduce((v,t)=>Math.max(v,t.ms),0):null,
-   limits:'Page performance.now durations include polling and waits. Long Tasks reports observed tasks >=50 ms, not exact blocking or cause. A task overlapping multiple phases counts in each. Zero means none observed; null means unsupported.'};
+   limits:'Page performance.now durations include polling and waits. Long Tasks reports observed tasks >=50 ms, not exact blocking or cause. syncMs is call-to-return; awaitMs includes scheduled work and waits; totalMs includes both. Boundary tasks are listed separately, not attributed to individual phases. Zero means none observed; null means unsupported.'};
  }
  try{
  async function wait(test,label){
@@ -165,17 +181,15 @@ module.exports=async function modSlots(sourceSha){
  const loadedSha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(exportedText))),v=>v.toString(16).padStart(2,'0')).join('');
  by('shell-close').click();
  if(!by('loaded-download').parentElement.hidden)throw Error('download retained after close');
- stage('reexport');
- const snapshot=take(await a.prepareLoadedLibrarySnapshot(b,o));
- const recheck=take(await a.verifyLoadedLibrarySnapshot(snapshot.wire,b,o));
+ const snapshot=take(await measure('reexport-snapshot',()=>a.prepareLoadedLibrarySnapshot(b,o),true));
+ const recheck=take(await measure('reexport-verify',()=>a.verifyLoadedLibrarySnapshot(snapshot.wire,b,o),true));
  if(recheck.entryCount!==3||recheck.archiveCount!==1||!recheck.sourceArchivesVerified||
     recheck.wireSha256!==snapshot.wireSha256||window.__ab2ModExecuted)throw Error('Loaded export failed');
- stage('ordinary-current');
- const selected=take(a.inspectOrdinaryCurrent());
- const captured=take(a.captureOrdinaryCurrent({historyDepth:'all',token:selected.token}));
+ const selected=take(measure('ordinary-inspect-token',()=>a.inspectOrdinaryCurrent()));
+ const captured=take(measure('ordinary-capture',()=>a.captureOrdinaryCurrent({historyDepth:'all',token:selected.token})));
  if(captured.summary.historyCount!==sc.State.history.length)throw Error('ordinary history shortened');
- const saved=take(await a.saveCurrentImplicit({historyDepth:'all'}));
- const implicit=take(await a.readImplicit(saved.backupId));
+ const saved=take(await measure('ordinary-save-implicit',()=>a.saveCurrentImplicit({historyDepth:'all'}),true));
+ const implicit=take(await measure('ordinary-read-implicit',()=>a.readImplicit(saved.backupId),true));
  if(implicit.text!==captured.text)throw Error('Implicit capture differs from ordinary capture');
  stage('legacy-text');
  if(sc.Save.slots.get(0)!==null||!sc.Save.slots.save(0,'Owned legacy'))throw Error('Cannot seed owned legacy fixture');
