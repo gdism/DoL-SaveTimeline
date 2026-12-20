@@ -248,6 +248,47 @@ module.exports=async function modSlots(sourceSha){
   });
   mixedEvidence={confirmed:true,kept,omitted:99,reason:'IDB_TYPE_UNSUPPORTED',loadedId:2,sha256:preview.sha256};
  }finally{mixedDB.close();}
+ stage('external-zip');
+ const all=by('backup-all');
+ all.checked=false;all.dispatchEvent(new Event('change'));
+ const rawBytes=[239,187,191,255,0,13,10];
+ function chooseFile(input,file){
+  const files=new DataTransfer();files.items.add(file);
+  input.files=files.files;input.dispatchEvent(new Event('change'));
+ }
+ chooseFile(original,new File([new Uint8Array(rawBytes)],'raw.save'));
+ const include=by('original-include');
+ await wait(()=>!include.disabled,'external ZIP selection');
+ if(include.checked)throw Error('External ZIP inclusion must be explicit');
+ include.click();
+ let externalZip,downloaded;
+ try{
+  URL.createObjectURL=function(v){externalZip=v;return create.call(this,v);};
+  by('backup-main').click();
+  await wait(()=>externalZip&&!by('backup-main').disabled&&by('backup-main').textContent.includes('ZIP'),'external-only ZIP');
+ }finally{URL.createObjectURL=create;}
+ const extBytes=new Uint8Array(await externalZip.arrayBuffer());
+ const extPreview=take(await a.inspectPartialArchive(extBytes,b.zipBudget,o));
+ if(extPreview.packageVersion!==15||extPreview.saves.length||extPreview.externalOriginal?.loadable!==false)
+  throw Error('External bytes appeared in ordinary recovery');
+ by('original-clear').click();
+ if(!by('backup-main').disabled||include.checked)throw Error('Old original selection survived clear');
+ stage('external-zip-extract');
+ chooseFile(by('original-zip'),new File([externalZip],'ordinary.zip'));
+ const extract=by('original-extract');
+ await wait(()=>!extract.disabled||by('original-extract-status').textContent.includes('无法提取'),'external verification');
+ if(extract.disabled)throw Error(by('original-extract-status').textContent);
+ try{
+  URL.createObjectURL=function(v){downloaded=v;return create.call(this,v);};
+  extract.click();
+ }finally{URL.createObjectURL=create;}
+ const extractedBytes=new Uint8Array(await downloaded.arrayBuffer());
+ if(extractedBytes.length!==rawBytes.length||rawBytes.some((v,i)=>extractedBytes[i]!==v))
+  throw Error('External bytes changed');
+ by('original-extract-clear').click();
+ if(!extract.disabled||window.__ab2ModExecuted)throw Error('Extraction state not isolated');
+ const externalEvidence={sha256:extPreview.externalOriginal.sha256,archiveSha256:extPreview.sha256,
+  byteCount:extractedBytes.length,byteEqual:true,loadable:false};
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
@@ -268,5 +309,5 @@ module.exports=async function modSlots(sourceSha){
  const rows=large.slots.filter(s=>s.metadataOnly);
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
- return {status:'passed',mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };

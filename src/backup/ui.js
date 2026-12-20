@@ -4,11 +4,11 @@ function installBackupUI(host, api) {
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative, componentBudget, logEntryLimit, logByteLimit;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI, shell;
-    let recordButton,recordCopy;
+    let recordButton,recordCopy,external;
     let inventory = [], notices = [], showEmptyLegacy = false;
     function originalFileControls(parent){
         const box=element('details',undefined,parent);
-        element('summary','单独保留外部原件或旧式存档原文本',box);
+        element('summary','外部原件、普通 ZIP 与旧式存档原文本',box);
         element('p','仅核对原始字节，不解析、不导入。原件与清单需分别下载。请自行确认文件已落盘。',box);
         const label=element('label','选择 .save 或 ZIP（最多 128 MiB）',box);
         const input=element('input',undefined,label);
@@ -17,14 +17,30 @@ function installBackupUI(host, api) {
         status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.id='ab2-original-status';
         const copy=button('下载原件',box,'ab2-original-download',()=>download(false));
         const manifest=button('下载核对清单',box,'ab2-original-manifest',()=>download(true));
+        const include=checkbox('普通 ZIP 同时保留这个 .save（自选或全部正常存档，可单独勾选，不随克隆导出）',box);
+        include.id='ab2-original-include';
         let active,ready;
+        function selectExternal(value){
+            if(external===value)return;
+            external=value;
+            if(disposed||!partial)return;
+            if(busy&&controller)stop();else changed();
+            say(value?'已选择外部原件，仅保存原始字节，不会加入可读档列表。':'已取消原件选择，旧准备包已作废。');
+        }
+        listen(include,'change',()=>{
+            if(include.disabled||!ready||input.files?.[0]!==ready.file)include.checked=false;
+            selectExternal(include.checked?ready.value:undefined);
+        });
         function reset(){
             active?.abort();active=null;ready=null;
-            copy.disabled=manifest.disabled=true;
+            copy.disabled=manifest.disabled=include.disabled=true;
+            include.checked=false;selectExternal(undefined);
         }
         function download(info){
             if(!ready||input.files?.[0]!==ready.file)return;
-            const item=ready.value;
+            downloadItem(ready.value,info,status);
+        }
+        function downloadItem(item,info,status){
             try{
                 const link=doc.createElement('a');
                 link.download=item.filename+(info?'.json':'');
@@ -44,6 +60,50 @@ function installBackupUI(host, api) {
             });
             element('p','包含当前游戏 legacy 存储中的全部槽位，独立 JSON，不能直接读档。摘要针对封装后的文件。',box);
         }
+        if(api.extractExternalOriginal){
+            const label=element('label','从本机普通 ZIP 提取外部 .save（完整验包，不导入）',box);
+            const zip=element('input',undefined,label);
+            zip.type='file';zip.accept='.zip';zip.id='ab2-original-zip';
+            const note=element('p','',box);
+            note.id='ab2-original-extract-status';note.setAttribute('role','status');
+            let read,extracted;
+            const save=button('下载已验原件',box,'ab2-original-extract',()=>{
+                if(extracted&&zip.files?.[0]===extracted.file)downloadItem(extracted.value,false,note);
+            });
+            function clear(){
+                read?.abort();read=null;extracted=null;save.disabled=true;
+            }
+            clear();cleanup.push(clear);
+            button('取消提取并清除',box,'ab2-original-extract-clear',()=>{
+                clear();zip.value='';note.textContent='已清除提取选择。';
+            });
+            listen(zip,'change',async()=>{
+                clear();
+                const file=zip.files?.[0];
+                if(!file){note.textContent='';return;}
+                const op=read=new host.AbortController();
+                const current=()=>!disposed&&op===read&&file===zip.files?.[0];
+                note.textContent='正在完整核验 ZIP…';
+                try{
+                    const {budgets,loadedArchiveBudget}=advancedAdmission(api);
+                    const size=Object.getOwnPropertyDescriptor(host.Blob.prototype,'size').get.call(file);
+                    if(size>budgets.zipBudget.maxArchiveBytes)throw Error('超出 ZIP 验包容量');
+                    const bytes=new Uint8Array(await host.Blob.prototype.arrayBuffer.call(file));
+                    if(!current())return;
+                    if(bytes.length!==size)throw Error('文件长度已变化');
+                    const result=await api.extractExternalOriginal(bytes,budgets.zipBudget,{
+                        signal:op.signal,attachmentBudgets:budgets.attachmentBudgets,
+                        liveTimelineBudgets:budgets.liveTimelineBudgets,loadedLibraryBudgets:budgets,loadedArchiveBudget
+                    });
+                    if(!current())return;
+                    if(!result.ok){note.textContent='无法提取原件。'+describe(result);return;}
+                    const {receipt}=result.value;
+                    extracted={file,value:result.value};save.disabled=false;
+                    note.textContent=receipt.name+' · '+receipt.byteCount+' 字节 · SHA-256 '+receipt.sha256+
+                        '。仅核对包内字节，未验证来源或可读性。';
+                }catch(e){if(current())note.textContent='无法提取原件。'+e.message;}
+            });
+        }
         async function prepareCopy(legacy){
             reset();
             const file=input.files?.[0];
@@ -57,8 +117,11 @@ function installBackupUI(host, api) {
             ready={file,value:r.value};
             copy.disabled=manifest.disabled=false;
             const receipt=r.value.receipt;
+            const saveFile=!legacy&&/\.save$/i.test(receipt.name);
+            include.disabled=!saveFile||receipt.byteCount>96*1024*1024;
             status.textContent=(legacy?'全部旧式槽位原文本已核对':receipt.byteCount?'原件副本已核对':'注意，所选文件为空')+' · '+receipt.byteCount+
-                ' 字节 · SHA-256 '+receipt.sha256+'。尚未验证是否可读档。';
+                ' 字节 · SHA-256 '+receipt.sha256+'。尚未验证是否可读档。'+
+                (saveFile?'普通 ZIP 所有内容合计上限 96 MiB，超出时请单独下载。':'');
         }
     }
     function plainReason(raw) {
@@ -164,13 +227,14 @@ function installBackupUI(host, api) {
         summary.textContent = counts ? '已准备 ' + (counts.current + counts.slots + counts.implicit) + ' 份正常存档：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit +
             '；ZIP 实际 ' + prepared.byteCount + ' 字节。原勾选保持不变，修改选择会取消这个已准备包。' :
             '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（未计入大小待定的槽位及清单、mod 与 ZIP 开销）。';
+        if(external)summary.textContent+=' 另选外部原件 '+external.receipt.name+'（'+external.receipt.byteCount+' 字节）。';
         if(recordButton){
             recordButton.disabled=busy||!selected.some(v=>v.slotRef?.backend==='idb');
             recordButton.textContent=recordCopy?'下载 IDB 结构副本':'另存勾选的 IDB 结构副本';
         }
-        main.disabled = busy || (!prepared && !selected.length);
+        main.disabled = busy || (!prepared && !selected.length && !external);
         main.textContent = prepared ? '下载 ZIP' : '备份';
-        main.title = prepared ? '点击请求浏览器下载准备好的 ZIP' : !selected.length ? '请展开高级内容并选择可导出主体' : '准备本次所选内容的 ZIP';
+        main.title = prepared ? '点击请求浏览器下载准备好的 ZIP' : !selected.length && !external ? '请展开高级内容并选择可导出主体' : '准备本次所选内容的 ZIP';
         refresh.disabled = busy; more.disabled = busy || !cursor; cancel.hidden = !busy;
         advanced.disabled = false; partial.disabled = busy;
         allNative.disabled = busy;
@@ -264,7 +328,9 @@ function installBackupUI(host, api) {
     }
     async function prepare(usePartial, collectAll, savedOnly = null) {
         if (busy || disposed) return;
-        const selected = model.snapshot(); if (!collectAll && !selected.length && !(usePartial && retryRequest)) return;
+        const selected = model.snapshot(); if (usePartial&&!retryRequest)return;
+        if (!collectAll && !selected.length && !external && !usePartial) return;
+        const originalSelection=external&&!savedOnly?{externalOriginal:external.blob}:{};
         if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
             say('本次超过技术上限：最多选择 4093 份正常存档，且仍受总字节限制。请缩小范围。'); return;
         }
@@ -287,7 +353,7 @@ function installBackupUI(host, api) {
                     if(w.code?.startsWith('NATIVE_')&&w.reason)
                         slotWarnings.add((w.source==='current'?'当前进度':w.source||'存档')+' '+w.reason+' '+(w.path||''));
                 }
-                request = { requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
+                request = { ...originalSelection, requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
                 if (savedOnly) {
                     request.missingPolicy = 'explicit-partial';
                     request.missingItems = [savedOnly];
@@ -371,7 +437,7 @@ function installBackupUI(host, api) {
                     }
                 }
                 const info = selected.find(item => item.key === 'mod-info');
-                request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
+                request = { ...originalSelection, requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
                 if(failedIDB.length){
                     const copy=await preserveFailedIDBChoices(api,failedIDB,signal,missingItems);
@@ -442,6 +508,7 @@ function installBackupUI(host, api) {
                     return;
                 }
             }
+            if(request.externalOriginal)slotWarnings.add('外部 .save 已按原始字节单独收录，不能直接读档。');
             if(request.legacyCopy)slotWarnings.add('originals/legacy.json 包含全部旧式槽位原文本，不能直接读档。');
             if(request.idbCopy)slotWarnings.add('originals/idb.json 只保留结构副本，不能直接读档。');
             prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;

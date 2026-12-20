@@ -7,7 +7,7 @@ function setup(extra={}){
    replaceChildren(){this.children=[];},setAttribute(){},focus(){},addEventListener(k,f){this[k]=f;},querySelectorAll(){return [];}};
   nodes.push(n);return n;
  }
- const bar=createElement('div'),host={document:{createElement,getElementById:()=>bar},crypto:require('node:crypto').webcrypto,AbortController};
+ const bar=createElement('div'),host={document:{createElement,getElementById:()=>bar},crypto:require('node:crypto').webcrypto,AbortController,Blob};
  const context=vm.createContext({defaultRuntimeLogExportBudget:()=>({}),backupContentDescription:()=>'',backupSelectableComponents:()=>[]});
  for(const k of ['ImplicitManager','NativeRestoreUI','CloneContinuationUI','CloneImportUI','CloneFullExportUI','LoadedSlotsUI','FirstExportUI'])context['install'+k]=()=>{};
  for(const name of ['selection','ui'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/backup/'+name+'.js'),'utf8'),context);
@@ -148,4 +148,90 @@ test('changed preserved originals release a confirmed partial ZIP before publica
  assert.equal(requests[0].missingPolicy,'explicit-partial');assert.deepEqual(released,['h']);
  assert.match(by('message').textContent,/变更/);assert.equal(by('partial').hidden,true);
  assert.notEqual(by('main').textContent,'下载 ZIP');
+});
+
+function externalUI(extra={}){
+ const ui=setup({
+  prepareOriginalFile:async file=>({ok:true,value:{blob:file,receipt:{name:file.name,byteCount:file.size,sha256:'bound'}}}),
+  createCloneTransfer:()=>({configure:()=>({ok:true}),dispose(){},inspect:()=>({
+   admissionBudgets:{budgets:{zipBudget:{maxArchiveBytes:32}}}
+  })}),...extra
+ });
+ const original=id=>ui.nodes.find(n=>n.id==='ab2-original-'+id);
+ async function choose(name='data.save'){
+  const file=new File(['abc'],name);
+  original('file').files=[file];await original('file').change();return file;
+ }
+ function select(){
+  original('include').checked=true;original('include').change();
+ }
+ return {...ui,original,choose,select};
+}
+
+test('only a verified explicitly chosen external save enables an otherwise empty ZIP and replacement releases it',async()=>{
+ const {by,original,choose,select,requests,released}=externalUI();
+ await choose('x.zip');assert.equal(original('include').disabled,true);
+ const file=await choose();
+ assert.equal(original('include').checked,false);assert.equal(by('main').disabled,true);
+ select();assert.equal(by('main').disabled,false);
+ by('main').click();await settle();
+ assert.equal(requests[0].externalOriginal,file);assert.equal(requests[0].saves.length,0);
+ assert.equal(by('main').textContent,'下载 ZIP');
+ await choose('replacement.save');
+ assert.deepEqual(released,['h']);assert.equal(by('main').disabled,true);
+ assert.equal(original('include').checked,false);
+});
+
+test('ordinary all and custom selections keep their external original through explicit retries only',async()=>{
+ for(const mode of ['all-native','main']){
+  const {by,choose,select,requests,state,original}=externalUI({
+   collectAllNativeSaves:async()=>({ok:true,value:{saves:[{kind:'current',text:'body'}],
+    missingItems:[{kind:'slot',ref:'idb:2',code:'UNAVAILABLE'}],counts:{current:1,slots:0,implicit:0}}}),
+   prepareIDBRecordCopy:async()=>({ok:true,value:{ids:[],omitted:[{id:2,code:'IDB_TYPE_UNSUPPORTED'}]}})
+  });
+  by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+  state.missing=true;
+  const file=await choose();select();by(mode).click();await settle();
+  assert.equal(requests.length,0);assert.equal(by('partial').hidden,false);
+  original('clear').click();assert.equal(by('partial').hidden,true);
+  by('partial').click();await settle();assert.equal(requests.length,0);
+  const replacement=await choose('another.save');select();by(mode).click();await settle();
+  assert.equal(requests.length,0);assert.equal(by('partial').hidden,false);
+  by('partial').click();await settle();
+  assert.equal(requests.length,1);assert.equal(requests[0].externalOriginal,replacement);
+  assert.notEqual(requests[0].externalOriginal,file);assert.equal(requests[0].saves.length,1);
+  assert.equal(requests[0].missingPolicy,'explicit-partial');assert.equal(by('main').textContent,'下载 ZIP');
+ }
+});
+
+test('clearing a selected external save aborts in-flight packaging and releases late handles',async()=>{
+ let finish,signal;
+ const {by,original,choose,select,released}=externalUI({
+  prepareFullExport:(request,o)=>new Promise(resolve=>{finish=resolve;signal=o.signal;})
+ });
+ await choose();select();by('main').click();await settle();
+ original('clear').click();assert.equal(signal.aborted,true);
+ finish({ok:true,value:{handle:'late'}});await settle();
+ assert.deepEqual(released,['late']);assert.equal(by('main').disabled,true);
+ assert.notEqual(by('main').textContent,'下载 ZIP');
+});
+
+test('external extraction rejects excessive ZIPs, failed admission, stale results and cancelled reads',async()=>{
+ const pending=[];
+ const {original,requests}=externalUI({
+  extractExternalOriginal:(bytes,b,o)=>new Promise(resolve=>pending.push({bytes,b,o,resolve}))
+ });
+ const input=original('zip'),save=original('extract'),clear=original('extract-clear');
+ const choose=length=>{input.files=[new File([new Uint8Array(length)],'local.zip')];return input.change();};
+ const accepted={ok:true,value:{receipt:{name:'ok.save',byteCount:3,sha256:'bound'}}};
+ await choose(33);assert.equal(pending.length,0);assert.equal(save.disabled,true);
+ const first=choose(8);await settle();const second=choose(10);await settle();
+ assert.equal(pending[0].o.signal.aborted,true);assert.equal(pending[1].bytes.length,10);
+ pending[0].resolve(accepted);await first;assert.equal(save.disabled,true);
+ pending[1].resolve({ok:false,code:'HASH_MISMATCH'});await second;
+ assert.match(original('extract-status').textContent,/HASH_MISMATCH/);assert.equal(save.disabled,true);
+ const third=choose(8);await settle();clear.click();pending[2].resolve(accepted);await third;
+ assert.equal(save.disabled,true);assert.equal(pending[2].o.signal.aborted,true);
+ const last=choose(8);await settle();pending[3].resolve(accepted);await last;
+ assert.equal(save.disabled,false);assert.equal(requests.length,0);clear.click();assert.equal(save.disabled,true);
 });
