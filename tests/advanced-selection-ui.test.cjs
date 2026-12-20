@@ -274,3 +274,60 @@ test('session failure offers a fresh current-only request, preserves restriction
   assert.match(by('summary').textContent,/仅当前普通/);
  }
 });
+
+async function failedSelectedSession(){
+ let sessions=0,captures=0;
+ const ui=externalUI({
+  observeOrdinaryCurrent:()=>({ok:true,value:{historyCount:1}}),
+  captureSessionSnapshot:()=>{sessions++;return {ok:false,phase:'capture-session',code:'CODEC_UNSUPPORTED_TYPE',
+   details:{reason:'unknown prototype',frameIndex:0,path:'$.moment.variables.NPCName[0]'}};},
+  captureOrdinaryCurrent:()=>{captures++;return {ok:true,value:{text:'fresh'}};}
+ });
+ const {by,choose,select,requests}=ui;
+ by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ const file=await choose();select();by('main').click();await settle();
+ const retry=by('without-session');
+ assert.equal(retry.hidden,false);assert.equal(by('current-only').hidden,false);
+ assert.equal(requests.length,0);assert.equal(sessions,1);assert.equal(captures,0);
+ assert.equal(by('all').checked,true);
+ return {...ui,file,retry,counts:()=>[sessions,captures]};
+}
+
+test('explicit retry removes only the strict session, keeps all other choices and captures anew',async()=>{
+ const {by,file,retry,requests,counts}=await failedSelectedSession();
+ retry.click();retry.click();await settle();
+ assert.deepEqual(counts(),[1,1]);assert.equal(requests.length,1);
+ const request=requests[0];assert.equal(request.externalOriginal,file);
+ assert.equal('currentSession' in request,false);assert.equal(request.missingPolicy,'stop');
+ assert.equal(request.saves[0].text,'fresh');
+ assert.deepEqual(Array.from(request.saves,s=>s.slotRef?.id||s.kind),['current','1','2']);
+ assert.equal(by('all').indeterminate,true);assert.equal(by('current-only').hidden,true);
+ assert.equal(retry.hidden,true);assert.equal(by('main').textContent,'下载 ZIP');
+});
+test('changing selection, replacing external input or refreshing invalidates the session retry',async()=>{
+ for(const action of ['unselect','replace','refresh']){
+  const {by,choose,retry,requests,counts}=await failedSelectedSession();
+  if(action==='unselect'){by('all').checked=false;by('all').onchange();}
+  if(action==='replace')await choose('changed.save');
+  if(action==='refresh'){by('refresh').click();await settle();}
+  assert.equal(retry.hidden,true);retry.click();await settle();
+  assert.deepEqual(counts(),[1,0]);assert.equal(requests.length,0);
+ }
+});
+test('retry cannot bypass a changed source, restrictions, cancellation or post-build recheck',async()=>{
+ for(const action of ['restricted','stale','cancel','changedDuringBuild']){
+  const {by,retry,api,state,released,requests}=await failedSelectedSession();
+  let finish;
+  if(action==='restricted')api.captureOrdinaryCurrent=()=>({ok:false,code:'CAPTURE_RESTRICTED'});
+  if(action==='stale')state.revision='b';
+  if(action==='cancel')api.readSlot=()=>new Promise(resolve=>{finish=resolve;});
+  if(action==='changedDuringBuild')state.change=true;
+  retry.click();
+  if(action==='cancel'){by('cancel').click();finish({ok:true,value:{revision:'a',text:'late'}});}
+  await settle();
+  assert.equal(requests.length,action==='changedDuringBuild'?1:0);
+  if(action==='changedDuringBuild')assert.deepEqual(released,['h']);
+  assert.notEqual(by('main').textContent,'下载 ZIP');assert.equal(by('partial').hidden,true);
+  assert.equal(retry.hidden,true);
+ }
+});

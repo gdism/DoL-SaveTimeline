@@ -4,7 +4,7 @@ function installBackupUI(host, api) {
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative, componentBudget, logEntryLimit, logByteLimit;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI, shell;
-    let recordButton,recordCopy,external,currentOnlyButton;
+    let recordButton,recordCopy,external,currentOnlyButton,withoutSessionButton;
     let inventory = [], notices = [], showEmptyLegacy = false;
     function originalFileControls(parent){
         const box=element('details',undefined,parent);
@@ -159,7 +159,7 @@ function installBackupUI(host, api) {
             result.details?.reason ? '：' + result.details.reason : '') + (extra.length ? '（' + extra.join('；') + '）' : '');
     }
     function release(cause) { recordCopy=null; if (prepared) api.releaseExport(prepared.handle,cause); prepared = null; }
-    function invalidate(cause='selection') { release(cause); retryRequest = null; partial.hidden = true; currentOnlyButton.hidden=true; }
+    function invalidate(cause='selection') { release(cause); retryRequest = null; partial.hidden = true; currentOnlyButton.hidden=withoutSessionButton.hidden=true; }
     function checkbox(text, parent) {
         const label = element('label', undefined, parent), input = element('input', undefined, label);
         input.type = 'checkbox'; element('span', text, label); return input;
@@ -261,7 +261,7 @@ function installBackupUI(host, api) {
     }
     async function refreshSources(append, quiet = false) {
         if (busy || disposed) return;
-        if (quiet && (recordCopy || prepared || retryRequest)) return;
+        if (quiet && (recordCopy || prepared || retryRequest || !currentOnlyButton.hidden)) return;
         if (!quiet) invalidate('refresh');
         busy = true; const token = ++generation; render();
         if (!quiet) say('正在枚举来源；不会创建备份。');
@@ -335,6 +335,18 @@ function installBackupUI(host, api) {
                 reason:'附件尚未就绪',revision:implicitChoiceRevision(item)});
         }
     }
+    function prepareWithoutSession(){
+        if(disposed||busy||withoutSessionButton.hidden)return;
+        // Never reuse a failed request. Check dependencies before changing the
+        // selection, then take the same fresh capture/revision path as Prepare.
+        if(!model.has('current')||!model.has('current-session')||
+           model.snapshot().some(i=>i.requires==='current-session'||(i.requires&&!model.has(i.requires))||
+                (i.group==='mods'&&!model.has('mod-info')))||!model.choose('current-session',false)){
+            invalidate();render();say('选择或依赖已变化，请刷新并重新选择。');return;
+        }
+        invalidate();
+        void prepare(false,false);
+    }
     function prepareCurrentOnly(){
         if(disposed)return;
         if(busy){say('正在处理其他操作，请稍后再试。');return;}
@@ -352,7 +364,7 @@ function installBackupUI(host, api) {
             say('本次超过技术上限：最多选择 4093 份正常存档，且仍受总字节限制。请缩小范围。'); return;
         }
         busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
-        currentOnlyButton.hidden=true;
+        currentOnlyButton.hidden=withoutSessionButton.hidden=true;
         if (!usePartial) { retryRequest = null; partial.hidden = true; }
         release('reprepare'); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
@@ -411,7 +423,8 @@ function installBackupUI(host, api) {
                     if(session&&!session.ok){
                         currentOnlyButton.hidden=session.phase!=='capture-session'||!api.captureOrdinaryCurrent||
                             ['CAPTURE_RESTRICTED','CANCELLED','SOURCE_CHANGED','MODULE_DISPOSED'].includes(session.code);
-                        say('完整会话采集失败：'+describe(session)+(currentOnlyButton.hidden?'':'。未自动缩减。可以另行备份点击时的当前普通档，不含其他勾选项。'));
+                        withoutSessionButton.hidden=currentOnlyButton.hidden;
+                        say('完整会话采集失败：'+describe(session)+(currentOnlyButton.hidden?'':'。未自动缩减。可仅取消完整会话并重新准备其余选择，或单独备份当前普通档。两种操作都会重新采集当前进度，均不能用于完整克隆。'));
                         return;
                     }
                     const captured = (api.captureOrdinaryCurrent||api.captureNativeSave)({ historyDepth: 'all' }, { signal: signal });
@@ -431,7 +444,7 @@ function installBackupUI(host, api) {
                             await api.readSlot(item.slotRef, item.revision);
                         if (signal.aborted || disposed || token !== generation) return;
                         if (!result.ok) {
-                            if (result.code === 'SOURCE_CHANGED') { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
+                            if (['SOURCE_CHANGED','CANCELLED','MODULE_DISPOSED'].includes(result.code)) { say('槽位读取失败，请刷新并重新选择：' + item.label + ' [' + describe(result) + ']'); return; }
                             const info=[result.code,result.details?.reason,result.details?.path].filter(Boolean).join(' · ');
                             slotWarnings.add(item.label.split(' · ')[0]+' 读取失败 '+info);
                             const idb=item.slotRef.backend==='idb';
@@ -447,7 +460,7 @@ function installBackupUI(host, api) {
                     } else if (item.group === 'implicit') {
                         const result = await api.readImplicit(item.backupId);
                         if (signal.aborted || disposed || token !== generation) return;
-                        if(!result.ok&&attachments.has(item.key))throw Error(result.code);
+                        if(!result.ok&&(attachments.has(item.key)||['SOURCE_CHANGED','CANCELLED','MODULE_DISPOSED'].includes(result.code)))throw Error(result.code);
                         if (!result.ok) { missingItems.push({ kind: 'implicit', ref: item.backupId, code: result.code }); continue; }
                         const record=result.value.record,withSide=attachments.has(item.key);
                         if(!record||implicitChoiceRevision(record)!==item.revision)throw Error('隐式备份有变动，请刷新后重试');
@@ -619,6 +632,8 @@ function installBackupUI(host, api) {
         message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
         cancel = button('取消准备', root, 'ab2-backup-cancel', stop);
         partial = button('导出当前可取得内容（缺件包）', root, 'ab2-backup-partial', () => { void prepare(true); }); partial.hidden = true;
+        withoutSessionButton=button('仅取消完整会话，重新准备其余勾选内容',root,'ab2-backup-without-session',prepareWithoutSession);
+        withoutSessionButton.hidden=true;
         currentOnlyButton=button('另行准备当前普通 .save ZIP（不含完整会话和其他内容）',root,'ab2-backup-current-only',()=>{
             if(!currentOnlyButton.hidden)prepareCurrentOnly();
         });

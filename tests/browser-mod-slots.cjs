@@ -378,6 +378,34 @@ module.exports=async function modSlots(sourceSha){
     Object.hasOwn(frameVars,probeKey)||window.__ab2ModExecuted)throw Error('Unexpected current-only scope');
  const sessionOffer={stage:'capture-session',syntheticField:probeKey,explicit:true,
   sha256:ordinaryOnly.sha256,onlyCurrent:true,fullClone:false};
+ stage('strict-session-retain-selection');
+ const without=by('backup-without-session'),checked=key=>document.querySelector('[data-key="'+key+'"]')?.checked;
+ if(!checked('current-session')||!checked('current'))throw Error('Original session selection lost');
+ if(!row(2).checked)row(2).click();
+ chooseFile(original,new File([new Uint8Array(rawBytes)],'retain.save'));
+ await wait(()=>!include.disabled,'external retained selection');
+ include.click();
+ let retainedPacket;
+ try{
+  URL.createObjectURL=function(v){retainedPacket=v;return create.call(this,v);};
+  class SelectionProbe {}
+  Object.defineProperty(frameVars,probeKey,{value:[new SelectionProbe()],configurable:true,enumerable:true,writable:true});
+  try{
+   by('backup-main').click();
+   if(without.hidden||fallback.hidden||retainedPacket||!checked('current-session')||
+      !by('backup-message').textContent.includes(probeKey+'[0]'))throw Error('Missing retain-selection offer');
+   without.click();
+  }finally{delete frameVars[probeKey];}
+  await wait(()=>retainedPacket&&!by('backup-main').disabled&&by('backup-main').textContent.includes('ZIP'),'retained selection');
+ }finally{URL.createObjectURL=create;}
+ const retained=take(await a.inspectFullArchive(new Uint8Array(await retainedPacket.arrayBuffer()),b.zipBudget,o));
+ if(checked('current-session')||!checked('current')||!row(2).checked||!include.checked||
+    retained.currentSession||retained.manifest.coverage.fullClone!==false||retained.saves.length!==2||
+    !retained.saves.some(s=>s.kind==='current')||!retained.saves.some(s=>s.slotRef?.backend==='idb'&&s.slotRef.id==='2')||
+    !retained.idbOriginals?.ids.includes(2)||retained.externalOriginal?.sha256!==externalEvidence.sha256||
+    Object.hasOwn(frameVars,probeKey)||window.__ab2ModExecuted)throw Error('Session retry lost selected content');
+ sessionOffer.retained={sha256:retained.sha256,current:true,slot:2,external:true,session:false};
+ by('original-clear').click();
  all.checked=false;all.dispatchEvent(new Event('change'));
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
