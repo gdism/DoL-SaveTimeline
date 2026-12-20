@@ -1,8 +1,16 @@
 // Passive structured record export. No native loading or revival semantics.
 // Field names travel as data. Reconstruction only defines checked own data properties.
-function encodeIDBRecordGraph(value,limit=1000000){
+function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
     const ids=new WeakMap(),nodes=[];
-    let remaining=limit;
+    let remaining=limit,rowIndex;
+    // IDB get() returns separate structured clones per record. Keep traversing
+    // after a codec gap so neither safety checks nor the shared budget reset.
+    // Never return a graph containing the temporary placeholder.
+    function unsupported(reason,code){
+        if(!unsupportedRows)throw Error(reason);
+        unsupportedRows.set(rowIndex,code);
+        return null;
+    }
     function visit(v,depth){
         if(depth>128||--remaining<0)throw Error('结构副本超过深度或记录预算');
         if(v===null||typeof v==='boolean'||typeof v==='string')return v;
@@ -24,6 +32,7 @@ function encodeIDBRecordGraph(value,limit=1000000){
                 const d=Object.getOwnPropertyDescriptor(v,key);
                 if(!d.enumerable||!Object.hasOwn(d,'value')||['constructor','prototype','__proto__'].includes(key))
                     throw Error('结构副本存在不安全或不可枚举字段');
+                if(unsupportedRows&&depth===0)rowIndex=Number(key);
                 entries.push([key,child(d.value)]);
             }
         }else if(proto===Date.prototype)slot.push('date',child(Date.prototype.getTime.call(v)));
@@ -32,15 +41,16 @@ function encodeIDBRecordGraph(value,limit=1000000){
         else if(proto===RegExp.prototype)slot.push('regexp',v.source,v.flags,v.lastIndex);
         else if(proto===ArrayBuffer.prototype){
             // v1 cannot distinguish length-tracking views from fixed views on a resizable buffer.
-            if(v.resizable)throw Error('结构副本 v1 无法保留可变长度缓冲区及其视图');
+            if(v.resizable)return unsupported('结构副本 v1 无法保留可变长度缓冲区及其视图','IDB_RESIZABLE_BUFFER');
             if(v.byteLength>remaining)throw Error('结构副本二进制预算不足');
             remaining-=v.byteLength;
             slot.push('bytes',Array.from(new Uint8Array(v)));
         }else if(ArrayBuffer.isView(v))slot.push('view',proto.constructor.name,child(v.buffer),v.byteOffset,v.byteLength);
-        else throw Error('该 IDB 类型尚无可逆的结构副本格式');
+        else return unsupported('该 IDB 类型尚无可逆的结构副本格式','IDB_TYPE_UNSUPPORTED');
         return ['ref',id];
     }
-    return [visit(value,0),nodes];
+    const root=visit(value,0);
+    return unsupportedRows?.size?null:[root,nodes];
 }
 
 // Private round trip only: input must match the graph just produced from the
@@ -147,7 +157,7 @@ async function readBackupSlotPair(host,id,name){
     }finally{db.close();}
 }
 
-async function prepareIDBRecordCopy(host,ids,signal,listed){
+async function prepareIDBRecordCopy(host,ids,signal,listed,allowOmissions=false){
     const data=createDataTools(host.JSON),bytes=createByteTools(host);
     const check=()=>{if(signal?.aborted)throw Error('已取消');};
     try{
@@ -175,14 +185,21 @@ async function prepareIDBRecordCopy(host,ids,signal,listed){
                     throw Error('槽位 '+id+' 的列表信息已变化，请刷新后重新选择');
                 if(part)missing.push({id,part});
             });
-            const payload=data.stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
+            const gaps=new Map();
+            const graph=encodeIDBRecordGraph(rows,undefined,allowOmissions===true?gaps:null);
+            const omitted=Array.from(gaps,([index,code])=>({id:selected[index],code}));
+            const kept=selected.filter((_,i)=>!gaps.has(i));
+            const payload=data.stringify(['ab2-idb-records-v1',name,kept,
+                graph??encodeIDBRecordGraph(rows.filter((_,i)=>!gaps.has(i)))]);
             const content=bytes.bytes(payload);
             if(content.length>128*1024*1024)throw Error('结构副本超过 128 MiB');
-            return {payload,missing,sha256:await bytes.sha256(content),size:content.length};
+            return {payload,missing,kept,omitted,sha256:await bytes.sha256(content),size:content.length};
         }
         try{
             const first=await collect(),next=await collect();
-            if(first.payload!==next.payload||first.sha256!==next.sha256||name!==host.idb.dbName)throw Error('准备期间存档已变更，请重试');
+            check();
+            if(data.stringify(first.omitted)!==data.stringify(next.omitted)||first.payload!==next.payload||first.sha256!==next.sha256||name!==host.idb.dbName)throw Error('准备期间存档已变更，请重试');
+            if(!first.kept.length)return ok({ids:[],omitted:first.omitted,graphVerified:false});
             const text=data.stringify({format:'ab2-idb-copy-v1',sha256:first.sha256,byteCount:first.size,payload:first.payload});
             const blob=new host.Blob([text],{type:'application/json'});
             const back=data.parse(await blob.text());
@@ -193,7 +210,9 @@ async function prepareIDBRecordCopy(host,ids,signal,listed){
             const rows=reconstructOwnIDBGraph(packet[3]);
             packet[3]=encodeIDBRecordGraph(rows);
             if(data.stringify(packet)!==first.payload)throw Error('结构副本重建后与原记录不一致');
-            check();return ok({blob,sha256:first.sha256,ids:selected,missing:first.missing,graphVerified:true});
+            const keptIds=new Set(first.kept);
+            check();return ok({blob,sha256:first.sha256,ids:first.kept,missing:first.missing.filter(m=>keptIds.has(m.id)),
+                ...(first.omitted.length?{omitted:first.omitted}:{}),graphVerified:true});
         }finally{db.close();}
     }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
 }

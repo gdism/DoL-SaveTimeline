@@ -16,20 +16,20 @@ test('graph checks budgets and descriptors without invoking user code',()=>{
 });
 
 const shared=fs.readFileSync('src/adapters/game/slots.js','utf8')+'\n'+['data','bytes'].map(f=>fs.readFileSync('src/shared/'+f+'.js','utf8')).join('\n');
-async function copy(ids,setup=''){
+async function copy(ids,setup='',allow=false){
  return vm.runInNewContext(shared+code+`
  const ok=value=>({ok:true,value}),failure=(code,phase,details)=>({ok:false,code,details});
  const rows={saves:[1,2],details:[2,4]};
  const db={close(){},transaction(stores,mode){
   if(mode!=='readonly')throw Error('write');
-  const tx={objectStore:name=>({get:id=>({result:rows[name].includes(id)?{slot:id,data:{}}:undefined})})};
+  const tx={objectStore:name=>({get:id=>({result:rows[name].includes(id)?{slot:id,data:globalThis.record?.(name,id)??{}}:undefined})})};
   queueMicrotask(()=>tx.oncomplete());return tx;
  }};
  const host={JSON,Blob,TextEncoder,idb:{dbName:'test'},indexedDB:{open(){
   const q={result:db};queueMicrotask(()=>q.onsuccess());return q;
  }}};
  ${setup}
- prepareIDBRecordCopy(host,ids,null,globalThis.listed)`,{ids,Blob,TextEncoder,queueMicrotask});
+ prepareIDBRecordCopy(host,ids,globalThis.signal,globalThis.listed,allow)`,{ids,allow,Blob,TextEncoder,queueMicrotask});
 }
 test('one-sided rows are preserved explicitly and absent slots fail',async()=>{
  const result=await copy([1,2,4]);
@@ -77,4 +77,27 @@ test('private graph reconstruction keeps topology, values and views without revi
  copy.other.byteLength===2&&Object.is(copy[3],-0)&&copy[7]===42n&&
  Object.getPrototypeOf(copy.dict)===null&&JSON.stringify(encodeIDBRecordGraph(copy))===graph&&ran===0`);
  assert.equal(result,true);
+});
+
+test('ordinary copy isolates unsupported types only by opt-in',async()=>{
+ const setup="globalThis.record=(name,id)=>id===2&&name==='saves'?{nested:new Error('private')}:{};";
+ assert.equal((await copy([1,2,4],setup)).ok,false);
+ const r=await copy([1,2,4],setup,true);
+ assert.equal(r.ok,true,JSON.stringify(r));
+ assert.equal(r.value.graphVerified,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(r.value.omitted)),[{id:2,code:'IDB_TYPE_UNSUPPORTED'}]);
+ const packet=JSON.parse(JSON.parse(await r.value.blob.text()).payload);
+ assert.deepEqual(packet[2],[1,4]);
+ assert.equal(packet[3][1][0][1],2);
+ assert.equal((await copy([2],setup,true)).value.blob,undefined);
+});
+test('omissions cannot hide stale listings, changes, cancellation, unsafe fields or budget failures',async()=>{
+ for(const setup of [
+  "globalThis.listed=['wrong','wrong'];",
+  "let n=0;globalThis.record=(name,id)=>id===2?new Error():{n:n++};",
+  "let n=0;globalThis.record=(name,id)=>id===2&&++n===1?new Error():{};",
+  "globalThis.signal={aborted:false};globalThis.record=()=>{signal.aborted=true;return new Error()};",
+  "globalThis.record=(name,id)=>id===2?{a:new Error(),constructor:1}:{};",
+  "globalThis.record=(name,id)=>id===2?new Error():new ArrayBuffer(1000001);"
+ ])assert.equal((await copy([1,2],setup,true)).ok,false,setup);
 });

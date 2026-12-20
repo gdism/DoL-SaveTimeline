@@ -273,13 +273,15 @@ function installBackupUI(host, api) {
         release('reprepare'); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
             let request, collected;const slotWarnings=new Set();
+            const describeGap=m=>m.ref+(m.kind==='idb-original'?' 结构副本未保留（'+
+                (m.code==='IDB_RESIZABLE_BUFFER'?'可变长度缓冲区':'类型无法无损编码')+'）':'')+' ['+m.code+']';
             if (collectAll) {
                 const result = await api.collectAllNativeSaves({ includeCurrent: !savedOnly, preserveOriginals:true }, { signal: signal, onProgress: progress => {
                     if (!signal.aborted && token === generation) say('正在收集全部正常存档：' + progress.completed + ' / ' + progress.total + '；完成后会复核来源变化。');
                 } });
                 if (signal.aborted || disposed || token !== generation) return;
                 if (!result.ok) { say('全部正常存档收集失败，未准备截断包：' + describe(result)); return; }
-                if (savedOnly && !result.value.saves.length && !result.value.idbCopy && !result.value.legacyCopy) { say('当前没有可独立导出的槽位或隐式存档。'); return; }
+                if (savedOnly && !result.value.saves.length && !result.value.idbCopy && !result.value.legacyCopy) { say('当前没有可独立导出的槽位或隐式存档。'+(result.value.missingItems||[]).map(describeGap).join('；')); return; }
                 collected = result;
                 for(const w of result.warnings||[]){
                     if(w.code?.startsWith('NATIVE_')&&w.reason)
@@ -297,8 +299,8 @@ function installBackupUI(host, api) {
                         ...(result.value.legacyCopy?{legacyCopy:result.value.legacyCopy}:{}),
                         missingItems:[...(request.missingItems||[]),...result.value.missingItems]};
                     partial.hidden=false;
-                    say('普通档未全部转换。'+result.value.missingItems.map(m=>m.ref+' ['+m.code+']').join('；')+
-                        (result.value.idbCopy?'。缺失的 IDB 普通档只保留结构副本。':'')+
+                    say('普通档或原件有缺项。'+result.value.missingItems.map(describeGap).join('；')+
+                        (result.value.idbCopy?'。已保留可无损编码的 IDB 结构副本。':'')+
                         (result.value.legacyCopy?'。将收录全部旧式槽位的原始存储文本。':'')+
                         '原件不能直接加载。请确认是否导出缺件包。');
                     return;
@@ -372,12 +374,10 @@ function installBackupUI(host, api) {
                 request = { requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
                 if(failedIDB.length){
-                    try{
-                        request.idbCopy=await preserveFailedIDBChoices(api,failedIDB,signal);
-                        slotWarnings.add('原始 IDB 记录已另附在 originals/idb.json，不能直接读档。');
-                    }catch(error){
-                        slotWarnings.add('IDB 结构副本未保留：'+error.message);
-                        missingItems.push({kind:'idb-originals',ref:'originals/idb.json',code:'IDB_COPY_FAILED'});
+                    const copy=await preserveFailedIDBChoices(api,failedIDB,signal,missingItems);
+                    if(copy){
+                        request.idbCopy=copy;
+                        slotWarnings.add('可无损编码的 IDB 记录另附在 originals/idb.json，不能直接读档。');
                     }
                     if(signal.aborted||disposed||token!==generation)return;
                 }
@@ -402,7 +402,7 @@ function installBackupUI(host, api) {
                 }
                 if (missingItems.length) {
                     retryRequest = request; partial.hidden = false;
-                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(item => item.ref + ' [' + item.code + ']').join('；')+' '+[...slotWarnings].join('；')); return;
+                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(describeGap).join('；')+' '+[...slotWarnings].join('；')); return;
                 }
             }
             if (signal.aborted || disposed) return;

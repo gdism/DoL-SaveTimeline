@@ -205,12 +205,20 @@ test('ordinary all routes failed and one-sided slots to inert copies and cannot 
    api.prepareIDBRecordCopy=async(ids,s,tokens)=>ok({graphVerified:true,blob:{text:async()=>JSON.stringify([ids,tokens])}});
    const policy={includeCurrent:false,preserveOriginals:true};
    const q=await collector.collect(policy),clone=await collector.collect({...policy,includeCurrent:true,includeCurrentSession:true});
+   api.prepareIDBRecordCopy=async(ids,s,tokens,allow)=>allow?
+     ok({graphVerified:true,ids:[2,4],omitted:[{id:1,code:'IDB_TYPE_UNSUPPORTED'}],blob:{text:async()=>'subset'}}):
+     failure('IDB_COPY_FAILED','copy');
+   const mixed=await collector.collect(policy);
    api.checkSlotRevision=async()=>failure('SOURCE_CHANGED','read');
    const stale=await collector.collect(policy);
-   return {q,clone,stale};
+   return {q,clone,mixed,stale};
  })()`);
  assert.equal(r.q.ok,true,JSON.stringify(r.q));assert.equal(r.q.value.scope,'partial-native-with-originals');
  assert.equal(r.q.value.saves.length,1);assert.equal(r.q.value.missingItems.length,2);
+ assert.equal(r.mixed.value.idbCopy,'subset');
+ assert.equal(r.mixed.value.scope,'partial-native-with-originals');
+ assert.equal(r.mixed.value.saves[0].slotRef.id,'1');
+ assert.deepEqual({...r.mixed.value.missingItems[2]},{kind:'idb-original',ref:'idb:1',code:'IDB_TYPE_UNSUPPORTED'});
  assert.equal(r.q.value.idbCopy,'[[2,4,1],["list-2","list-4","list-1"]]');
  assert.equal(r.clone.code,'REQUEST_INVALID');assert.equal(r.stale.code,'SOURCE_CHANGED');
 });

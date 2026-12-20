@@ -99,10 +99,22 @@ async function selectedLiveLibrary(api,budgets,signal){
 function needsIDBOriginal(result){
     return result.warnings?.some(w=>['NATIVE_ARRAY_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_ALIAS_PROJECTED'].includes(w.code));
 }
-async function preserveFailedIDBChoices(api,items,signal){
+async function preserveFailedIDBChoices(api,items,signal,missingItems){
     const ids=items.map(item=>Number(item.slotRef.id));
-    const result=await api.prepareIDBRecordCopy(ids,signal,items.map(item=>item.revision));
-    if(!result.ok||!result.value.graphVerified)throw Error(result.details?.reason||result.code||'IDB_COPY_FAILED');
+    const result=await api.prepareIDBRecordCopy(ids,signal,items.map(item=>item.revision),Array.isArray(missingItems));
+    if(!result.ok)throw Error(result.details?.reason||result.code||'IDB_COPY_FAILED');
+    const {omitted=[],ids:kept}=result.value;
+    if(omitted.length){
+        const gaps=new Set(omitted.map(m=>m.id));
+        const expected=ids.filter(id=>!gaps.has(id));
+        if(!Array.isArray(missingItems)||!Array.isArray(kept)||gaps.size!==omitted.length||
+            kept.length+gaps.size!==ids.length||expected.length!==kept.length||expected.some((id,i)=>kept[i]!==id))
+            throw Error('IDB_COPY_FAILED');
+        for(const {id,code} of omitted)
+            missingItems.push({kind:'idb-original',ref:'idb:'+id,code});
+        if(!kept.length)return undefined;
+    }
+    if(!result.value.graphVerified)throw Error('IDB_COPY_FAILED');
     return result.value.blob.text();
 }
 

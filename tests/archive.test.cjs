@@ -421,7 +421,9 @@ test('v14 preserves unconvertible IDB data only in partial packages and never pu
   const payload=JSON._real_stringify(['ab2-idb-records-v1','owned',[4],graph]);
   const b=createByteTools(host),content=b.bytes(payload);
   request.idbCopy=JSON._real_stringify({format:'ab2-idb-copy-v1',payload,byteCount:content.length,sha256:await b.sha256(content)});
-  request.mods=null;request.saves=[];request.missingItems=[{kind:'slot',ref:'idb:4',code:'SLOT_READ_FAILED'}];
+  request.mods=null;request.saves=[];request.missingItems=[{kind:'slot',ref:'idb:4',code:'SLOT_READ_FAILED'},
+    {kind:'slot',ref:'idb:2',code:'SLOT_READ_FAILED'},
+    {kind:'idb-original',ref:'idb:2',code:'IDB_TYPE_UNSUPPORTED'}];
   const stopped=await builder.build(request);
   request.missingPolicy='explicit-partial';
   const result=await builder.build(request);
@@ -441,6 +443,8 @@ test('v14 preserves unconvertible IDB data only in partial packages and never pu
  assert.equal(r.stopped?.code,'MISSING_CONTENT',JSON.stringify(r));
  assert.equal(r.checked.ok,true,JSON.stringify(r.checked));assert.equal(r.checked.value.saves.length,0);
  assert.equal(r.checked.value.manifest.completion,'partial');assert.equal(r.checked.value.idbOriginals.loadable,false);
+ assert.deepEqual([...r.checked.value.idbOriginals.ids],[4]);
+ assert.deepEqual({...r.checked.value.manifest.missingItems[2]},{kind:'idb-original',ref:'idb:2',code:'IDB_TYPE_UNSUPPORTED'});
  assert.equal(r.again.value.saves.length,1);assert.equal(r.wrong.ok,false);
  assert.equal(r.projected.value.saves.length,1);assert.equal(r.projected.value.idbOriginals.ids[0],4);
  assert.equal(r.projected.value.manifest.warnings[0].code,'IDB_PROJECTION_WITH_ORIGINAL');

@@ -172,7 +172,7 @@ function createAllNativeCollector(host, api) {
             }
             let idbCopy;
             if(failedIDB.length||projectedIDB.length){
-                idbCopy=await preserveFailedIDBChoices(api,[...failedIDB,...projectedIDB],signal);
+                idbCopy=await preserveFailedIDBChoices(api,[...failedIDB,...projectedIDB],signal,missingItems);
                 check(signal);
             }
             const final=await scan();check(signal);
@@ -180,7 +180,7 @@ function createAllNativeCollector(host, api) {
             if(preserve&&!await verifySelectedSlotRevisions(api,saves.filter(s=>s.slotRef?.backend==='idb'),signal))
                 issue(signal.aborted?'CANCELLED':'SOURCE_CHANGED','IDB content changed during collection');
             check(signal);
-            return ok({scope:missingItems.length?'partial-native-with-originals':idbCopy?'native-with-originals':'all-native-saves',
+            return ok({scope:missingItems.length?(idbCopy||legacyCopy?'partial-native-with-originals':'partial-native'):idbCopy?'native-with-originals':'all-native-saves',
                 ...(idbCopy?{idbCopy}:{}),...(legacyCopy?{legacyCopy}:{}),...(missingItems.length?{missingItems}:{}),saves:Object.freeze(saves),...(currentSession?{currentSession:Object.freeze(currentSession)}:{}),...(recordCodec?{implicitRecords:Object.freeze(implicitRecords)}:{}),
                 ...(input.includeStoredAttachments?{timelineAttachments:Object.freeze(timelineAttachments),attachmentCoverage:'stored-implicit-attachments'}:{}),
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
