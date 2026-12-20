@@ -14,6 +14,7 @@ function sourceFailureDetails(result) {
             reason:details.reason, path:details.path})) {
         if (typeof value === 'string') diagnostic[key] = value;
     }
+    if (Number.isSafeInteger(details.frameIndex) && details.frameIndex >= 0) diagnostic.frameIndex = details.frameIndex;
     const ref = details.slotRef;
     if (ref && ['idb','legacy'].includes(ref.backend) && ['auto','manual'].includes(ref.kind) &&
             typeof ref.id === 'string')
