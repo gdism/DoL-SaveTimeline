@@ -106,6 +106,13 @@ function createDataTools(json, methods) {
             if (typeof v === 'function' && methods) {
                 const expression=methods.encode(v,path);
                 if(typeof expression!=='string')reject(path,'unsupported function');
+                // Ordinary saves expand reviewed helpers by value. Validate every path above.
+                if(aliases){
+                    const id=ordinal++;
+                    if(!seen.has(v))seen.set(v,id);
+                    else if(!revisiting)aliases.push({id,first:seen.get(v),path});
+                    return ['(revive:eval)',expression];
+                }
                 if(seen.has(v))reject(path,'shared function reference; first seen at '+seen.get(v));
                 seen.set(v,path);return ['(revive:eval)',expression];
             }
@@ -117,7 +124,16 @@ function createDataTools(json, methods) {
             if (Object.getOwnPropertySymbols(v).length) reject(path, 'symbol properties');
             const descriptors=Object.getOwnPropertyDescriptors(v),ownNames=Object.keys(descriptors),keys=[];
             for (const key of ownNames) {
-                const d=descriptors[key];if (d.get || d.set) reject(path + '.' + key, 'accessor property');
+                const d=descriptors[key];
+                // stateMarshal clones history only. Never relax history or archive input.
+                if(!Object.hasOwn(d,'value') && methods?.nativeMarshal && methods.activeAccessors &&
+                   d.enumerable && !Array.isArray(v) && (path==='$.variables'||path.startsWith('$.variables.')||path.startsWith('$.variables['))){
+                    checkKey(key,path+'.'+key);
+                    methods.activeAccessors.push({path,key,configurable:d.configurable,
+                        get:methods.activeAccessorId(d.get),set:methods.activeAccessorId(d.set)});
+                    continue;
+                }
+                if (!Object.hasOwn(d,'value')) reject(path + '.' + key, 'accessor property');
                 if(d.enumerable)keys.push(key);
             }
             if (v instanceof Date) {

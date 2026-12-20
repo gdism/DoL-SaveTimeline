@@ -323,3 +323,39 @@ test('ordinary hidden changes during marshal fail and hidden hooks are not invok
  assert.equal(r.ran,0);assert.equal(r.changed.code,'SOURCE_CHANGED');
  assert.equal(r.clone.code,'CODEC_UNSUPPORTED_TYPE');assert.equal(r.getter.code,'CODEC_UNSUPPORTED_TYPE');
 });
+
+test('ordinary shared helpers are projected with loss, strict and unreviewed paths still fail',()=>{
+    const r=run(setup(),function(){
+        const get=function(prop,prop2){if(!this[prop]&&prop2){this[prop]={};}return prop2?this[prop][prop2]:this[prop];};
+        for(const frame of State.history)frame.variables.iModConfigs={get};
+        const capture=()=>codec.captureCurrent({historyDepth:'all',ordinaryFile:true});
+        const ordinary=capture(),strict=codec.captureCurrent({historyDepth:'all'});
+        State.history[1].variables.unreviewed=get;
+        return {ok:ordinary.ok,warnings:ordinary.warnings,error:ordinary.reason,strict:strict.ok,unsafe:capture().ok};
+    });
+    assert.equal(r.ok,true,JSON.stringify(r));
+    assert.ok(r.warnings.some(w=>w.code==='NATIVE_ALIAS_PROJECTED'));
+    assert.equal(r.strict,false);
+    assert.equal(r.unsafe,false);
+});
+
+test('active accessor identities are checked without reads, history accessors are rejected',()=>{
+    const r=run(setup(),function(){
+        let reads=0;
+        const item=State.variables.live={};
+        function install(o){Object.defineProperty(o,'computed',{enumerable:true,configurable:true,get(){reads++;return 1;}});}
+        install(item);
+        const capture=()=>codec.captureCurrent({historyDepth:'all',ordinaryFile:true});
+        const first=capture();
+        Config.saves.isAllowed=()=>{install(item);return true;};
+        const changed=capture();
+        install(State.history[0].variables);
+        const history=capture();
+        return {reads,ok:first.ok,w:first.warnings,changed:changed.code,history:history.code};
+    });
+    assert.equal(r.reads,0);
+    assert.equal(r.ok,true);
+    assert.ok(r.w.some(w=>w.code==='NATIVE_ACTIVE_ACCESSORS'));
+    assert.equal(r.changed,'SOURCE_CHANGED');
+    assert.equal(r.history,'CODEC_UNSUPPORTED_TYPE');
+});

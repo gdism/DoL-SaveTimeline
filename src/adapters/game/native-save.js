@@ -1,11 +1,18 @@
 // Ordinary files only. Exact session and recovery signatures keep the strict codec.
+const activeAccessorIds=new WeakMap();
+let nextActiveAccessorId=1;
+function activeAccessorId(fn){
+    if(!fn)return 0;
+    if(!activeAccessorIds.has(fn))activeAccessorIds.set(fn,nextActiveAccessorId++);
+    return activeAccessorIds.get(fn);
+}
 function projectOrdinarySave(host,known,source,nativeMarshal=false){
-    const slotArrays = [], slotAliases = [], slotClasses = [], slotMarkers = [], slotHidden=[];
+    const slotArrays = [], slotAliases = [], slotClasses = [], slotMarkers = [], slotHidden=[], activeAccessors=[];
     const projection = createDataTools(host.JSON, {
-        encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses, slotMarkers, slotHidden, nativeMarshal
+        encode:known.encode, encodePrototype:known.encodePrototype, plainGameObjects:true, slotArrays, slotAliases, slotClass:known.slotClass, slotClasses, slotMarkers, slotHidden, nativeMarshal, activeAccessors, activeAccessorId
     });
     const frozen = projection.nativeData(source);
-    const parts=[frozen,slotArrays,slotAliases,slotClasses,slotMarkers,slotHidden];
+    const parts=[frozen,slotArrays,slotAliases,slotClasses,slotMarkers,slotHidden,activeAccessors];
     while(parts.length>1&&!parts[parts.length-1].length)parts.pop();
     const fingerprint=parts.length===1?frozen:parts;
     const warnings = slotArrays.length ? [{code:'NATIVE_ARRAY_PROJECTED',path:slotArrays[0].path,
@@ -18,6 +25,8 @@ function projectOrdinarySave(host,known,source,nativeMarshal=false){
         count:slotAliases.length,reason:'共享对象按值展开，普通存档不保留引用关系。'});
     if(slotHidden.length)warnings.push({code:'NATIVE_HIDDEN_PROJECTED',path:slotHidden[0].path,count:slotHidden.length,
         stage:nativeMarshal?'source':'body',reason:(nativeMarshal?'采集前':'正文转换时')+'发现非枚举自有字段，普通档不保留这些字段。'});
+    if(activeAccessors.length)warnings.push({code:'NATIVE_ACTIVE_ACCESSORS',path:activeAccessors[0].path,
+        count:activeAccessors.length,stage:'source',reason:'当前普通档仅保存原生历史，活动变量访问器只核对描述符，不读取返回值。'});
     return {frozen,fingerprint,warnings};
 }
 
@@ -206,7 +215,7 @@ function createNativeSaveCodec(host) {
         signature.version=host.Config.saves.version;
         signature.gameVersion=host.StartConfig?.version;
         const projected=projectOrdinarySave(host,known,signature,true);
-        if(sourceLosses)for(const w of projected.warnings)if(w.code==='NATIVE_HIDDEN_PROJECTED')sourceLosses.push(w);
+        if(sourceLosses)for(const w of projected.warnings)if(w.code==='NATIVE_HIDDEN_PROJECTED'||w.code==='NATIVE_ACTIVE_ACCESSORS')sourceLosses.push(w);
         const text=data.stringify(projected.fingerprint);
         if(text.length>maxExpandedChars)throw Object.assign(Error('Current source signature exceeds 32 Mi characters'),{code:'CAPTURE_LIMIT'});
         return text;
