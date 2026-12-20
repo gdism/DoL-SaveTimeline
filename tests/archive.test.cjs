@@ -494,3 +494,124 @@ test('ordinary writer reuses only local immutable output, external inspection re
  assert.equal(r.atWrite,1);assert.equal(r.atInspect,2);
  assert.equal(r.revivals,0);assert.equal(r.inspected.ok,true);assert.equal(r.invalid.ok,false);
 });
+
+function externalSetup(){
+ const e=inspectionSetup();e.context.File=File;
+ e.run(fs.readFileSync(path.join(root,'src/backup/original-file.js'),'utf8'));
+ e.run(`async function seedOriginal(name='owned.save',bytes=[239,187,191,255,0,13,10]){
+  const file=new File([new Uint8Array(bytes)],name);
+  const ready=await prepareOriginalFile(host,file);
+  request.mods=null;request.saves=[];request.externalOriginal=ready.value.blob;
+  return ready.value;
+ }`);
+ return e;
+}
+test('v15 external only: two freezes, inert bytes, full admission before extraction',async()=>{
+ const e=externalSetup(),r=await run(e,async function(){
+  const item=await seedOriginal();
+  let invoked=0;
+  item.receipt.name='wrong.save';item.receipt.sha256='invalid';
+  Object.defineProperty(item.blob,'arrayBuffer',{get(){invoked++;throw Error('unexpected');}});
+  const pending=builder.build(builder.freeze(request));
+  request.externalOriginal=null;
+  const built=await pending;
+  if(!built.ok)return built;
+  const bytes=built.value.bytes;
+  const full=await inspector.inspect(bytes,BB),preview=await inspector.inspectPartial(bytes,BB);
+  const extracted=await services.inspectFull(bytes,BB,{},true);
+  return {full,preview,extracted,invoked};
+ });
+ assert.ok(r.full?.ok,JSON.stringify(r));assert.equal(r.invoked,0);
+ assert.equal(r.full.value.manifest.packageVersion,15);
+ for(const v of [r.full.value,r.preview.value]){
+  assert.equal(v.saves.length,0);assert.equal(v.externalOriginal.name,'owned.save');
+  assert.equal(v.externalOriginal.loadable,false);assert.equal(v.externalOriginal.parsed,false);
+  assert.equal(v.externalOriginal.sourceAuthenticated,false);assert.equal('blob' in v,false);
+ }
+ const x=r.extracted.value;
+ assert.equal(x.archiveSha256,r.full.value.sha256);assert.equal(x.loadable,false);
+ assert.match(x.filename,/^AutoBackup-original-[a-f0-9]{16}\.save$/);
+ assert.deepEqual([...new Uint8Array(await x.blob.arrayBuffer())],[239,187,191,255,0,13,10]);
+ assert.equal(e.effects.onLoad+e.effects.onSave+e.effects.show,0);
+});
+
+test('v15 rejects forged originals, getters, non-save files, clone fields and cancelled extraction',async()=>{
+ const e=externalSetup(),r=await run(e,async function(){
+  let called=0;
+  const out=[];
+  await seedOriginal('other.zip');out.push(await builder.build(request));
+  const item=await seedOriginal('empty.save',[]);
+  for(const bad of [{confirmedCollection:null},{storedAttachmentSnapshot:{}},
+     {externalOriginal:{get size(){called++;},arrayBuffer(){called++;}}},{externalOriginal:new host.Blob([])}])
+   out.push(await builder.build({...request,...bad}));
+  const fake=Object.defineProperty({...request},'externalOriginal',{get(){called++;return item.blob;}});
+  out.push(await builder.build(fake));
+  const empty=await builder.build(request);
+  if(!empty.ok)return empty;
+  const controller=new host.AbortController();controller.abort();
+  const cancelled=await inspector.inspect(empty.value.bytes,BB,{signal:controller.signal},true);
+  const valid=await inspector.inspect(empty.value.bytes,BB,{},true);
+  return {called,out,cancelled,valid};
+ });
+ assert.equal(r.called,0,JSON.stringify(r));assert.ok(r.out.every(v=>!v.ok));
+ assert.equal(r.cancelled.code,'CANCELLED');assert.equal(r.valid.value.blob.size,0);
+});
+
+test('v15 rejects unbound or relabelled external bytes in both admission paths',async()=>{
+ const e=externalSetup(),r=await run(e,async function(){
+  host.StartConfig=StartConfig;text=codec.captureCurrent({historyDepth:'all'}).value.text;
+  await seedOriginal('valid.save',[...new host.TextEncoder().encode(text)]);
+  request.saves=[{kind:'current',text}];
+  globalThis.built=await builder.build(request);
+  const out=[];
+  for(const mutate of [
+   m=>{m.selection.externalOriginal.loadable=true;},
+   m=>{m.selection.externalOriginal.entryId=host.crypto.randomUUID();},
+   m=>{m.selection.externalOriginal.name='../evil.save';},
+   m=>{m.selection.externalOriginal.byteCount++;},
+   m=>{m.entries[0].kind='current-save';},
+   m=>{m.packageVersion=14;},
+   m=>{m.confirmedCollection={};},
+   m=>{m.coverage.fullClone=true;},
+   (m,files)=>{files.find(f=>f.path==='originals/external.bin').bytes[0]^=1;}
+  ]){
+   const bytes=await forge(mutate);
+   out.push(await inspector.inspect(bytes,BB),await inspector.inspectPartial(bytes,BB),await inspector.inspect(bytes,BB,{},true));
+  }
+  return {out,full:await inspector.inspect(built.value.bytes,BB),partial:await inspector.inspectPartial(built.value.bytes,BB)};
+ });
+ assert.equal(r.out.length,27);assert.ok(r.out.every(v=>!v.ok));
+ for(const v of [r.full,r.partial]){
+  assert.ok(v.ok,JSON.stringify(v));assert.equal(v.value.saves.length,1,JSON.stringify(v.value.problems));
+  assert.equal(v.value.saves[0].kind,'current');
+ }
+ assert.equal(e.effects.onLoad+e.effects.onSave+e.effects.show,0);
+});
+
+test('service transports v15 with v14 legacy and IDB, old inspection fixture verifies without File APIs',async()=>{
+ const e=externalSetup();
+ e.run(fs.readFileSync(path.join(root,'src/backup/idb-record.js'),'utf8'));
+ const r=await run(e,async function(){
+  await seedOriginal();
+  const graph=encodeIDBRecordGraph([[{slot:9,data:{}},undefined]]);
+  const payload=JSON._real_stringify(['ab2-idb-records-v1','owned',[9],graph]);
+  const b=createByteTools(host),content=b.bytes(payload);
+  request.idbCopy=JSON._real_stringify({format:'ab2-idb-copy-v1',payload,byteCount:content.length,sha256:await b.sha256(content)});
+  request.legacyCopy=JSON._real_stringify({format:'ab2-legacy-text-v1',domId:Story.domId,key:'saves',raw:'hi',codeUnits:2});
+  request.missingPolicy='explicit-partial';
+  request.missingItems=[{kind:'legacy',ref:'saves',code:'SLOT_READ_FAILED'},{kind:'slot',ref:'idb:9',code:'SLOT_INCOMPLETE'}];
+  let blob;
+  host.URL={createObjectURL:v=>{blob=v;return 'blob:test';},revokeObjectURL(){}};host.document={};
+  const result=await services.prepareFull(request);
+  if(!result.ok)return result;
+  const bytes=new Uint8Array(await blob.arrayBuffer());services.release(result.value.handle);
+  return {bytes,full:await inspector.inspect(bytes,BB),preview:await inspector.inspectPartial(bytes,BB)};
+ });
+ assert.ok(r.full?.ok,JSON.stringify(r.full||r));assert.equal(r.preview.ok,true);
+ const v=r.full.value;
+ assert.equal(v.manifest.packageVersion,15);assert.equal(v.manifest.completion,'partial');
+ assert.equal(v.saves.length,0);assert.equal(v.legacyOriginal.loadable,false);
+ assert.deepEqual([...v.idbOriginals.ids],[9]);assert.equal(v.externalOriginal.loadable,false);
+ const fresh=inspectionSetup();fresh.context.source=r.bytes;
+ assert.equal((await fresh.run('inspector.inspect(source,BB)')).ok,true);
+});

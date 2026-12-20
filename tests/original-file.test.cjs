@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const {createHash,webcrypto}=require('node:crypto');
 const source=['adapters/game/slots','shared/data','shared/bytes','backup/original-file'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n');
-const prepare=vm.runInNewContext(source+';prepareOriginalFile',{ok:value=>({ok:true,value}),failure:(code,phase,details)=>({ok:false,code,details})});
+const prepare=vm.runInNewContext(source+';prepareOriginalFile',{File,ok:value=>({ok:true,value}),failure:(code,phase,details)=>({ok:false,code,details})});
 const host={crypto:webcrypto,JSON,Blob};
 test('BOM, invalid UTF-8, empty input and unknown ZIP bytes survive without text conversion',async()=>{
  for(const [name,input] of [['a.save',[239,187,191,255,0,13,10]],['b.zip',[1,2,0]],['other.exe',[]]]){
@@ -39,4 +39,15 @@ test('legacy raw text survives malformed data and isolated surrogates, refuses c
  const late=copy(h);value='different';
  assert.equal((await late).ok,false);
  value=null;assert.equal((await copy(h)).ok,false);
+});
+
+test('platform file access bypasses shadow methods and rejects file-like getter traps',async()=>{
+ let calls=0;
+ const file=new File(['abc'],'safe.save');
+ const traps=Object.fromEntries(['name','size','arrayBuffer'].map(key=>[key,{get(){calls++;throw Error('read');}}]));
+ Object.defineProperties(file,traps);
+ const valid=await prepare(host,file);
+ assert.equal(valid.ok,true,JSON.stringify(valid));assert.equal(valid.value.receipt.name,'safe.save');
+ assert.equal((await prepare(host,Object.defineProperties({},traps))).ok,false);
+ assert.equal(calls,0);
 });

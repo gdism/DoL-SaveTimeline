@@ -1,15 +1,23 @@
 // Preservation only. No parsing, revival, persistence or game APIs.
-async function prepareOriginalFile(host,file,options={}){
+// Only the verified Blob returned here can select a private immutable copy.
+// Never dispatch to a caller's Blob methods or trust the public receipt.
+const preparedExternalOriginals=new WeakMap();
+function prepareOriginalFile(host,file,options={}){
+    return prepareOriginalBlob(host,file,options);
+}
+async function prepareOriginalBlob(host,file,options={},internalName){
     const maxBytes=options.maxBytes??134217728;
     const check=()=>{if(options.signal?.aborted)throw Error('已取消');};
     try{
         check();
-        const name=file?.name,size=file?.size;
+        // Use platform brand checks, not file-provided methods or accessors.
+        const name=internalName??Object.getOwnPropertyDescriptor(File.prototype,'name').get.call(file);
+        const size=Object.getOwnPropertyDescriptor(host.Blob.prototype,'size').get.call(file);
         if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>134217728||
             !Number.isSafeInteger(size)||size<0||size>maxBytes||typeof name!=='string'||
-            !name.length||name.length>512||typeof file.arrayBuffer!=='function')
+            !name.length||name.length>512)
             throw Error('文件不可读取或超出原件留存预算');
-        const input=await file.arrayBuffer();
+        const input=await host.Blob.prototype.arrayBuffer.call(file);
         check();
         if(Object.prototype.toString.call(input)!=='[object ArrayBuffer]'||input.byteLength!==size)
             throw Error('文件长度与读取结果不一致');
@@ -25,6 +33,9 @@ async function prepareOriginalFile(host,file,options={}){
         const receipt={format:'ab2-original-v1',name,byteCount:size,sha256,parsed:false,sourceAuthenticated:false};
         const manifest=new host.Blob([createDataTools(host.JSON).stringify(receipt)],{type:'application/json'});
         const ext=/\.save$/i.test(name)?'.save':/\.zip$/i.test(name)?'.zip':'.bin';
+        if(ext==='.save')preparedExternalOriginals.set(blob,{
+            host,receipt:Object.freeze({...receipt}),source:host.Blob.prototype.slice.call(blob,0,size)
+        });
         return ok({blob,manifest,receipt,filename:'AutoBackup-original-'+sha256.slice(0,16)+ext});
     }catch(e){
         return failure(options.signal?.aborted?'CANCELLED':'ORIGINAL_COPY_FAILED','copy-original',
@@ -46,9 +57,7 @@ async function prepareLegacyTextCopy(host,options={}){
         const data=createDataTools(host.JSON);
         const text=data.stringify({format:'ab2-legacy-text-v1',domId,key:'saves',codeUnits:raw.length,raw});
         const file=new host.Blob([text],{type:'application/json'});
-        const result=await prepareOriginalFile(host,{
-            name:'legacy-saves.json',size:file.size,arrayBuffer:()=>file.arrayBuffer()
-        },options);
+        const result=await prepareOriginalBlob(host,file,options,'legacy-saves.json');
         if(!result.ok)return result;
         const back=data.parse(await result.value.blob.text());
         check();

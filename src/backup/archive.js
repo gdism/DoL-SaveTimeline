@@ -46,6 +46,10 @@ async function verifyArchiveIDBCopy(host, wire, missing, saves) {
     return {ids,sha256:copy.sha256,loadable:false,graphVerified:false};
 }
 
+function externalSaveName(name){
+    return typeof name==='string'&&name.length<=512&&/^[^\\/\x00-\x1f\x7f]+\.save$/i.test(name);
+}
+
 function verifyArchiveLegacyCopy(host,wire,missing){
     const packet=createDataTools(host.JSON).parse(wire);
     if(!packet||Object.keys(packet).length!==5||packet.format!=='ab2-legacy-text-v1'||packet.key!=='saves'||
@@ -71,6 +75,22 @@ function createFullArchive(host) {
     }
     function freeze(request){
         // nativeData rejects accessors/functions/cycles and copies metadata without serializing all save bodies.
+        // The opaque selection survives both service and writer freezes.
+        let external;
+        if(request&&Object.hasOwn(request,'externalOriginal')){
+            const descriptors=Object.getOwnPropertyDescriptors(request);
+            const d=descriptors.externalOriginal;
+            external=d.value;
+            const ready=preparedExternalOriginals.get(external);
+            if(!d.enumerable||!ready||ready.host!==host||!externalSaveName(ready.receipt.name)||Array.isArray(request)||
+                ![Object.prototype,null].includes(Object.getPrototypeOf(request)))
+                issue('REQUEST_INVALID','Select a verified external .save');
+            if(ready.receipt.byteCount>96*1024*1024)issue('ARCHIVE_LIMIT','Original exceeds archive budget');
+            if(Object.hasOwn(descriptors,'confirmedCollection')||Object.hasOwn(descriptors,'storedAttachmentSnapshot'))
+                issue('REQUEST_INVALID','External originals require ordinary export');
+            delete descriptors.externalOriginal;
+            request=Object.create(Object.getPrototypeOf(request),descriptors);
+        }
         const input=data.nativeData(request);
         if(!input||Object.keys(input).some(k=>!['requestId','saves','mods','idbCopy','legacyCopy','missingPolicy','missingItems','continuity','runtimeLog','runtimeLogs','runtimeLogBudget','historicalSettings','timelineAttachments','implicitRecords','runtimeConfigurations','liveTimeline','confirmedCollection','loadedLibrary','currentSession','persistentRuntimeConfigurations','storedAttachmentSnapshot'].includes(k)))issue('REQUEST_INVALID','Unsupported full archive field');
         uuid(input.requestId);
@@ -124,15 +144,16 @@ function createFullArchive(host) {
         if(Object.hasOwn(input,'runtimeLogs')){if(Object.hasOwn(input,'runtimeLog'))issue('REQUEST_INVALID','Choose legacy single or module-set logs, not both');const set=createArchiveLogSet(host).freeze(input.runtimeLogs,input.runtimeLogBudget);input.runtimeLogs=set.packets;input.runtimeLogBudget=set.budget;}
         else if(Object.hasOwn(input,'runtimeLogBudget'))issue('REQUEST_INVALID','Module-set budget requires runtimeLogs');
         if(input.continuity!==undefined&&input.continuity!==null)input.continuity=continuity.freeze(input.continuity);
+        if(external)input.externalOriginal=external;
         return input;
     }
     async function build(request,options){
         const signal=options?.signal;
         try{
             cancelled(signal);const input=freeze(request);
-            if(!input.legacyCopy&&!input.idbCopy&&!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
+            if(!input.externalOriginal&&!input.legacyCopy&&!input.idbCopy&&!input.saves.length&&input.mods===null&&!input.runtimeLog&&!input.runtimeLogs&&!input.historicalSettings&&!input.runtimeConfigurations&&!input.persistentRuntimeConfigurations&&!input.liveTimeline&&!input.loadedLibrary&&!input.storedAttachmentSnapshot)issue('EMPTY_SELECTION','Select exportable content');
             const files=[],entries=[],warnings=[],missingItems=input.missingItems.slice();let storedSnapshotProof=null;
-            const manifest={packageVersion:input.idbCopy||input.legacyCopy?14:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
+            const manifest={packageVersion:input.externalOriginal?15:input.idbCopy||input.legacyCopy?14:input.storedAttachmentSnapshot?13:input.persistentRuntimeConfigurations?12:input.currentSession?11:input.loadedLibrary?10:input.confirmedCollection?9:input.liveTimeline?8:input.runtimeConfigurations?7:input.timelineAttachments?.some(a=>a.storedRecord)?6:input.implicitRecords?5:input.timelineAttachments?4:input.runtimeLogs?3:input.runtimeLog||input.historicalSettings?2:1,producerVersion:'0.1.0-m0',createdAt:new Date().toISOString(),requestId:input.requestId,
                 selection:{saves:input.saves.map(({text,...metadata})=>metadata),mods:input.mods},completion:'complete',
                 coverage:{scope:'selected-content',fullClone:false},
                 continuity:{state:input.continuity?'included':'not-provided',path:input.continuity?'state/continuity.json':null},
@@ -152,6 +173,15 @@ function createFullArchive(host) {
                 if(files.reduce((sum,f)=>sum+f.bytes.length,0)+bytes.length>96*1024*1024)issue('ARCHIVE_LIMIT','Selected content byte limit exceeded');
                 const sha256=await byteTools.sha256(bytes);cancelled(signal);
                 files.push({path:path,bytes:bytes});entries.push(Object.assign({entryId:host.crypto.randomUUID(),kind:metadata.kind,path:path,bytes:bytes.length,sha256:sha256,formatVersion:metadata.formatVersion},metadata));
+            }
+            if(input.externalOriginal){
+                const {source,receipt}=preparedExternalOriginals.get(input.externalOriginal);
+                const content=new Uint8Array(await source.arrayBuffer());cancelled(signal);
+                await add('originals/external.bin',content,{kind:'external-original',formatVersion:receipt.format});
+                const entry=entries[entries.length-1];
+                if(entry.sha256!==receipt.sha256||entry.bytes!==receipt.byteCount)
+                    issue('HASH_MISMATCH','External original differs from its receipt');
+                manifest.selection.externalOriginal={...receipt,entryId:entry.entryId,loadable:false};
             }
             if(input.legacyCopy){
                 manifest.selection.legacyOriginal=verifyArchiveLegacyCopy(host,input.legacyCopy,missingItems);
