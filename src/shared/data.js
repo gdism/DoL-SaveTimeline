@@ -17,6 +17,59 @@ function createDataTools(json, methods) {
         const aliases = methods?.slotAliases;
         const active = aliases && new WeakSet();
         let ordinal=0, expanded=0, revisiting=0;
+        // Only ordinary projection supplies slotHidden. These descriptor snapshots
+        // never enter the projected object or the public warning details.
+        let hiddenBudget=32*1024*1024, hiddenIds, hiddenCount=0;
+        function hiddenValue(value,path,depth){
+            if(depth>maxDepth)reject(path,'maximum nesting exceeded');
+            const kind=typeof value;
+            hiddenBudget-=8+(kind==='string'?value.length:0);
+            if(hiddenBudget<0)reject(path,'hidden field signature limit');
+            if(value===null||kind==='string'||kind==='boolean')return value;
+            if(kind==='number')return ['number',Object.is(value,-0)?'-0':String(value)];
+            if(kind==='bigint')return ['bigint',String(value)];
+            if(kind!=='object')return [kind]; // no function source, symbol lookup or invocation
+            hiddenIds??=new WeakMap();
+            if(hiddenIds.has(value))return ['ref',hiddenIds.get(value)];
+            hiddenIds.set(value,hiddenCount++);
+            const fields=[],inner=[];
+            const next=v=>hiddenValue(v,path,depth+1);
+            const proto=Object.getPrototypeOf(value);
+            if(proto===Date.prototype)inner.push('date',next(Date.prototype.getTime.call(value)));
+            if(proto===Map.prototype){inner.push('map');Map.prototype.forEach.call(value,(v,k)=>inner.push([next(k),next(v)]));}
+            if(proto===Set.prototype){inner.push('set');Set.prototype.forEach.call(value,v=>inner.push(next(v)));}
+            if(proto===RegExp.prototype){
+                for(const name of ['source','global','ignoreCase','multiline','dotAll','sticky','unicode','unicodeSets','hasIndices']){
+                    const getter=Object.getOwnPropertyDescriptor(RegExp.prototype,name)?.get;
+                    if(getter)inner.push(next(getter.call(value)));
+                }
+            }
+            for(const key of Object.getOwnPropertyNames(value)){
+                const d=Object.getOwnPropertyDescriptor(value,key);
+                hiddenBudget-=key.length+8;
+                if(hiddenBudget<0)reject(path,'hidden field signature limit');
+                fields.push([key,d.enumerable,d.configurable,!!d.writable,
+                    Object.hasOwn(d,'value')?next(d.value):['accessor',!!d.get,!!d.set]]);
+            }
+            return [Array.isArray(value)?'array':'object',inner,fields];
+        }
+        function hiddenFields(v,descriptors,names,path,depth){
+            if(!methods?.slotHidden)return;
+            for(const key of names){
+                const d=descriptors[key];
+                if(d.enumerable||Array.isArray(v)&&key==='length')continue;
+                const location=path+'.'+key;
+                if(!Object.hasOwn(d,'value'))reject(location,'accessor property');
+                // The target's clone() dispatches own clone and DOM cloneNode
+                // methods even when non-enumerable. Never invoke those callbacks.
+                if(methods.nativeMarshal&&(path==='$.history'||path.startsWith('$.history['))&&typeof d.value==='function'&&
+                   (key==='clone'||key==='cloneNode'&&descriptors.nodeType?.value))
+                    reject(location,'unsafe hidden clone callback');
+                hiddenBudget-=location.length+8;
+                methods.slotHidden.push({path:location,key,writable:d.writable,configurable:d.configurable,
+                    value:hiddenValue(d.value,location,depth+1)});
+            }
+        }
         function visit(v, path, depth) {
             if (!aliases) return encodeValue(v,path,depth);
             if (revisiting) {
@@ -88,6 +141,7 @@ function createDataTools(json, methods) {
             }
             if (Array.isArray(v)) {
                 if(Object.getPrototypeOf(v)!==Array.prototype)reject(path,'unsupported Array prototype');
+                if(ownNames.length!==keys.length+1)hiddenFields(v,descriptors,ownNames,path,depth);
                 const dense=keys.length===v.length&&keys.every((key,i)=>key===String(i));
                 if(!dense){
                     if (methods?.slotArrays && /\.variables(?:\.|\[|$)/.test(path)) {
@@ -129,6 +183,8 @@ function createDataTools(json, methods) {
                 return marker&&!methods?.slotMarkers?['(revive:ab2-literal-array)',items]:items;
             }
             const proto = Object.getPrototypeOf(v);
+            if((proto===Object.prototype||proto===null)&&ownNames.length!==keys.length)
+                hiddenFields(v,descriptors,ownNames,path,depth);
             const gameType=proto!==Object.prototype&&proto!==null?methods?.encodePrototype?.(proto):null;
             if (gameType && ownNames.length!==keys.length)
                 reject(path+'.'+ownNames.find(key=>!descriptors[key].enumerable),'hidden game object field');

@@ -14,12 +14,13 @@ test('ready state reports lossy conversions before download without exposing arb
  const r=await e.run(`(async()=>{
   const original=api.prepareCloneContentExport;
   api.prepareCloneContentExport=async(...args)=>({...await original(...args),
-   warnings:[{code:'NATIVE_ARRAY_PROJECTED',reason:'secret'},{code:'NATIVE_ALIAS_PROJECTED'}]});
+   warnings:[{code:'NATIVE_ARRAY_PROJECTED',reason:'secret'},{code:'NATIVE_ALIAS_PROJECTED'},{code:'NATIVE_HIDDEN_PROJECTED'}]});
   await flow.prepare(config);
   return flow.inspect().result;
  })()`);
  assert.match(r.value.conversionNotice,/数组空位/);
  assert.match(r.value.conversionNotice,/共享引用/);
+ assert.match(r.value.conversionNotice,/非枚举自有字段/);
  assert.doesNotMatch(r.value.conversionNotice,/secret/);
 });
 test('full export freezes parameters; preparation cannot download and success requires independent click',{timeout:5000},async()=>{

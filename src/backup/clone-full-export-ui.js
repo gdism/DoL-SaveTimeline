@@ -31,7 +31,7 @@ function createCloneFullExportFlow(host, api, ownerDisposed) {
                     !Array.isArray(q.missingItems) || q.missingItems.length)
                 throw Object.assign(Error('共用清单完整准备回执尚未核验'), { code: 'EXPORT_PREPARATION_UNVERIFIED' });
             const notices=[];
-            const labels={NATIVE_ARRAY_PROJECTED:'数组空位或额外属性',NATIVE_ALIAS_PROJECTED:'共享引用',
+            const labels={NATIVE_HIDDEN_PROJECTED:'非枚举自有字段',NATIVE_ARRAY_PROJECTED:'数组空位或额外属性',NATIVE_ALIAS_PROJECTED:'共享引用',
                 NATIVE_CLASS_PROJECTED:'对象原型及私有状态'};
             for(const warning of r.warnings||[]){
                 const code=warning?.code;

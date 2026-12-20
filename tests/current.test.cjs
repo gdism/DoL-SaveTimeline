@@ -255,3 +255,71 @@ test('ordinary selected capture still rejects cancellation, denial, mutations an
   assert.equal(r.result.value,undefined);assert.equal(r.size,0);
  }
 });
+
+test('ordinary hidden state affects revisions but never save bytes, diagnostic values or active callbacks',()=>{
+ const r=run(setup(),function(){
+  const ordinary=createCurrentCapture(host,codec,true);
+  const known=createKnownGameMethods(host,true);
+  const vars=State.history[0].variables;
+  const sample=vars.sample={public:42},items=vars.items=[1,2];
+  let calls=0;
+  const value={label:'SECRET_HIDDEN_1',nested:{n:10},toJSON(){calls++;}};
+  Object.defineProperty(value,'trap',{get(){calls++;return 'SECRET_HIDDEN_2';}});
+  Object.defineProperty(sample,'internal',{value,writable:true});
+  Object.defineProperty(items,'extra',{value:'SECRET_HIDDEN_3',writable:true});
+  const raw=projectOrdinarySave(host,known,{variables:vars});
+  const a=ordinary.inspect();value.nested.n++;
+  const stale=ordinary.capture({historyDepth:'all',token:a.value.token});
+  const b=ordinary.inspect();items.extra='SECRET_HIDDEN_4';
+  const arrayStale=ordinary.capture({historyDepth:'all',token:b.value.token});
+  const c=ordinary.inspect();
+  const result=ordinary.capture({historyDepth:'all',token:c.value.token});
+  const decoded=result.ok&&codec.decode(result.value.text,Config.saves.id,Story.domId);
+  const wire=JSON._real_stringify([raw.frozen,raw.warnings,decoded?.value?.nativeEnvelope,result.warnings]);
+  return {stale,arrayStale,result,wire,body:raw.warnings,calls,
+   envelope:JSON._real_stringify(decoded.value.nativeEnvelope)};
+ });
+ assert.equal(r.calls,0);assert.doesNotMatch(r.wire,/SECRET_HIDDEN/);assert.doesNotMatch(r.envelope,/internal|extra/);
+ assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.arrayStale.code,'SOURCE_CHANGED');
+ assert.equal(r.result.ok,true,JSON.stringify(r.result));
+ const warn=r.result.warnings.find(w=>w.code==='NATIVE_HIDDEN_PROJECTED');
+ assert.equal(warn.stage,'source');assert.equal(warn.count,2);assert.equal(warn.path,'$.history[0].variables.sample.internal');
+ assert.equal(r.body[0].stage,'body');assert.equal(r.body[0].count,2);
+ assert.equal(r.body[0].path,'$.variables.sample.internal');
+});
+
+test('hidden dense array metadata is separate from length and enumerable extended-array loss',()=>{
+ const r=run(setup(),function(){
+  const project=arr=>projectOrdinarySave(host,createKnownGameMethods(host,true),{variables:{arr}});
+  const a=[1,2],clean=project(a);
+  a.extra=5;const extended=project(a);
+  Object.defineProperty(a,'secret',{value:99,writable:true});const both=project(a);
+  delete a.extra;const dense=project(a);
+  a.secret=11;const changed=project(a);
+  return {clean:clean.warnings,extended:extended.warnings,both:both.warnings,dense:dense.warnings,
+   different:JSON._real_stringify(dense.fingerprint)!==JSON._real_stringify(changed.fingerprint),
+   text:JSON._real_stringify(dense.frozen)};
+ });
+ assert.equal(r.clean.length,0);assert.equal(r.extended.length,1);assert.equal(r.extended[0].code,'NATIVE_ARRAY_PROJECTED');
+ assert.equal(r.both.length,2);assert.equal(r.both[1].count,1);
+ assert.equal(r.dense.length,1);assert.equal(r.dense[0].path,'$.variables.arr.secret');
+ assert.equal(r.different,true);assert.equal(r.text,'{"variables":{"arr":[1,2]}}');
+});
+
+test('ordinary hidden changes during marshal fail and hidden hooks are not invoked',()=>{
+ const r=run(setup(),function(){
+  let ran=0;
+  const item=State.history[0].variables.item={};
+  Object.defineProperty(item,'secret',{value:1,writable:true});
+  const ordinary=createCurrentCapture(host,codec,true);
+  Config.saves.isAllowed=()=>{item.secret++;return true;};
+  const changed=ordinary.capture({historyDepth:'all'});
+  Object.defineProperty(item,'clone',{value(){ran++;},configurable:true});
+  const clone=ordinary.capture({historyDepth:'all'});
+  Object.defineProperty(item,'clone',{get(){ran++;return ()=>{};}});
+  const getter=ordinary.capture({historyDepth:'all'});
+  return {ran,changed,clone,getter};
+ });
+ assert.equal(r.ran,0);assert.equal(r.changed.code,'SOURCE_CHANGED');
+ assert.equal(r.clone.code,'CODEC_UNSUPPORTED_TYPE');assert.equal(r.getter.code,'CODEC_UNSUPPORTED_TYPE');
+});

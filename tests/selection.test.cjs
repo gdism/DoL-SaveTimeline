@@ -119,3 +119,9 @@ test('preservation binds listed IDs and releases prepared ZIP if original record
  }
  assert.deepEqual(released,[['different','original-recheck']]);
 });
+
+test('ordinary hidden loss requires inert IDB retention',()=>{
+ const check=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/backup/selection.js'),'utf8')+';needsIDBOriginal');
+ assert.equal(check({warnings:[{code:'NATIVE_HIDDEN_PROJECTED'}]}),true);
+ assert.equal(check({warnings:[{code:'NATIVE_SLOT_MARKER_PRESERVED'}]}),false);
+});

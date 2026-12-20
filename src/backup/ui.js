@@ -204,7 +204,7 @@ function installBackupUI(host, api) {
             }
             const row = checkbox(item.label + (item.available ? '' : ' · 不可用：' + plainReason(item.reason)), groups[item.group]);
             for (const warning of item.slotWarnings || []) {
-                if (['NATIVE_ARRAY_PROJECTED','NATIVE_ALIAS_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_SLOT_MARKER_PRESERVED'].includes(warning.code))
+                if (['NATIVE_HIDDEN_PROJECTED','NATIVE_ARRAY_PROJECTED','NATIVE_ALIAS_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_SLOT_MARKER_PRESERVED'].includes(warning.code))
                     element('small', warning.reason + ' ' + warning.path, groups.slots);
             }
             if (!item.available && item.slotFailure) {

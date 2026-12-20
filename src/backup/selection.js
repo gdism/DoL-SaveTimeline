@@ -97,7 +97,7 @@ async function selectedLiveLibrary(api,budgets,signal){
 }
 
 function needsIDBOriginal(result){
-    return result.warnings?.some(w=>['NATIVE_ARRAY_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_ALIAS_PROJECTED'].includes(w.code));
+    return result.warnings?.some(w=>['NATIVE_HIDDEN_PROJECTED','NATIVE_ARRAY_PROJECTED','NATIVE_CLASS_PROJECTED','NATIVE_ALIAS_PROJECTED'].includes(w.code));
 }
 async function preserveFailedIDBChoices(api,items,signal,missingItems){
     const ids=items.map(item=>Number(item.slotRef.id));
