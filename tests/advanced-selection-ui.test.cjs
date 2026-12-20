@@ -20,9 +20,11 @@ function setup(extra={}){
   prepareFullExport:async request=>{requests.push(request);if(state.change)state.revision='b';return ok({handle:'h',byteCount:42});},
   releaseExport:h=>released.push(h)};
  Object.assign(api,extra);
+ let shellHooks;
+ context.installAutoBackupShell=(_host,_api,hooks)=>{shellHooks=hooks;return {};};
  context.installBackupUI(host,api);
  const by=id=>nodes.find(n=>n.id==='ab2-backup-'+id);
- return {by,state,requests,released,api,nodes};
+ return {by,state,requests,released,api,nodes,shellHooks};
 }
 test('revision change while packing prevents publication and clears old choices after refresh',async()=>{
  const {by,state,released}=setup();by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
@@ -329,5 +331,79 @@ test('retry cannot bypass a changed source, restrictions, cancellation or post-b
   if(action==='changedDuringBuild')assert.deepEqual(released,['h']);
   assert.notEqual(by('main').textContent,'下载 ZIP');assert.equal(by('partial').hidden,true);
   assert.equal(retry.hidden,true);
+ }
+});
+
+test('quiet shell refresh preserves the failed session selection, explicit refresh invalidates it',async()=>{
+ const {shellHooks,by,api,retry,counts}=await failedSelectedSession();
+ let lists=0;
+ api.listBackupChoices=()=>{lists++;return {ok:true,value:{slots:[],backends:[]}};};
+ assert.equal(shellHooks.isBusy(),true);
+ await shellHooks.refreshQuiet();
+ assert.equal(lists,0);assert.equal(by('all').checked,true);
+ assert.equal(retry.hidden,false);assert.equal(by('current-only').hidden,false);
+ by('refresh').click();await settle();
+ assert.equal(lists,1);assert.equal(retry.hidden,true);assert.equal(by('current-only').hidden,true);
+ retry.click();assert.deepEqual(counts(),[1,0]);
+});
+
+async function warningFixture(mode){
+ const warnings=[
+  {source:'current',code:'NATIVE_CLASS_PROJECTED',reason:'prototype loss',path:'$.current.mod'},
+  {source:'idb:manual:1',code:'NATIVE_ALIAS_PROJECTED',reason:'alias loss',path:'$.slot.outfit'}
+ ];
+ const ui=setup({
+  observeOrdinaryCurrent:()=>({ok:true,value:{historyCount:1}}),
+  captureOrdinaryCurrent:()=>({ok:true,value:{text:'current-body'},warnings:[warnings[0]]}),
+  collectAllNativeSaves:async()=>({ok:true,value:{saves:[{kind:'current',text:'current-body'}],
+   missingItems:[{kind:'slot',ref:'idb:2',code:'UNAVAILABLE'}]},warnings}),
+  readSlot:async ref=>mode==='choice'&&ref.id==='2'?{ok:false,code:'UNAVAILABLE'}:
+   {ok:true,value:{text:'slot-body',revision:'a'},warnings:ref.id==='1'?[warnings[1]]:[]},
+  prepareIDBRecordCopy:async()=>({ok:true,value:{ids:[],omitted:[{id:2,code:'IDB_TYPE_UNSUPPORTED'}]}})
+ });
+ ui.api.prepareFullExport=async request=>{
+  ui.requests.push(request);
+  if(mode==='build'&&ui.requests.length<=2)return {ok:false,code:'MISSING_CONTENT',
+   details:{missingItems:[{kind:'mod',ref:'missing',code:'UNAVAILABLE'}]}};
+  return {ok:true,value:{handle:'zip',byteCount:444,completion:'partial'}};
+ };
+ ui.by('refresh').click();await settle();
+ ui.by('all').checked=true;ui.by('all').onchange();
+ ui.by(mode==='all'?'all-native':'main').click();await settle();
+ return ui;
+}
+test('all, custom and repeated builder gaps retain concrete losses before consent and before download only in the UI',async()=>{
+ for(const mode of ['all','choice','build']){
+  const {by,requests}=await warningFixture(mode);
+  const check=()=>{
+   const msg=by('message').textContent;
+   assert.match(msg,/当前进度 prototype loss \$\.current\.mod/);
+   assert.match(msg,/alias loss \$\.slot\.outfit/);
+   assert.equal(msg.split('alias loss').length,2);assert.doesNotMatch(msg,/current-body|slot-body/);
+  };
+  for(let i=0;i<(mode==='build'?2:1);i++){
+   assert.equal(by('partial').hidden,false);check();by('partial').click();await settle();
+  }
+  assert.equal(by('partial').hidden,true);assert.equal(by('main').textContent,'下载 ZIP');check();
+  assert.equal(requests.at(-1).missingPolicy,'explicit-partial');
+  assert.doesNotMatch(JSON.stringify(requests),/alias loss|prototype loss|slot\.outfit|current\.mod/);
+ }
+});
+test('clearing choices and cancelling late partial preparation cannot carry old warnings into another ZIP',async()=>{
+ for(const cancel of [false,true]){
+  const {by,api}=await warningFixture('all');
+  if(cancel){
+   let finish;
+   api.prepareFullExport=()=>new Promise(resolve=>{finish=resolve;});
+   by('partial').click();await settle();by('cancel').click();
+   finish({ok:true,value:{handle:'late'}});await settle();
+  }else{by('all').checked=false;by('all').onchange();}
+  assert.equal(by('partial').hidden,true);
+  assert.doesNotMatch(by('message').textContent,/prototype loss|alias loss|slot\.outfit/);
+  api.collectAllNativeSaves=async()=>({ok:true,value:{saves:[{kind:'current',text:'clean'}],
+   counts:{current:1,slots:0,implicit:0}}});
+  api.prepareFullExport=async()=>({ok:true,value:{handle:'new',completion:'complete',byteCount:42}});
+  by('all-native').click();await settle();assert.equal(by('main').textContent,'下载 ZIP');
+  assert.doesNotMatch(by('message').textContent,/prototype loss|alias loss|NATIVE_CLASS_PROJECTED|slot\.outfit/);
  }
 });

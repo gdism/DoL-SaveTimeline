@@ -165,7 +165,11 @@ function installBackupUI(host, api) {
         input.type = 'checkbox'; element('span', text, label); return input;
     }
     function applyState(input, state) { input.checked = state.checked; input.indeterminate = state.indeterminate; input.disabled = busy || state.disabled; }
-    function changed() { invalidate(); render(); }
+    function changed() {
+        const pending=!!retryRequest;
+        invalidate();render();
+        if(pending)say('选择已更改，原缺件请求已作废，请重新准备。');
+    }
     function group(title, groupName) {
         const details = element('details', undefined, list), header = element('summary', undefined, details);
         details.dataset.group = groupName;
@@ -369,7 +373,16 @@ function installBackupUI(host, api) {
         release('reprepare'); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
             if(currentOnly)shell?.open?.('backup');
-            let request, collected;const slotWarnings=new Set();
+            // Keep display-only loss details beside the pending request, never in the ZIP input.
+            let request, collected;
+            const slotWarnings=new Set(retryRequest?.warnings);
+            const sourceCodes=new Set(retryRequest?.codes);
+            function offerPartial(pending,text){
+                retryRequest={request:pending,warnings:[...slotWarnings],codes:[...sourceCodes]};
+                partial.hidden=false;
+                say(text+(slotWarnings.size?' '+[...slotWarnings].join('；'):'')+
+                    (sourceCodes.size?' 警告：'+[...sourceCodes].join('；'):''));
+            }
             const describeGap=m=>m.ref+(m.kind==='idb-original'?' 结构副本未保留（'+
                 (m.code==='IDB_RESIZABLE_BUFFER'?'可变长度缓冲区':'类型无法无损编码')+'）':'')+' ['+m.code+']';
             if (collectAll) {
@@ -381,8 +394,9 @@ function installBackupUI(host, api) {
                 if (savedOnly && !result.value.saves.length && !result.value.idbCopy && !result.value.legacyCopy) { say('当前没有可独立导出的槽位或隐式存档。'+(result.value.missingItems||[]).map(describeGap).join('；')); return; }
                 collected = result;
                 for(const w of result.warnings||[]){
-                    if(w.code?.startsWith('NATIVE_')&&w.reason)
-                        slotWarnings.add((w.source==='current'?'当前进度':w.source||'存档')+' '+w.reason+' '+(w.path||''));
+                    if(w.code)sourceCodes.add(w.code);
+                    if(w.code?.startsWith('NATIVE_'))
+                        slotWarnings.add((w.source==='current'?'当前进度':w.source||'存档')+' '+(w.reason||w.code)+' '+(w.path||''));
                 }
                 request = { ...originalSelection, requestId: host.crypto.randomUUID(), saves: result.value.saves, mods: null, missingPolicy: 'stop' };
                 if (savedOnly) {
@@ -392,17 +406,16 @@ function installBackupUI(host, api) {
                 }
                 if(result.value.idbCopy)request.idbCopy=result.value.idbCopy;
                 if(result.value.missingItems?.length){
-                    retryRequest={...request,...(result.value.idbCopy?{idbCopy:result.value.idbCopy}:{}),
+                    const pending={...request,
                         ...(result.value.legacyCopy?{legacyCopy:result.value.legacyCopy}:{}),
                         missingItems:[...(request.missingItems||[]),...result.value.missingItems]};
-                    partial.hidden=false;
-                    say('普通档或原件有缺项。'+result.value.missingItems.map(describeGap).join('；')+
+                    offerPartial(pending,'普通档或原件有缺项。'+result.value.missingItems.map(describeGap).join('；')+
                         (result.value.idbCopy?'。已保留可无损编码的 IDB 结构副本。':'')+
                         (result.value.legacyCopy?'。将收录全部旧式槽位的原始存储文本。':'')+
                         '原件不能直接加载。请确认是否导出缺件包。');
                     return;
                 }
-            } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest, { missingPolicy: 'explicit-partial' });
+            } else if (usePartial && retryRequest) request = Object.assign({}, retryRequest.request, { missingPolicy: 'explicit-partial' });
             else {
                 const saves = [], missingItems = [], failedIDB = []; let textChars = 0;
                 function retainSave(save) {
@@ -453,7 +466,7 @@ function installBackupUI(host, api) {
                         }
                         if(!result.value.revision||(!item.metadataOnly&&result.value.revision!==item.revision)){invalidate();say('槽位已变更，请刷新后重试。');return;}
                         for(const w of result.warnings||[]){
-                            if(w.code?.startsWith('NATIVE_'))slotWarnings.add(item.label.split(' · ')[0]+' '+w.reason+' '+(w.path||''));
+                            if(w.code?.startsWith('NATIVE_'))slotWarnings.add(item.label.split(' · ')[0]+' '+(w.reason||w.code)+' '+(w.path||''));
                         }
                         if(item.slotRef.backend==='idb'&&item.metadataOnly&&needsIDBOriginal(result))failedIDB.push(item);
                         retainSave({ kind: 'slot', text: result.value.text, slotRef: Object.assign({}, item.slotRef), sourceRevision: result.value.revision });
@@ -504,8 +517,7 @@ function installBackupUI(host, api) {
                     Object.assign(request,components.value.components);
                 }
                 if (missingItems.length) {
-                    retryRequest = request; partial.hidden = false;
-                    say('所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(describeGap).join('；')+' '+[...slotWarnings].join('；')); return;
+                    offerPartial(request,'所选存档有缺项，请取消或明确接受缺件包：' + missingItems.map(describeGap).join('；')); return;
                 }
             }
             if (signal.aborted || disposed) return;
@@ -514,10 +526,10 @@ function installBackupUI(host, api) {
             } });
             if (signal.aborted || token !== generation || disposed) { if (result.ok) api.releaseExport(result.value.handle,'obsolete'); return; }
             if (!result.ok) {
-                say('准备失败：' + describe(result));
+                const reason='准备失败：'+describe(result);
                 if (!currentOnly && result.details?.missingItems?.length && ['MOD_PACKAGE_UNAVAILABLE', 'MISSING_CONTENT'].includes(result.code)) {
-                    retryRequest = request; partial.hidden = false;
-                }
+                    offerPartial(request,reason);
+                }else say(reason+(usePartial?' '+[...slotWarnings].join('；'):''));
                 return;
             }
             // The collector's bookend check predates ZIP creation. Every ordinary
@@ -559,7 +571,7 @@ function installBackupUI(host, api) {
             if(request.legacyCopy)slotWarnings.add('originals/legacy.json 包含全部旧式槽位原文本，不能直接读档。');
             if(request.idbCopy)slotWarnings.add('originals/idb.json 只保留结构副本，不能直接读档。');
             prepared = Object.assign({}, result.value, {currentOnly}, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
-            const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
+            const warningCodes = [...new Set([...(result.warnings||[]).map(w=>w.code),...sourceCodes])];
             say((currentOnly?'当前普通 .save ZIP 已准备。不含完整会话或其他内容，不能用于完整克隆。':counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；不含 mod、设置、日志或回溯链。' :
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
