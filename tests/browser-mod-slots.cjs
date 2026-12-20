@@ -428,6 +428,9 @@ module.exports=async function modSlots(sourceSha){
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
  await new Promise(resolve=>setTimeout(resolve,0)); // let the final measured task finish
- return {status:'passed',timing:finishTiming(),sessionOffer,externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ const coldEntries=list.map(({loadedSaveId,recordSha256,slotRef,nativeSha256})=>({
+  loadedSaveId,recordSha256,id:slotRef.id,nativeSha256
+ }));
+ return {status:'passed',coldEntries,timing:finishTiming(),sessionOffer,externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
  }finally{observer?.disconnect();}
 };

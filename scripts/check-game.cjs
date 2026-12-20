@@ -333,6 +333,58 @@ async function check(profile, html) {
         delete loaded.source;
         if(split){report.splitModules.observedOrder=loaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.observedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Split loader order differs from requested order');report.splitModules.observedExtra=Array.isArray(loaded.extra)?loaded.extra.map(x=>({name:x.name,sha256:digest(x.content),chars:x.content?.length})):typeof loaded.extra;report.splitModules.backupStarted=!!loaded.backup?.ok;save();if(!Array.isArray(loaded.extra)||loaded.extra.length!==1||digest(loaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Split backup source differs');report.splitModules.loadedBackupSourceSha256=digest(loaded.extra[0].content);delete loaded.extra;}
         report.loaded=loaded;save();
+        async function restartOwnedBrowser(restartKey,modSlots=false){
+            report.stage=modSlots?'mod-slots-process-restart':'timeline-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
+            if(modSlots){
+                const matches=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);
+                if(browser.exitCode!==null||browser.signalCode!==null||!browser.pid||matches.length!==1||
+                   await client.evaluate('location.href')!==url)throw Error('Owned mod target not verified');
+                report[restartKey].oldTargetId=matches[0].id;
+            }
+            try{await client.send('Browser.close');}catch(_){}client.close();client=null;
+            let closed=await exitObserved(browser,modSlots?15000:3000);if(!closed&&!modSlots){browser.kill();closed=await exitObserved(browser,3000);}
+            report[restartKey].oldProcessClosed=closed;let endpointGone=false;
+            if(modSlots){
+                // A timeout or malformed HTTP response is not evidence of closure.
+                for(let i=0;i<30&&!endpointGone;i++){
+                    endpointGone=await new Promise(resolve=>{
+                        const socket=require('node:net').connect({host:'127.0.0.1',port:Number(new URL(endpoint).port)});
+                        const finish=gone=>{socket.destroy();resolve(gone);};
+                        socket.once('connect',()=>finish(false));
+                        socket.once('error',e=>finish(e.code==='ECONNREFUSED'));
+                        socket.setTimeout(600,()=>finish(false));
+                    });
+                    if(!endpointGone)await pause(100);
+                }
+            }else for(let i=0;i<30;i++){try{await targets(endpoint,600);}catch(_){endpointGone=true;break;}await pause(100);}
+            report[restartKey].oldEndpointGone=endpointGone;save();
+            if(!closed||!endpointGone){record.cleanupUncertain=true;throw Error('Owned old process/endpoint closure unverified; restart refused');}
+            // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
+            if(fs.existsSync(active)){const preserved=path.join(folder,modSlots?'DevToolsActivePort-before-mod-restart.txt':'DevToolsActivePort-before-restart.txt');if(fs.existsSync(preserved))throw Error('Marker evidence already exists');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
+            browser=spawn(browserFile,[
+                '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
+                resolver,
+                '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
+            ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});
+            for(let i=0;i<100&&!fs.existsSync(active)&&!spawnError;i++)await pause(100);
+            if(spawnError||!fs.existsSync(active))throw spawnError||Error('Owned browser restart failed');
+            const restartPort=fs.readFileSync(active,'utf8').split('\n')[0];if(!/^\d+$/.test(restartPort))throw Error('New owned endpoint invalid');
+            endpoint='http://127.0.0.1:'+restartPort;let restartedPages=[];
+            for(let i=0;i<50;i++){restartedPages=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);if(restartedPages.length===1)break;await pause(100);}
+            if(restartedPages.length!==1)throw Error('Owned restarted target not unique');
+            if(modSlots){
+                if(!browser.pid||browser.pid===report[restartKey].oldProcessPid||browser.exitCode!==null||
+                   restartedPages[0].id===report[restartKey].oldTargetId)throw Error('Expected distinct Edge process and page');
+                Object.assign(report[restartKey],{newEndpoint:endpoint,profilePath:browserProfile,sameOrigin:url});
+            }
+            report[restartKey].newProcessPid=browser.pid;report[restartKey].newTargetId=restartedPages[0].id;
+            client=await connect(endpoint,60000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},restartedPages[0].id);await client.send('Page.enable');
+            await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
+            const reloaded=await client.evaluate(checkExpression);
+            if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
+            if(split){report.splitModules.newProcessObservedOrder=reloaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.newProcessObservedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Cold split loader order changed');if(!Array.isArray(reloaded.extra)||reloaded.extra.length!==1||digest(reloaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Cold split backup source differs');report.splitModules.newProcessIdentityVerified=true;}
+            report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
+        }
         if(process.argv.includes('--clone-extra-error-smoke')&&profile!=='rewind-only'){const probe=require('../tests/browser-clone-extra-error-smoke.cjs');report.cloneExtraErrorSmoke=await observedProbe(client,'('+probe.toString()+')()',report,'cloneExtraErrorSmoke',90);if(report.cloneExtraErrorSmoke.status!=='passed')throw Error('Clone symbolic error smoke failed');save();}
         if(process.argv.includes('--clone-defaults-smoke')&&profile!=='rewind-only'){const probe=require('../tests/browser-clone-defaults-smoke.cjs');report.cloneDefaultsSmoke=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(profile)+')',report,'cloneDefaultsSmoke',300);if(report.cloneDefaultsSmoke.status!=='passed')throw Error('Clone default smoke failed');save();}
         if(process.argv.includes('--first-export-ui')&&profile!=='rewind-only'){
@@ -574,33 +626,7 @@ async function check(profile, html) {
             if(exerciseFullChainContainer)await verifyFullChainDownload(report[key]);
             if(report[key]?.status!=='passed')throw Error('Explicit persistent timeline checks failed');save();
             if(report[key].restartRequired){
-                report.stage='timeline-process-restart';report[restartKey]={oldProcessPid:browser.pid,oldEndpoint:endpoint};save();
-                try{await client.send('Browser.close');}catch(_){}client.close();client=null;
-                let closed=await exitObserved(browser,3000);if(!closed){browser.kill();closed=await exitObserved(browser,3000);}
-                report[restartKey].oldProcessClosed=closed;let endpointGone=false;
-                for(let i=0;i<30;i++){try{await targets(endpoint,600);}catch(_){endpointGone=true;break;}await pause(100);}
-                report[restartKey].oldEndpointGone=endpointGone;save();
-                if(!closed||!endpointGone){record.cleanupUncertain=true;throw Error('Owned old process/endpoint closure unverified; restart refused');}
-                // Preserve this task-generated port marker if Edge did not remove it itself; never reuse a stale endpoint.
-                if(fs.existsSync(active)){const preserved=path.join(folder,'DevToolsActivePort-before-restart.txt');fs.renameSync(active,preserved);report[restartKey].oldMarkerPreserved=true;}
-                browser=spawn(browserFile,[
-                    '--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update','--disk-cache-size=1048576','--media-cache-size=1048576',
-                    resolver,
-                    '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+browserProfile,url
-                ],{windowsHide:true,stdio:'ignore'});spawnError=null;browser.on('error',error=>{spawnError=error;});
-                for(let i=0;i<100&&!fs.existsSync(active)&&!spawnError;i++)await pause(100);
-                if(spawnError||!fs.existsSync(active))throw spawnError||Error('Owned browser restart failed');
-                const restartPort=fs.readFileSync(active,'utf8').split('\n')[0];if(!/^\d+$/.test(restartPort))throw Error('New owned endpoint invalid');
-                endpoint='http://127.0.0.1:'+restartPort;let restartedPages=[];
-                for(let i=0;i<50;i++){restartedPages=(await targets(endpoint)).filter(page=>page.type==='page'&&page.url===url);if(restartedPages.length===1)break;await pause(100);}
-                if(restartedPages.length!==1)throw Error('Owned restarted target not unique');
-                report[restartKey].newProcessPid=browser.pid;report[restartKey].newTargetId=restartedPages[0].id;
-                client=await connect(endpoint,60000,(method,params)=>{if(method.startsWith('Browser.download'))downloadEvents.push({method,params});},restartedPages[0].id);await client.send('Page.enable');
-                await waitFor(client,'document.readyState==="complete" && !!window.SugarCube?.State && window.modUtils?.getMod('+JSON.stringify(name)+')?.version==="0.1.0-m0"',45);
-                const reloaded=await client.evaluate(checkExpression);
-                if(reloaded.from!=='IndexDB'||!Array.isArray(reloaded.source)||reloaded.source.length!==1||digest(reloaded.source[0].content)!==digest(expectedSource))throw Error('Restart loaded another package/source');
-                if(split){report.splitModules.newProcessObservedOrder=reloaded.orderedModules?.filter(n=>['AutoBackup2-backup-only','AutoBackup2-rewind-only'].includes(n));if(JSON.stringify(report.splitModules.newProcessObservedOrder)!==JSON.stringify(report.splitModules.requestedOrder))throw Error('Cold split loader order changed');if(!Array.isArray(reloaded.extra)||reloaded.extra.length!==1||digest(reloaded.extra[0].content)!==report.splitModules.expectedBackupSourceSha256)throw Error('Cold split backup source differs');report.splitModules.newProcessIdentityVerified=true;}
-                report[restartKey].loadedSourceSha256=digest(reloaded.source[0].content);report[restartKey].packageIdentityVerified=true;save();
+                await restartOwnedBrowser(restartKey);
                 report.stage='timeline-after-process-restart';save();
                 const resumeExpression='('+exercise.toString()+')('+JSON.stringify('resume')+','+JSON.stringify(report[key])+','+JSON.stringify(exerciseFullStoredRecords?'full-stored-records':exerciseFullChainRecords?'full-records':exerciseFullChainContainer?'full-container':exerciseNormalCompletion?'completion':exerciseStoredDownload?'stored-download':exerciseTimelineAudit?'audit-import':exerciseStoredArchive?'stored-archive':exerciseImportedRestore?'import-restore':exerciseTimelineImport?'import':exerciseTimelineArchive?'archive':exerciseAttachmentPersistence?'persistence':exerciseWarmRestore?'warm-restore':exerciseWindowCache?'window-cache':exerciseBodyCancel?'body-cancel':exerciseLongerRestore?'longer':exerciseHistoricalScope?'scope':exercisePlayerPreheat?'preheat-ui':exerciseRuntimeJSONL?'jsonl':exerciseLegacyLoad?'legacy-load':exerciseNativeLoadCompatibility?'load-compatibility':exerciseWindowPreheat?'window-preheat':exercisePreheatPriority?'preheat-priority':exerciseConfigurationApply?'apply':exerciseTimelineNavigation?'navigation':exerciseTimelinePreheat?'preheat':exerciseTimelineAdjacent?'adjacent':exerciseAutomaticHistorical?true:exerciseHistoricalPacing?'pacing':exerciseHistoricalSourceReuse?'reuse':exerciseHistoricalSourceProof?'proof':exerciseHistoricalSourceRecords?'records':exerciseDefaultAnchors?'default':exercisePeriodicAnchors||exerciseRestoreUI)+')';report[resumeKey]=exerciseHistoricalBackground||exerciseTimelineCatalog||exerciseLongRestore||exerciseTimelineFork||exerciseSourceController||exerciseHistoricalWindow||exerciseNativeHistory||exerciseSlotHistory||exerciseImplicitHistory||exerciseHistoryBatch||exerciseInventoryHistoryExtraction||exerciseRuntimeDiagnostics||exerciseLongChain?await observedProbe(client,resumeExpression,report,resumeKey,exerciseLongRestore||exerciseHealthyLoad?240:180):await client.evaluate(resumeExpression);
                 if(exerciseStoredDownload)await verifyStoredDownload(report[resumeKey],'stored-resume');
@@ -1593,6 +1619,16 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
             if(digest(fs.readFileSync(path.join(dir,legacyName)))!==report.modSlots.legacySha)throw Error('Legacy text download differs');
             report.modSlots.originalDownload={original,sha256:receipt.sha256};
             report.modSlots.recordDownload={file,sha256:disk.sha256,byteCount:disk.byteCount};
+            save();
+            await restartOwnedBrowser('modSlotsRestart',true);
+            report.stage='mod-slots-after-process-restart';save();
+            await client.send('Browser.setDownloadBehavior',{behavior:'deny'});
+            const cold=require('../tests/browser-mod-slots-cold.cjs');
+            const witness={url,sha:sourceSha||report.modSlots.ownSha,rows:report.modSlots.coldEntries,
+                mixedSha:report.modSlots.mixedEvidence.sha256,idbSha:disk.sha256,legacySha:report.modSlots.legacySha};
+            report.modSlotsCold=await observedProbe(client,'('+cold.toString()+')('+JSON.stringify(witness)+')',report,'modSlotsCold',300);
+            if(report.modSlotsCold.status!=='passed'||report.modSlotsCold.archiveSha256!==witness.sha)
+                throw Error('Cold mod-slot checks incomplete');
             save();
         }
         if(process.argv.includes('--installation-check')){
