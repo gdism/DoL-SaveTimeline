@@ -2,7 +2,29 @@ module.exports=async function modSlots(sourceSha){
  const a=AutoBackup2Backup,r=window.AutoBackup2Rewind,sc=SugarCube,ids=[1,2,4];
  const take=q=>{if(!q.ok)throw Error(q.code+' '+q.details?.reason+' '+q.details?.path);return q.value;};
  const by=id=>document.getElementById('ab2-'+id);
- const stage=s=>window.__ab2EntryRestoreProgress={stage:s,at:performance.now()};
+ const spans=[],longTasks=[];
+ const observe=entries=>{for(const e of entries)longTasks.push({at:e.startTime,ms:e.duration});};
+ const observer=typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes.includes('longtask')
+  ?new PerformanceObserver(list=>observe(list.getEntries())):null;
+ observer?.observe({type:'longtask'});
+ function stage(name,expected){
+  const at=performance.now(),last=spans.at(-1);
+  if(last)last.elapsedMs=at-last.at;
+  spans.push({stage:name,at});
+  window.__ab2EntryRestoreProgress={stage:name,at,...(expected?{expected}:{})};
+ }
+ function finishTiming(){
+  const end=performance.now();spans.at(-1).elapsedMs=end-spans.at(-1).at;
+  if(observer)observe(observer.takeRecords());
+  for(const s of spans){
+   const hits=longTasks.filter(t=>t.at<s.at+s.elapsedMs&&t.at+t.ms>s.at);
+   s.longestOverlappingTaskMs=observer?hits.reduce((v,t)=>Math.max(v,t.ms),0):null;
+  }
+  return {spans,longTaskSupported:!!observer,longTaskCount:observer?longTasks.length:null,
+   longestObservedTaskMs:observer?longTasks.reduce((v,t)=>Math.max(v,t.ms),0):null,
+   limits:'Page performance.now durations include polling and waits. Long Tasks reports observed tasks >=50 ms, not exact blocking or cause. A task overlapping multiple phases counts in each. Zero means none observed; null means unsupported.'};
+ }
+ try{
  async function wait(test,label){
   for(let n=0;n<900;n++){
    if(test())return;
@@ -47,9 +69,15 @@ module.exports=async function modSlots(sourceSha){
  if(paths.some(path=>path!=='$.envelope.state.delta[0].variables.outfit[3].colors.under_uppercustom'))
   throw Error('Expected reported path '+JSON._real_stringify(paths));
  by('shell-launch').click();
+ stage('open-panel');
+ await wait(()=>!by('backup-refresh').disabled,'panel ready');
+ stage('idle-open-panel');
+ await new Promise(resolve=>setTimeout(resolve,2000));
+ stage('selection-refresh');
  const row=id=>document.querySelector('[data-key="slot:idb:manual:'+id+'"]');
  by('backup-refresh').click();
  await wait(()=>ids.every(id=>row(id)&&!row(id).disabled),'selection');
+ stage('selection-toggle');
  for(const id of ids)if(!row(id).checked)row(id).click();
  stage('external-original');
  const original=by('original-file'),transfer=new DataTransfer();
@@ -70,10 +98,12 @@ module.exports=async function modSlots(sourceSha){
   by('backup-main').click();
   await wait(()=>blob&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'pack');
  }finally{URL.createObjectURL=create;}
- stage('request-ui-download');
- await wait(()=>window.__modDownloadRequested,'download gesture');
+ stage('custom-hash');
  const ownBytes=new Uint8Array(await blob.arrayBuffer());
  const ownSha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',ownBytes)),v=>v.toString(16).padStart(2,'0')).join('');
+ stage('request-ui-download',{sha256:ownSha,bytes:ownBytes.length});
+ await wait(()=>window.__modDownloadRequested,'download gesture');
+ stage('read-transfer');
  const bytes=sourceSha?Uint8Array.from(atob(window.__ab2PhysicalCloneInput),c=>c.charCodeAt(0)):ownBytes;
  delete window.__ab2PhysicalCloneInput;
  const flow=a.createCloneTransfer();take(flow.configure({budgets:{},executionBudget:{}}));
@@ -185,9 +215,11 @@ module.exports=async function modSlots(sourceSha){
   await wait(()=>!by('backup-partial').hidden&&!by('backup-all-native').disabled,'confirm IDB preservation');
   if(!by('backup-message').textContent.includes('idb:97')||!by('backup-message').textContent.includes('idb:98'))
    throw Error('Missing ordinary gaps');
+  stage('all-confirm-and-prepare');
   by('backup-partial').click();
   await wait(()=>preserved&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'preservation ZIP');
  }finally{URL.createObjectURL=create;}
+ stage('all-inspect');
  const mixed=new Uint8Array(await preserved.arrayBuffer());
  const verified=take(await a.inspectFullArchive(mixed,b.zipBudget,o));
  if(verified.manifest.completion!=='partial'||verified.idbOriginals?.loadable!==false||
@@ -211,14 +243,17 @@ module.exports=async function modSlots(sourceSha){
   let packet;
   try{
    URL.createObjectURL=function(v){packet=v;return create.call(this,v);};
+   stage('mixed-collect');
    by('backup-all-native').click();
    await wait(()=>!by('backup-partial').hidden&&!by('backup-partial').disabled,'mixed explicit confirmation');
    const prompt=by('backup-message').textContent;
    if(packet||!prompt.includes('idb:99')||!prompt.includes('IDB_TYPE_UNSUPPORTED'))
     throw Error('Mixed ZIP published early or missing omission reason: '+prompt);
+   stage('mixed-confirm-and-prepare');
    by('backup-partial').click();
    await wait(()=>packet&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'mixed ZIP');
   }finally{URL.createObjectURL=create;}
+  stage('mixed-inspect');
   const zip=new Uint8Array(await packet.arrayBuffer()),full=take(await a.inspectFullArchive(zip,b.zipBudget,o));
   const gaps=full.manifest.missingItems,kept=full.idbOriginals?.ids;
   if(full.manifest.completion!=='partial'||full.idbOriginals?.loadable!==false||
@@ -261,26 +296,34 @@ module.exports=async function modSlots(sourceSha){
  await wait(()=>!include.disabled,'external ZIP selection');
  if(include.checked)throw Error('External ZIP inclusion must be explicit');
  include.click();
+ stage('external-prepare');
  let externalZip,downloaded;
  try{
   URL.createObjectURL=function(v){externalZip=v;return create.call(this,v);};
   by('backup-main').click();
   await wait(()=>externalZip&&!by('backup-main').disabled&&by('backup-main').textContent.includes('ZIP'),'external-only ZIP');
  }finally{URL.createObjectURL=create;}
+ stage('external-preview');
  const extBytes=new Uint8Array(await externalZip.arrayBuffer());
  const extPreview=take(await a.inspectPartialArchive(extBytes,b.zipBudget,o));
  if(extPreview.packageVersion!==15||extPreview.saves.length||extPreview.externalOriginal?.loadable!==false)
   throw Error('External bytes appeared in ordinary recovery');
+ stage('request-external-zip',{sha256:extPreview.sha256,bytes:extBytes.length});
+ await wait(()=>window.__modExternalZipReady,'external disk ZIP');
+ const diskZip=Uint8Array.from(atob(window.__ab2PhysicalCloneInput),c=>c.charCodeAt(0));
+ delete window.__ab2PhysicalCloneInput;
+ if(diskZip.length!==extBytes.length||extBytes.some((v,i)=>v!==diskZip[i]))throw Error('External ZIP disk bytes differ');
  by('original-clear').click();
  if(!by('backup-main').disabled||include.checked)throw Error('Old original selection survived clear');
  stage('external-zip-extract');
- chooseFile(by('original-zip'),new File([externalZip],'ordinary.zip'));
+ chooseFile(by('original-zip'),new File([diskZip],'ordinary.zip'));
  const extract=by('original-extract');
  await wait(()=>!extract.disabled||by('original-extract-status').textContent.includes('无法提取'),'external verification');
  if(extract.disabled)throw Error(by('original-extract-status').textContent);
  try{
   URL.createObjectURL=function(v){downloaded=v;return create.call(this,v);};
-  extract.click();
+  stage('request-extracted-original',{sha256:extPreview.externalOriginal.sha256,bytes:rawBytes.length});
+  await wait(()=>window.__modExtractedReady,'extracted original disk download');
  }finally{URL.createObjectURL=create;}
  const extractedBytes=new Uint8Array(await downloaded.arrayBuffer());
  if(extractedBytes.length!==rawBytes.length||rawBytes.some((v,i)=>extractedBytes[i]!==v))
@@ -309,5 +352,7 @@ module.exports=async function modSlots(sourceSha){
  const rows=large.slots.filter(s=>s.metadataOnly);
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
- return {status:'passed',externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ await new Promise(resolve=>setTimeout(resolve,0)); // let the final measured task finish
+ return {status:'passed',timing:finishTiming(),externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ }finally{observer?.disconnect();}
 };

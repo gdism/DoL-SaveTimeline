@@ -1487,7 +1487,9 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
         }
         if(process.argv.includes('--mod-slots')&&profile!=='rewind-only'){
             const dir=path.resolve(folder,'idb-copy');fs.mkdirSync(dir);
-            await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+            const externalDir=path.resolve(folder,'external-roundtrip');fs.mkdirSync(externalDir);
+            const setTarget=downloadPath=>client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath,eventsEnabled:true});
+            await setTarget(dir);
             const probe=require('../tests/browser-mod-slots.cjs');
             let sourceSha=null;
             if(profile==='combined'){
@@ -1499,18 +1501,67 @@ const exercise=require('../tests/browser-clone-data-import.cjs');report.stage='c
                 if(sourceSha!==producer.modSlots.ownSha)throw Error('Downloaded source ZIP changed');
                 await feedPhysicalCloneSource(client,{disk:sourceBytes,meta:{sourceSha256:sourceSha}});
             }
-            let requested=false;
+            const downloads=report.modDiskDownloads={};
+            const actions=new Map([
+                ['request-ui-download',['ordinary',dir,'ab2-backup-main','__modDownloadRequested']],
+                ['request-external-zip',['externalZip',externalDir,'ab2-backup-main','__modExternalZipReady']],
+                ['request-extracted-original',['extracted',externalDir,'ab2-original-extract','__modExtractedReady']]
+            ]);
             report.modSlots=await observedProbe(client,'('+probe.toString()+')('+JSON.stringify(sourceSha)+')',report,'modSlots',300,async()=>{
-                if(requested||report.modSlotsProgress?.at(-1)?.stage!=='request-ui-download')return;
-                requested=true;
+                const progress=report.modSlotsProgress?.at(-1),action=actions.get(progress?.stage);
+                if(!action)return;
+                const [key,target,button,flag]=action;
+                if(downloads[key])return;
+                if(key==='externalZip')await setTarget(externalDir);
+                const isSave=key==='extracted',expected=progress.expected;
+                if(!/^[0-9a-f]{64}$/.test(expected?.sha256)||!Number.isSafeInteger(expected.bytes)||expected.bytes<0)
+                    throw Error('Invalid expected download metadata: '+key);
+                const prior=new Set(fs.readdirSync(target));
+                const offset=downloadEvents.length,start=performance.now();
                 const event=await client.send('Runtime.evaluate',{userGesture:true,returnByValue:true,
-                    expression:'document.getElementById("ab2-backup-main").click();window.__modDownloadRequested=true;document.getElementById("ab2-backup-message").textContent'});
-                if(event.exceptionDetails)throw Error('Download activation failed');
-                report.modZipAction=event.result.value;
+                    expression:'document.getElementById('+JSON.stringify(button)+').click();document.getElementById("ab2-backup-message").textContent'});
+                if(event.exceptionDetails)throw Error('Download activation failed: '+key);
+                if(key==='ordinary')report.modZipAction=event.result.value;
+                const clickReturnMs=performance.now()-start;
+                let begun,done,disk,file,completionObservedMs;
+                while(performance.now()-start<20000){
+                    const events=downloadEvents.slice(offset);
+                    begun=events.find(e=>e.method==='Browser.downloadWillBegin'&&
+                        (isSave?e.params.suggestedFilename==='AutoBackup-original-'+expected.sha256.slice(0,16)+'.save':
+                            /^[a-f0-9-]{36}\.zip$/.test(e.params.suggestedFilename)));
+                    if(begun){
+                        const updates=events.filter(e=>e.method==='Browser.downloadProgress'&&e.params.guid===begun.params.guid);
+                        if(updates.some(e=>e.params.state==='canceled'))throw Error('Download canceled: '+key);
+                        done=updates.find(e=>e.params.state==='completed');
+                        if(done){
+                            completionObservedMs??=performance.now()-start;
+                            file=begun.params.suggestedFilename;
+                            const dest=path.join(target,file);
+                            if(prior.has(file)||done.params.filePath&&path.resolve(done.params.filePath)!==dest)
+                                throw Error('Unexpected download destination: '+key);
+                            if(fs.existsSync(dest)){
+                                if(!fs.lstatSync(dest).isFile())throw Error('Non-file download: '+key);
+                                disk=fs.readFileSync(dest);break;
+                            }
+                        }
+                    }
+                    await pause(50);
+                }
+                if(!disk||disk.length!==expected.bytes||digest(disk)!==expected.sha256||
+                    isSave&&!disk.equals(Buffer.from([239,187,191,255,0,13,10])))
+                    throw Error('Missing or mismatched confirmed disk download: '+key);
+                downloads[key]={folder:target,file,sha256:digest(disk),byteCount:disk.length,guid:begun.params.guid,
+                    clickReturnMs,completionObservedMs,diskVerifiedMs:performance.now()-start,
+                    explicitGesture:true,productDiskClaim:false};
+                save();
+                // The extraction input must be the completed disk download, not the URL Blob.
+                if(key==='externalZip')await feedPhysicalCloneSource(client,{disk,meta:{sourceSha256:expected.sha256}});
+                await client.evaluate('window.'+flag+'=true');
             });
-            const zipFile=fs.readdirSync(dir).find(v=>v.endsWith('.zip'));
-            if(!zipFile||digest(fs.readFileSync(path.join(dir,zipFile)))!==report.modSlots.ownSha)throw Error('Different downloaded ZIP');
-            report.modSlots.zipFile=zipFile;
+            if(downloads.ordinary?.sha256!==report.modSlots.ownSha||
+               downloads.externalZip?.sha256!==report.modSlots.externalEvidence.archiveSha256||
+               downloads.extracted?.sha256!==report.modSlots.externalEvidence.sha256)throw Error('Disk proof differs from page');
+            report.modSlots.zipFile=downloads.ordinary.file;
             if(report.modSlots.status!=='passed')throw Error('Mod slot compatibility failed');
             const file=fs.readdirSync(dir).find(v=>/^AutoBackup-IDB-[a-f0-9]{16}\.json$/.test(v));
             if(!file)throw Error('Missing IDB record download');
