@@ -195,11 +195,64 @@ module.exports=async function modSlots(sourceSha){
     verified.saves.some(s=>['97','98'].includes(s.slotRef?.id)))throw Error('Originals admitted for loading');
  const recovered=take(await a.inspectPartialArchive(mixed,b.zipBudget,o));
  if(recovered.saves.length!==verified.saves.length)throw Error('Normal subset differs');
+ stage('mixed-idb-omissions');
+ // One-sided 99 cannot be converted, and its structured-clone Error has no v1 graph encoding.
+ const mixedDB=await new Promise((resolve,reject)=>{
+  const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+ });
+ let mixedEvidence;
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=mixedDB.transaction('saves','readwrite');
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+   tx.objectStore('saves').add({slot:99,data:{probe:new Error('isolated-99')}});
+  });
+  await idle();
+  let packet;
+  try{
+   URL.createObjectURL=function(v){packet=v;return create.call(this,v);};
+   by('backup-all-native').click();
+   await wait(()=>!by('backup-partial').hidden&&!by('backup-partial').disabled,'mixed explicit confirmation');
+   const prompt=by('backup-message').textContent;
+   if(packet||!prompt.includes('idb:99')||!prompt.includes('IDB_TYPE_UNSUPPORTED'))
+    throw Error('Mixed ZIP published early or missing omission reason: '+prompt);
+   by('backup-partial').click();
+   await wait(()=>packet&&by('backup-main').textContent.includes('ZIP')&&!by('backup-main').disabled,'mixed ZIP');
+  }finally{URL.createObjectURL=create;}
+  const zip=new Uint8Array(await packet.arrayBuffer()),full=take(await a.inspectFullArchive(zip,b.zipBudget,o));
+  const gaps=full.manifest.missingItems,kept=full.idbOriginals?.ids;
+  if(full.manifest.completion!=='partial'||full.idbOriginals?.loadable!==false||
+     !verified.idbOriginals.ids.every(id=>kept.includes(id))||kept.includes(99)||
+     ![97,98,99].every(id=>gaps.some(g=>g.kind==='slot'&&g.ref==='idb:'+id))||
+     !gaps.some(g=>g.kind==='idb-original'&&g.ref==='idb:99'&&g.code==='IDB_TYPE_UNSUPPORTED'))
+   throw Error('Incorrect mixed preservation coverage');
+  stage('mixed-idb-isolation');
+  const preview=take(await a.inspectPartialArchive(zip,b.zipBudget,o));
+  if([full,preview].some(v=>v.saves.some(s=>['97','98','99'].includes(s.slotRef?.id))))
+   throw Error('Preservation-only records entered the recovery list');
+  const normal=preview.saves.find(s=>s.slotRef?.backend==='idb'&&s.slotRef.id==='2');
+  if(!normal)throw Error('Mixed archive lost normal slot 2');
+  take(await a.importPartialSaves(zip,{archiveSha256:preview.sha256,entryIds:[normal.entryId],confirmed:true},b,o));
+  const loaded=take(await a.listLoadedSaves({after:null,limit:50},b,o)).entries.filter(s=>s.archiveSha256===preview.sha256);
+  if(loaded.length!==1||loaded[0].entryId!==normal.entryId||loaded[0].slotRef?.id!=='2')
+   throw Error('Mixed import crossed selection boundary');
+  const unchanged=await inventory();
+  if(before.some(s=>!unchanged.some(t=>t.slotRef.id===s.slotRef.id&&t.revision===s.revision)))
+   throw Error('Native slot changed during mixed import');
+  await new Promise((resolve,reject)=>{
+   const tx=mixedDB.transaction(['saves','details'],'readonly');
+   const body=tx.objectStore('saves').get(99),detail=tx.objectStore('details').get(99);
+   tx.onabort=()=>reject(tx.error);
+   tx.oncomplete=()=>body.result?.data?.probe?.message==='isolated-99'&&detail.result===undefined?
+    resolve():reject(Error('Omitted native record changed'));
+  });
+  mixedEvidence={confirmed:true,kept,omitted:99,reason:'IDB_TYPE_UNSUPPORTED',loadedId:2,sha256:preview.sha256};
+ }finally{mixedDB.close();}
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
  });
- const added=5000-observed.length;
+ const added=5000-observed.length-1; // slot 99 was added after observation
  try{
   await new Promise((resolve,reject)=>{
    const tx=fixtureDB.transaction(['saves','details'],'readwrite');
@@ -215,5 +268,5 @@ module.exports=async function modSlots(sourceSha){
  const rows=large.slots.filter(s=>s.metadataOnly);
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
- return {status:'passed',preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
 };

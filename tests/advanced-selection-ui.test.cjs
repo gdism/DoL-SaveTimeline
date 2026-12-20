@@ -31,10 +31,17 @@ test('revision change while packing prevents publication and clears old choices 
  by('refresh').click();await settle();assert.equal(by('all').checked,false);assert.equal(by('main').disabled,true);
 });
 test('missing slot requires explicit retry with just retained body and gap',async()=>{
- const {by,state,requests}=setup();by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ const {by,state,requests}=setup({prepareIDBRecordCopy:async(ids,signal,listed,allow)=>{
+  assert.deepEqual([...ids],[2]);assert.deepEqual([...listed],['a']);
+  assert.equal(signal.aborted,false);assert.equal(allow,true);
+  return {ok:true,value:{ids:[],graphVerified:false,omitted:[{id:2,code:'IDB_TYPE_UNSUPPORTED'}]}};
+ }});by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
  state.missing=true;by('main').click();await settle();assert.equal(requests.length,0);assert.equal(by('partial').hidden,false);
  by('partial').click();await settle();assert.equal(requests.length,1);
  assert.equal(requests[0].missingPolicy,'explicit-partial');assert.equal(requests[0].saves.length,1);
+ assert.equal(requests[0].saves[0].slotRef.id,'1');assert.equal('idbCopy' in requests[0],false);
+ assert.equal(requests[0].missingItems.length,2);
+ assert.deepEqual({...requests[0].missingItems[1]},{kind:'idb-original',ref:'idb:2',code:'IDB_TYPE_UNSUPPORTED'});
  assert.equal(requests[0].missingItems[0].code,'UNAVAILABLE');assert.equal(by('main').textContent,'下载 ZIP');
 });
 
@@ -98,4 +105,47 @@ test('ordinary all rejects a slot body changed while packing even when listing m
  };
  by('all-native').click();await settle();
  assert.equal(checked,1);assert.deepEqual(released,['h']);assert.ok(by('main').disabled);
+});
+
+test('a cancelled IDB preservation cannot offer a late partial retry',async()=>{
+ let finish,signal;
+ const {by,state,requests}=setup({prepareIDBRecordCopy:(ids,s)=>new Promise(resolve=>{signal=s;finish=resolve;})});
+ by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ state.missing=true;by('main').click();await settle();
+ assert.equal(signal.aborted,false);by('cancel').click();assert.equal(signal.aborted,true);
+ finish({ok:true,value:{ids:[],omitted:[{id:2,code:'IDB_TYPE_UNSUPPORTED'}],graphVerified:false}});
+ await settle();assert.equal(by('partial').hidden,true);assert.equal(requests.length,0);
+ assert.match(by('message').textContent,/已取消/);
+});
+
+test('a changed IDB listing while preserving originals stops before partial confirmation',async()=>{
+ const {by,state,requests}=setup({prepareIDBRecordCopy:async()=>({
+  ok:false,code:'IDB_COPY_FAILED',details:{reason:'槽位 2 的列表信息已变化，请刷新后重新选择'}
+ })});
+ by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ state.missing=true;by('main').click();await settle();
+ assert.equal(requests.length,0);assert.equal(by('partial').hidden,true);
+ assert.match(by('message').textContent,/槽位 2 的列表信息已变化/);
+});
+
+test('changed preserved originals release a confirmed partial ZIP before publication',async()=>{
+ const {by,state,requests,released}=setup({
+  prepareIDBRecordCopy:async()=>({ok:true,value:{ids:[2],graphVerified:true,blob:new Blob(['packet'])}}),
+  prepareFullExport:async request=>{
+   requests.push(request);
+   return {ok:true,value:{handle:'h',manifest:{selection:{idbOriginals:[2]},
+    entries:[{kind:'idb-originals',sourceRevision:'frozen'}]}}};
+  },
+  checkIDBRecordCopy:async(ids,sha)=>{
+   assert.deepEqual(ids,[2]);assert.equal(sha,'frozen');return {ok:false,code:'SOURCE_CHANGED'};
+  }
+ });
+ by('refresh').click();await settle();by('all').checked=true;by('all').onchange();
+ state.missing=true;by('main').click();await settle();
+ assert.equal(requests.length,0);assert.equal(by('partial').hidden,false);
+ by('partial').click();await settle();
+ assert.equal(requests.length,1);assert.equal(requests[0].idbCopy,'packet');
+ assert.equal(requests[0].missingPolicy,'explicit-partial');assert.deepEqual(released,['h']);
+ assert.match(by('message').textContent,/变更/);assert.equal(by('partial').hidden,true);
+ assert.notEqual(by('main').textContent,'下载 ZIP');
 });
