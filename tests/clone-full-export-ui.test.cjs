@@ -54,3 +54,37 @@ test('separate saved-only offer requires restriction or failed rewind coverage',
   assert.equal(e.run("savedOnlyReason({ok:false,code:'"+code+"'})"),expected);
  assert.equal(e.run("savedOnlyReason({ok:false,code:'PRESENCE_BLOCKED',details:{rewindProbeFailed:true}})"),'rewind');
 });
+
+test('full export UI surfaces failing stage, frame index and sanitized path from nested cause',async()=>{
+ const e=fixture();
+ const msg=await e.run(`(async()=>{
+  function node(tag){const el={tag,id:'',hidden:false,disabled:false,textContent:'',dataset:{},children:[],listeners:{},attributes:{},
+   appendChild(c){this.children.push(c);return c;},setAttribute(k,v){this.attributes[k]=String(v);},
+   addEventListener(t,f){(this.listeners[t]||=[]).push(f);},removeEventListener(){},remove(){},focus(){},
+   click(){for(const f of this.listeners.click||[])f();}};return el;}
+  const parent=node('div');
+  host.document={createElement:node};
+  globalThis.createCloneImportParameterForm=()=>({read:()=>ok({configuration:config}),setDisabled(){},dispose(){}});
+  api.prepareCloneContentExport=async()=>failure('CODEC_UNSUPPORTED_TYPE','collect-export-content',{
+   reason:'unsupported object prototype',cloneExportStage:'collect-confirmed-content',
+   cause:{code:'CODEC_UNSUPPORTED_TYPE',phase:'capture-session',frameIndex:2,reason:'unsupported object prototype',path:'$.moment.variables.modThing.obj'}
+  });
+  let offers=0;
+  const ui=installCloneFullExportUI(host,api,parent,null,()=>offers++);
+  ui.open(true);
+  for(let i=0;i<5;i++)await Promise.resolve();
+  function findById(n,id){if(n.id===id)return n;for(const c of n.children){const h=findById(c,id);if(h)return h;}return null;}
+  const text=findById(parent,'ab2-full-export-message').textContent;
+  const action=findById(parent,'ab2-full-export-current-only');
+  if(action.hidden||offers||!findById(parent,'ab2-full-export-download').disabled)
+   throw Error('Unexpected automatic fallback or missing independent action');
+  action.click();if(offers!==1)throw Error('Missing explicit callback');
+  ui.dispose();
+  return text;
+ })()`);
+ assert.match(msg,/CODEC_UNSUPPORTED_TYPE/);
+ assert.match(msg,/unsupported object prototype/);
+ assert.match(msg,/阶段：capture-session/);
+ assert.match(msg,/第 2 帧/);
+ assert.match(msg,/位置：\$\.moment\.variables\.modThing\.obj/);
+});

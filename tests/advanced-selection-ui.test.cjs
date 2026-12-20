@@ -235,3 +235,42 @@ test('external extraction rejects excessive ZIPs, failed admission, stale result
  const last=choose(8);await settle();pending[3].resolve(accepted);await last;
  assert.equal(save.disabled,false);assert.equal(requests.length,0);clear.click();assert.equal(save.disabled,true);
 });
+
+test('session failure offers a fresh current-only request, preserves restrictions and refuses broadened receipts',async()=>{
+ for(const mode of ['normal','restricted','broader']){
+  let captured=0,sessions=0;
+  const {by,choose,select,released,requests}=externalUI({
+   observeOrdinaryCurrent:()=>({ok:true,value:{historyCount:1}}),
+   captureSessionSnapshot:()=>{sessions++;return {ok:false,phase:'capture-session',code:'CODEC_UNSUPPORTED_TYPE',
+    details:{reason:'unknown prototype',frameIndex:0,path:'$.moment.variables.NPCName[0]'}};},
+   captureOrdinaryCurrent:()=>{captured++;return mode==='restricted'?{ok:false,code:'CAPTURE_RESTRICTED'}:
+    {ok:true,value:{text:'fresh'},warnings:[{code:'NATIVE_CLASS_PROJECTED',reason:'prototype loss'}]};},
+   prepareFullExport:async q=>{
+    requests.push(q);
+    const entries=[{kind:'current-save'}];if(mode==='broader')entries.push({kind:'external-original'});
+    return {ok:true,value:{handle:'fresh',completion:'complete',byteCount:12,manifest:{
+     completion:'complete',requestId:q.requestId,packageVersion:1,coverage:{fullClone:false},
+     selection:{saves:[{kind:'current'}],mods:null},continuity:{state:'not-provided'},missingItems:[],entries}}};
+   }
+  });
+  by('refresh').click();await settle();by('all').checked=true;by('all').onchange();await choose();select();
+  by('main').click();await settle();
+  assert.equal(sessions,1);assert.equal(captured,0);assert.equal(requests.length,0);
+  assert.match(by('message').textContent,/capture-session.*NPCName\[0\]/);
+  assert.equal(by('partial').hidden,true);assert.equal(by('current-only').hidden,false);
+  by('current-only').click();await settle();
+  assert.equal(captured,1);assert.equal(sessions,1);assert.equal(by('current-only').hidden,true);
+  if(mode==='restricted'){
+   assert.equal(requests.length,0);assert.match(by('message').textContent,/CAPTURE_RESTRICTED/);continue;
+  }
+  assert.equal(requests.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0])),{requestId:requests[0].requestId,continuity:null,
+    saves:[{kind:'current',text:'fresh'}],mods:null,missingPolicy:'stop',missingItems:[]});
+  if(mode==='broader'){
+   assert.deepEqual(released,['fresh']);assert.notEqual(by('main').textContent,'下载 ZIP');continue;
+  }
+  assert.equal(by('main').textContent,'下载 ZIP');
+  assert.match(by('message').textContent,/不能用于完整克隆.*prototype loss/);
+  assert.match(by('summary').textContent,/仅当前普通/);
+ }
+});

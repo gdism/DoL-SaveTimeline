@@ -4,7 +4,7 @@ function installBackupUI(host, api) {
     const model = createBackupSelection(), cleanup = [];
     let root, panel, list, all, main, advanced, refresh, more, cancel, partial, message, summary, allNative, componentBudget, logEntryLimit, logByteLimit;
     let busy = false, disposed = false, generation = 0, controller, prepared, retryRequest, cursor = null, manager, nativeRestore, cloneContinuation, cloneImport, cloneFullExport, firstExportInquiry, loadedSlotsUI, shell;
-    let recordButton,recordCopy,external;
+    let recordButton,recordCopy,external,currentOnlyButton;
     let inventory = [], notices = [], showEmptyLegacy = false;
     function originalFileControls(parent){
         const box=element('details',undefined,parent);
@@ -147,11 +147,19 @@ function installBackupUI(host, api) {
     function say(text) { if (!disposed) message.textContent = text; }
     function describe(result) {
         const missing = result.details?.missingItems;
+        const cause = result.details?.cause;
+        const rawPath = result.details?.path || cause?.path;
+        const cleanPath = typeof rawPath === 'string' && rawPath.trim()
+            ? rawPath.replace(/[\x00-\x1f\x7f]/g, '?').slice(0, 256) : '';
+        const stage = cause?.phase || result.details?.cloneExportStage || result.phase;
+        const frame = Number.isSafeInteger(cause?.frameIndex) ? cause.frameIndex
+            : Number.isSafeInteger(result.details?.frameIndex) ? result.details.frameIndex : null;
+        const extra = [stage ? '阶段：' + stage : '', frame !== null ? '第 ' + frame + ' 帧' : '', cleanPath ? '位置：' + cleanPath : ''].filter(Boolean);
         return result.code + (missing?.length ? '：' + missing.map(item => (item.name || item.ref || item.kind) + ' [' + item.code + ']').join('；') :
-            result.details?.reason ? '：' + result.details.reason : '');
+            result.details?.reason ? '：' + result.details.reason : '') + (extra.length ? '（' + extra.join('；') + '）' : '');
     }
     function release(cause) { recordCopy=null; if (prepared) api.releaseExport(prepared.handle,cause); prepared = null; }
-    function invalidate(cause='selection') { release(cause); retryRequest = null; partial.hidden = true; }
+    function invalidate(cause='selection') { release(cause); retryRequest = null; partial.hidden = true; currentOnlyButton.hidden=true; }
     function checkbox(text, parent) {
         const label = element('label', undefined, parent), input = element('input', undefined, label);
         input.type = 'checkbox'; element('span', text, label); return input;
@@ -227,7 +235,8 @@ function installBackupUI(host, api) {
         summary.textContent = counts ? '已准备 ' + (counts.current + counts.slots + counts.implicit) + ' 份正常存档：当前 ' + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit +
             '；ZIP 实际 ' + prepared.byteCount + ' 字节。原勾选保持不变，修改选择会取消这个已准备包。' :
             '已选 ' + selected.length + ' 项；已知存档主体约 ' + knownBytes + ' 字节（未计入大小待定的槽位及清单、mod 与 ZIP 开销）。';
-        if(external)summary.textContent+=' 另选外部原件 '+external.receipt.name+'（'+external.receipt.byteCount+' 字节）。';
+        if(prepared?.currentOnly)summary.textContent='仅当前普通 .save。未包含完整会话、外部原件和其他勾选项，不能用于完整克隆。';
+        else if(external)summary.textContent+=' 另选外部原件 '+external.receipt.name+'（'+external.receipt.byteCount+' 字节）。';
         if(recordButton){
             recordButton.disabled=busy||!selected.some(v=>v.slotRef?.backend==='idb');
             recordButton.textContent=recordCopy?'下载 IDB 结构副本':'另存勾选的 IDB 结构副本';
@@ -326,18 +335,28 @@ function installBackupUI(host, api) {
                 reason:'附件尚未就绪',revision:implicitChoiceRevision(item)});
         }
     }
-    async function prepare(usePartial, collectAll, savedOnly = null) {
+    function prepareCurrentOnly(){
+        if(disposed)return;
+        if(busy){say('正在处理其他操作，请稍后再试。');return;}
+        // Begin before opening the shell: its quiet refresh must not replace this request.
+        void prepare(false,false,null,true);
+        message.focus();message.scrollIntoView?.({block:'center'});
+    }
+    async function prepare(usePartial, collectAll, savedOnly = null, currentOnly=false) {
         if (busy || disposed) return;
-        const selected = model.snapshot(); if (usePartial&&!retryRequest)return;
+        const selected=currentOnly?[{key:'current',group:'current'}]:model.snapshot();
+        if (usePartial&&!retryRequest)return;
         if (!collectAll && !selected.length && !external && !usePartial) return;
-        const originalSelection=external&&!savedOnly?{externalOriginal:external.blob}:{};
+        const originalSelection=external&&!savedOnly&&!currentOnly?{externalOriginal:external.blob}:{};
         if (!collectAll && selected.filter(item => ['current', 'slots', 'implicit'].includes(item.group)).length > 4093) {
             say('本次超过技术上限：最多选择 4093 份正常存档，且仍受总字节限制。请缩小范围。'); return;
         }
         busy = true; controller = new host.AbortController(); const signal = controller.signal, token = ++generation;
+        currentOnlyButton.hidden=true;
         if (!usePartial) { retryRequest = null; partial.hidden = true; }
         release('reprepare'); render(); say('正在读取并核验所选内容；各槽位分别核对 revision，不是跨来源同一瞬间的快照。');
         try {
+            if(currentOnly)shell?.open?.('backup');
             let request, collected;const slotWarnings=new Set();
             const describeGap=m=>m.ref+(m.kind==='idb-original'?' 结构副本未保留（'+
                 (m.code==='IDB_RESIZABLE_BUFFER'?'可变长度缓冲区':'类型无法无损编码')+'）':'')+' ['+m.code+']';
@@ -389,7 +408,12 @@ function installBackupUI(host, api) {
                 if (current) {
                     const capturedAt=new Date().toISOString();
                     const session=selected.some(i=>i.key==='current-session')?api.captureSessionSnapshot():null;
-                    if(session&&!session.ok){say('完整会话采集失败：'+describe(session));return;}
+                    if(session&&!session.ok){
+                        currentOnlyButton.hidden=session.phase!=='capture-session'||!api.captureOrdinaryCurrent||
+                            ['CAPTURE_RESTRICTED','CANCELLED','SOURCE_CHANGED','MODULE_DISPOSED'].includes(session.code);
+                        say('完整会话采集失败：'+describe(session)+(currentOnlyButton.hidden?'':'。未自动缩减。可以另行备份点击时的当前普通档，不含其他勾选项。'));
+                        return;
+                    }
                     const captured = (api.captureOrdinaryCurrent||api.captureNativeSave)({ historyDepth: 'all' }, { signal: signal });
                     if (!captured.ok) { say('当前进度采集失败，请刷新并重新选择：' + describe(captured)); return; }
                     for(const w of captured.warnings||[])slotWarnings.add('当前进度 '+(w.reason||w.code)+' '+(w.path||''));
@@ -437,7 +461,7 @@ function installBackupUI(host, api) {
                     }
                 }
                 const info = selected.find(item => item.key === 'mod-info');
-                request = { ...originalSelection, requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
+                request = { ...originalSelection, ...(currentOnly?{continuity:null}:{}), requestId: host.crypto.randomUUID(), saves: saves, mods: info ? { packages: selected.some(item => item.group === 'mods'),
                     names: selected.filter(item => item.group === 'mods').map(item => item.name), expectedRevision: info.revision } : null, missingPolicy: 'stop', missingItems: missingItems };
                 if(failedIDB.length){
                     const copy=await preserveFailedIDBChoices(api,failedIDB,signal,missingItems);
@@ -478,7 +502,7 @@ function installBackupUI(host, api) {
             if (signal.aborted || token !== generation || disposed) { if (result.ok) api.releaseExport(result.value.handle,'obsolete'); return; }
             if (!result.ok) {
                 say('准备失败：' + describe(result));
-                if (result.details?.missingItems?.length && ['MOD_PACKAGE_UNAVAILABLE', 'MISSING_CONTENT'].includes(result.code)) {
+                if (!currentOnly && result.details?.missingItems?.length && ['MOD_PACKAGE_UNAVAILABLE', 'MISSING_CONTENT'].includes(result.code)) {
                     retryRequest = request; partial.hidden = false;
                 }
                 return;
@@ -496,6 +520,16 @@ function installBackupUI(host, api) {
                 }
                 if(signal.aborted||token!==generation||disposed){api.releaseExport(result.value.handle,'obsolete');return;}
             }
+            if(currentOnly){
+                const {manifest:m,completion}=result.value;
+                if(completion!=='complete'||m?.completion!=='complete'||m.requestId!==request.requestId||m.packageVersion!==1||
+                   m.coverage?.fullClone!==false||m.entries?.length!==1||m.entries[0]?.kind!=='current-save'||
+                   m.selection?.saves?.length!==1||m.selection.saves[0]?.kind!=='current'||
+                   m.selection.mods!==null||m.continuity?.state!=='not-provided'||m.missingItems?.length!==0){
+                    api.releaseExport(result.value.handle,'coverage');
+                    say('当前普通档包范围无法核验，未提供下载。');return;
+                }
+            }
             const counts = collected?.value.counts;
             if (savedOnly) {
                 const manifest = result.value.manifest, gap = manifest?.missingItems;
@@ -511,9 +545,9 @@ function installBackupUI(host, api) {
             if(request.externalOriginal)slotWarnings.add('外部 .save 已按原始字节单独收录，不能直接读档。');
             if(request.legacyCopy)slotWarnings.add('originals/legacy.json 包含全部旧式槽位原文本，不能直接读档。');
             if(request.idbCopy)slotWarnings.add('originals/idb.json 只保留结构副本，不能直接读档。');
-            prepared = Object.assign({}, result.value, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
+            prepared = Object.assign({}, result.value, {currentOnly}, counts ? { nativeCounts: counts } : {}); retryRequest = null; partial.hidden = true;
             const warningCodes = [...new Set([...(result.warnings || []), ...(collected?.warnings || [])].map(warning => warning.code))];
-            say((counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；不含 mod、设置、日志或回溯链。' :
+            say((currentOnly?'当前普通 .save ZIP 已准备。不含完整会话或其他内容，不能用于完整克隆。':counts ? (savedOnly ? '缺件包已准备，不含当前进度。当前 ' : '全部正常存档已准备：当前 ') + counts.current + ' / 槽位 ' + counts.slots + ' / 隐式 ' + counts.implicit + '；不含 mod、设置、日志或回溯链。' :
                 prepared.completion === 'partial' ? '缺件包已准备，manifest 列明缺项。' : '所选范围已准备。') +
                 '实际 ' + prepared.byteCount + ' 字节。请点击“下载 ZIP”；尚未请求下载。' +
                 (warningCodes.includes('IMPLICIT_ATTACHMENT_NOT_INCLUDED')?'有隐式主体未附对应链，不能据此整组恢复到原备份库。':'')+
@@ -585,6 +619,10 @@ function installBackupUI(host, api) {
         message = element('p', '尚未选择内容。展开高级内容并刷新来源后选择。', root); message.id = 'ab2-backup-message'; message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
         cancel = button('取消准备', root, 'ab2-backup-cancel', stop);
         partial = button('导出当前可取得内容（缺件包）', root, 'ab2-backup-partial', () => { void prepare(true); }); partial.hidden = true;
+        currentOnlyButton=button('另行准备当前普通 .save ZIP（不含完整会话和其他内容）',root,'ab2-backup-current-only',()=>{
+            if(!currentOnlyButton.hidden)prepareCurrentOnly();
+        });
+        currentOnlyButton.hidden=true;
         listen(root, 'keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); open(false); } });
         render();
         manager = installImplicitManager(host, api, root);
@@ -598,7 +636,7 @@ function installBackupUI(host, api) {
             message.tabIndex = -1;
             message.focus();
             message.scrollIntoView?.({ block: 'center' });
-        });
+        },api.captureOrdinaryCurrent?prepareCurrentOnly:undefined);
         loadedSlotsUI = installLoadedSlotsUI(host, api, root);
         function openFromInquiry(exporting) {
             if (shell) {
@@ -619,7 +657,7 @@ function installBackupUI(host, api) {
         if (typeof installAutoBackupShell === 'function') {
             shell = installAutoBackupShell(host, api, {
                 refreshQuiet: () => refreshSources(false, true),
-                isBusy: () => busy || !!recordCopy || !!prepared || !!retryRequest,
+                isBusy: () => busy || !!recordCopy || !!prepared || !!retryRequest || !currentOnlyButton.hidden,
                 openLibraryInline: container => manager?.openInline?.(container),
                 closeLibraryInline: () => manager?.closeInline?.(),
                 ensureLoadedParams: () => loadedSlotsUI?.ensureParameters?.(),

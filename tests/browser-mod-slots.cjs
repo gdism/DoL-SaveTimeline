@@ -332,6 +332,39 @@ module.exports=async function modSlots(sourceSha){
  if(!extract.disabled||window.__ab2ModExecuted)throw Error('Extraction state not isolated');
  const externalEvidence={sha256:extPreview.externalOriginal.sha256,archiveSha256:extPreview.sha256,
   byteCount:extractedBytes.length,byteEqual:true,loadable:false};
+ stage('strict-session-current-only');
+ await idle();
+ const pickSession=document.querySelector('[data-key="current-session"]');
+ if(!pickSession||pickSession.disabled||pickSession.checked)throw Error('Expected available unselected session');
+ pickSession.click();
+ const fallback=by('backup-current-only'),frameVars=sc.State.history[0].variables;
+ const probeKey='ab2StrictSessionProbe';
+ if(Object.hasOwn(frameVars,probeKey)||!Object.isExtensible(frameVars))throw Error('Session fixture collision');
+ let currentPacket,diagnostic;
+ try{
+  URL.createObjectURL=function(v){currentPacket=v;return create.call(this,v);};
+  // Only a new field in this isolated synthetic history. Both captures run
+  // synchronously; remove the fixture before yielding to other game work.
+  class ProbeNpc { constructor(){this.id=42;} }
+  Object.defineProperty(frameVars,probeKey,{value:[new ProbeNpc()],configurable:true,enumerable:true,writable:true});
+  try{
+   by('backup-main').click();
+   diagnostic=by('backup-message').textContent;
+   if(fallback.hidden||currentPacket||!diagnostic.includes('capture-session')||
+      !diagnostic.includes(probeKey+'[0]')||!by('backup-partial').hidden)
+    throw Error('Expected explicit current-only offer: '+diagnostic);
+   fallback.click();
+  }finally{delete frameVars[probeKey];}
+  await wait(()=>currentPacket&&!by('backup-main').disabled&&by('backup-main').textContent.includes('ZIP'),'current-only preparation');
+ }finally{URL.createObjectURL=create;}
+ const ordinaryOnly=take(await a.inspectFullArchive(new Uint8Array(await currentPacket.arrayBuffer()),b.zipBudget,o));
+ if(ordinaryOnly.manifest.packageVersion!==1||ordinaryOnly.saves.length!==1||
+    ordinaryOnly.saves[0].kind!=='current'||ordinaryOnly.manifest.entries.length!==1||
+    ordinaryOnly.currentSession||ordinaryOnly.manifest.coverage.fullClone!==false||
+    Object.hasOwn(frameVars,probeKey)||window.__ab2ModExecuted)throw Error('Unexpected current-only scope');
+ const sessionOffer={stage:'capture-session',syntheticField:probeKey,explicit:true,
+  sha256:ordinaryOnly.sha256,onlyCurrent:true,fullClone:false};
+ all.checked=false;all.dispatchEvent(new Event('change'));
  stage('large-inventory');
  const fixtureDB=await new Promise((resolve,reject)=>{
   const q=indexedDB.open(idb.dbName);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
@@ -353,6 +386,6 @@ module.exports=async function modSlots(sourceSha){
  if(rows.length!==5000||rows.some(v=>v.nativeBodyVerified||v.text)||!large.backends.find(v=>v.backend==='idb')?.keysChecked)
   throw Error('Incomplete inventory '+rows.length);
  await new Promise(resolve=>setTimeout(resolve,0)); // let the final measured task finish
- return {status:'passed',timing:finishTiming(),externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
+ return {status:'passed',timing:finishTiming(),sessionOffer,externalEvidence,mixedEvidence,preservedIds:verified.idbOriginals.ids,loadedSha,inventory:{positions:rows.length,elapsedMs:elapsed},implicit:saved.status,reexport:recheck.entryCount,ordinaryHistory:captured.summary.historyCount,legacySha:legacyCopy.receipt.sha256,oneSided:partial.missing,restored,preservedOnly,ownSha,independent:!!sourceSha,expressionCalls:window.__ab2ModExecuted,paths,bytes:bytes.length,sha256:archive.sha256,nativeUnchanged:true};
  }finally{observer?.disconnect();}
 };

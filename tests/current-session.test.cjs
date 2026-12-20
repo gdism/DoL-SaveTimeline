@@ -8,3 +8,37 @@ test('resealing ZIP CRC and entry hashes cannot bypass current descriptor or nat
 test('selected v11 current requires complete protected preparation and cannot fall back to normal when absent',async()=>{const e=setup(),r=await run(e,async function(){await build();const a=await inspector.inspect(built.value.bytes,B),n=a.value.saves[0],pick={archiveSha256:a.value.sha256,entryId:n.entryId,nativeSha256:n.sha256};let normalCalls=0,sessionCalls=0;const inspect=async()=>a,normal=async()=>{normalCalls++;return ok({});},complete=async wire=>{sessionCalls++;return ok({targetSha256:a.value.currentSession.sessionSha256,wire});},yes=await createFullArchiveNativeRestore(host,()=>false,inspect,normal,complete).prepare(built.value.bytes,pick,B),missing=await createFullArchiveNativeRestore(host,()=>false,inspect,normal).prepare(built.value.bytes,pick,B);return {yes,missing,normalCalls,sessionCalls};});assert.equal(r.yes.ok,true,JSON.stringify(r));assert.equal(r.yes.value.currentSessionIncluded,true);assert.equal(r.missing.code,'CURRENT_SESSION_UNAVAILABLE');assert.equal(r.normalCalls,0);assert.equal(r.sessionCalls,1);});
 
 test('audited ClothesItem prototype is retained in complete history while every native public field still binds',async()=>{const e=setup();e.run('host.ClothesItem='+fs.readFileSync('tests/private/clothes-item-actual.js','utf8')+';');const r=await run(e,async function(){host.State.history[0].variables.item=new host.ClothesItem({slot:'upper',name:'shirt',index:4});await build();if(!built.ok)return {built};const read=await inspector.inspect(built.value.bytes,B),decoded=sessions.decode(read.value.currentSession.wire),n=createNativeSaveCodec(host).decode(normal.value.text,host.Config.saves.id,host.Story.domId);const v=dataTools.parse(selected.wire),f=dataTools.parse(v.native.frames[0]);f.moment.variables.item[1].properties.integrity=1;v.native.frames[0]=dataTools.stringify(f);let refused;try{await current.verify({...selected,wire:dataTools.stringify(v)},normal.value.text);}catch(e){refused=e.code;}return {built,read,prototype:decoded.value.nativeState.history[0].variables.item instanceof host.ClothesItem,normalPlain:!Array.isArray(n.value.nativeEnvelope.state.history[0].variables.item),refused};});assert.equal(r.built.ok,true,JSON.stringify(r));assert.equal(r.read.ok,true);assert.equal(r.prototype,true);assert.equal(r.normalPlain,true);assert.equal(r.refused,'CURRENT_SESSION_INVALID');});
+
+test('real unknown frame prototype survives as a scoped failure through collection and clone UI; only ordinary capture projects it',async()=>{
+ const e=setup();
+ for(const f of ['current','all-native','content-collection','content-catalog','clone-export','clone-full-export-ui'])
+  e.run(fs.readFileSync('src/backup/'+f+'.js','utf8'));
+ const r=await run(e,async function(){
+  class UnknownNpc { constructor(){this.label='owned';} }
+  host.State.history[0].variables.NPCName=[new UnknownNpc()];
+  const api={captureSessionSnapshot:()=>sessions.capture()};
+  const all=createAllNativeCollector(host,api),content=createExportContentCollector(host,api);
+  api.collectAllNativeSaves=all.collect;api.collectExportContent=content.collect;
+  // Isolate unrelated budget, storage and module discovery. Use real failure propagation thereafter.
+  prepareCloneContentPlan=async(_,__,q)=>({selection:{requestId:q.requestId,
+    native:{includeCurrent:true,includeCurrentSession:true},mods:null,logModules:[],historicalSettings:false,missingPolicy:'stop'}});
+  api.prepareCloneContentExport=createCloneContentExport(host,api,()=>false).prepare;
+  const flow=createCloneFullExportFlow(host,api);
+  await flow.prepare({budgets:{attachmentBudgets:{},liveTimelineBudgets:{},runtimeLogBudget:{}},loadedArchiveBudget:{}});
+  const failed=flow.inspect(),normal=createCurrentCapture(host,createNativeSaveCodec(host),true);
+  const current=normal.capture({historyDepth:'all'});
+  host.State.variables.ironmanmode=true;
+  const blocked=normal.capture({historyDepth:'all'});
+  return {failed,offer:sessionExportFailed(failed.result),detail:formatCloneExportFailureDetail(failed.result),
+   ordinary:current.ok?current.warnings:current,blocked};
+ });
+ assert.equal(r.offer,true,JSON.stringify(r.failed));
+ assert.equal(r.failed.canDownload,false);
+ assert.equal(r.failed.result.details.partialFallbackUsed,false);
+ assert.equal(r.failed.result.details.cloneExportStage,'collect-confirmed-content');
+ assert.equal(r.failed.result.details.cause.frameIndex,0);
+ assert.equal(r.failed.result.details.cause.path,'$.moment.variables.NPCName[0]');
+ assert.match(r.detail,/capture-session/);assert.match(r.detail,/NPCName\[0\]/);
+ assert.ok(Array.isArray(r.ordinary)&&r.ordinary.some(w=>w.code==='NATIVE_CLASS_PROJECTED'),JSON.stringify(r.ordinary));
+ assert.equal(r.blocked.code,'CAPTURE_RESTRICTED');
+});

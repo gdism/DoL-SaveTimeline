@@ -66,7 +66,29 @@ function savedOnlyReason(result) {
     if (result.code === 'REWIND_DATA_UNAVAILABLE' || result.details?.rewindProbeFailed === true) return 'rewind';
     return null;
 }
-function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
+function formatCloneExportFailureDetail(r) {
+    const cause = r?.details?.cause;
+    const stage = cause?.phase || r?.details?.cloneExportStage || r?.phase;
+    const rawPath = r?.details?.path || cause?.path;
+    const cleanPath = typeof rawPath === 'string' && rawPath.trim()
+        ? rawPath.replace(/[\x00-\x1f\x7f]/g, '?').slice(0, 256) : '';
+    const ref = cause?.slotRef || r?.details?.slotRef;
+    const slotText = ref && typeof ref.backend === 'string' && typeof ref.id === 'string'
+        ? ref.backend + '/' + ref.id : '';
+    const frame = Number.isSafeInteger(cause?.frameIndex) ? cause.frameIndex
+        : Number.isSafeInteger(r?.details?.frameIndex) ? r.details.frameIndex : null;
+    const parts = [];
+    if (typeof stage === 'string' && stage) parts.push('阶段：' + stage);
+    if (slotText) parts.push('槽位：' + slotText);
+    if (frame !== null) parts.push('第 ' + frame + ' 帧');
+    if (cleanPath) parts.push('位置：' + cleanPath);
+    return parts.length ? '（' + parts.join('；') + '）' : '';
+}
+function sessionExportFailed(result){
+    return result?.ok===false&&result.details?.cause?.phase==='capture-session'&&
+        !['CAPTURE_RESTRICTED','CANCELLED','SOURCE_CHANGED','MODULE_DISPOSED'].includes(result.code);
+}
+function installCloneFullExportUI(host, api, parent, prepareSavedOnly, prepareCurrentOnly) {
     const doc = host.document;
     if (!doc?.createElement || !parent) return { dispose() {} };
     const cleanup = [], flow = createCloneFullExportFlow(host, api);
@@ -86,6 +108,10 @@ function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
         const result = flow.inspect().result, reason = savedOnlyReason(result);
         if (!savedOnly.hidden && !disposed && reason) prepareSavedOnly(reason, result.code);
     });
+    const currentOnly=button('另行准备当前普通 .save ZIP（不含完整会话和其他内容）',panel,'current-only',()=>{
+        if(!disposed&&!currentOnly.hidden&&!flow.inspect().active&&sessionExportFailed(flow.inspect().result))
+            prepareCurrentOnly();
+    });
     function open(begin) { if (disposed) return; panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); if (!parameters) parameters = createCloneImportParameterForm(host, budgetParent, true); render(); if (begin) start(); }
     function start() { if (disposed || flow.inspect().active) return; const c = parameters?.read(); if (!c?.ok) { localError = c?.details?.reason || '请先填写本次处理预算'; render(); return; } localError = null; void flow.prepare(c.value.configuration); }
     function render() {
@@ -94,6 +120,7 @@ function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
         const moduleScope=s.prepared?.rewindPresence?.state==='verified-absent'?' 回溯模块当前未加载；已核验的相关持久数据为空，本包包含备份模块内容。':'';
         prepare.disabled = s.active; download.disabled = !s.canDownload; parameters?.setDisabled(s.active);
         const reason = savedOnlyReason(r);
+        currentOnly.hidden=!prepareCurrentOnly||!!localError||s.active||!!reason||!sessionExportFailed(r);
         savedOnly.hidden = !prepareSavedOnly || !!localError || s.active || !reason;
         if (!savedOnly.hidden && reason === 'rewind') message.textContent =
             '全量导出未完成（' + r.code + '）。' + (r.details?.rewindProbeFailed ? '无法核实回溯库范围。' : '有回溯数据或归属不明的记录，请加载兼容回溯模块再手动重试。') +
@@ -103,7 +130,11 @@ function installCloneFullExportUI(host, api, parent, prepareSavedOnly) {
         else if (s.active) message.textContent = '正在收集并核验完整清单，尚未请求下载。';
         else if (s.phase === 'download-requested') message.textContent = '已向浏览器请求下载，请在下载列表确认文件落盘；模组不能确认磁盘已保存。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
         else if (s.phase === 'ready') message.textContent = (r?.value?.conversionNotice||'') + '完整清单已准备并核验：' + s.prepared.filename + '（' + s.prepared.byteCount + '字节）。请点击下载；完整跨设备克隆验收仍未完成。' + describeClonePhysicalAttachmentCoverage(s.prepared?.physicalAttachmentCoverage)+moduleScope;
+        else if (!currentOnly.hidden) message.textContent='全量导出失败，完整会话无法采集。'+r.code+' '+
+            (r.details?.reason||'')+formatCloneExportFailureDetail(r)+
+            '。未自动缩减。可点击另行采集点击时的当前普通档，不含其他选择，不能用于完整克隆。';
         else if (r && !r.ok) message.textContent = '未完成：' + r.code + (r.details?.reason ? '：' + r.details.reason : '') +
+            formatCloneExportFailureDetail(r) +
             (r.details?.missingItems?.length ? '；缺件：' + r.details.missingItems.map(v => v.name || v.ref || v.kind || v.code).join('；') : '') + '。未自动缩减或重试；请处理原因后手动重试。';
         else if (s.phase === 'cancelled') message.textContent = '已取消准备，未请求下载；持久数据未删除。';
         else message.textContent = '填写本次处理预算后准备全量内容；下载必须由玩家另行点击。';
