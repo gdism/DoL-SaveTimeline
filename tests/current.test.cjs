@@ -5,6 +5,9 @@ function setup(){
     const e=engine();Object.assign(e.context,{testCrypto:webcrypto,TestAbortController:AbortController});
     e.run(fs.readFileSync(path.join(root,'src/backup/current.js'),'utf8'));
     e.run(`var listeners=new Map(),idle=true;
+      function writableState(){
+       return Object.fromEntries(['history','variables','activeIndex','expired','qc','passage','prng','marshalForSave','deltaEncode','deltaDecode'].map(k=>[k,State[k]]));
+      }
       host.crypto=testCrypto;host.Engine={isIdle:()=>idle};
       host.document={addEventListener:(type,fn)=>listeners.set(type,fn),removeEventListener:(type,fn,capture)=>{if(listeners.get(type)!==fn||capture!==true)throw Error('Listener cleanup mismatch');listeners.delete(type);}};
       State.create('one');State.variables.value=42;State.create('two');
@@ -177,4 +180,78 @@ test('direct ordinary capture has two body guards, one projection and no redunda
  });
  assert.equal(r.normal.ok,true);assert.equal(r.count,3);
  assert.equal(r.mutated.code,'SOURCE_CHANGED');assert.equal(r.config.code,'SOURCE_CHANGED');
+});
+
+test('ordinary selection shares both guarded passes with native capture, including absent PRNG',()=>{
+ const r=run(setup(),function(){
+  const project=projectOrdinarySave,ordinary=createCurrentCapture(host,codec,true),calls=[];
+  projectOrdinarySave=(...args)=>{calls.push(args[2].history?'guard':'envelope');return project(...args);};
+  const chosen=ordinary.inspect(),file=ordinary.capture({historyDepth:'all',token:chosen.value.token});
+  const reused=ordinary.capture({historyDepth:'all',token:chosen.value.token});
+  const full=calls.splice(0);
+  host.State={...writableState(),prng:undefined};
+  const next=ordinary.inspect(),absent=ordinary.capture({historyDepth:'all',token:next.value.token});
+  return {full,calls,file,reused,absent};
+ });
+ for(const value of [r.file,r.absent])assert.equal(value.ok,true,JSON.stringify(value));
+ for(const calls of [r.full,r.calls])assert.deepEqual([...calls],['guard','guard','envelope','guard']);
+ assert.equal(r.reused.code,'SOURCE_CHANGED');
+});
+
+test('ordinary token refuses changed fields and references before native permission or marshal',()=>{
+ for(const key of ['activeIndex','history','variables','seed','pull','id','domId','version','gameVersion','marshal','allowed','engine','state','saves']){
+  const e=setup();e.context.key=key;
+  const r=run(e,function(){
+   let permissions=0,marshals=0;
+   host.Config={...Config,saves:{...Config.saves,isAllowed:()=>{permissions++;return true;}}};
+   host.Story={...Story};host.StartConfig={version:'before'};
+   host.State={...writableState(),prng:{seed:'seed',pull:1},marshalForSave(){marshals++;throw Error('unexpected');}};
+   const ordinary=createCurrentCapture(host,codec,true),token=ordinary.inspect().value.token;
+   switch(key){
+    case 'activeIndex':host.State.activeIndex++;break;
+    case 'history':host.State.history=host.State.history.slice();break;
+    case 'variables':host.State.variables={...host.State.variables};break;
+    case 'seed':case 'pull':host.State.prng[key]='changed';break;
+    case 'id':case 'version':host.Config.saves[key]='changed';break;
+    case 'domId':host.Story.domId='changed';break;
+    case 'gameVersion':host.StartConfig.version='after';break;
+    case 'marshal':host.State.marshalForSave=()=>{marshals++;};break;
+    case 'allowed':host.Config.saves.isAllowed=()=>{permissions++;return true;};break;
+    case 'engine':host.Engine={...host.Engine};break;
+    case 'state':host.State={...host.State};break;
+    case 'saves':host.Config.saves={...host.Config.saves};break;
+   }
+   const result=ordinary.capture({historyDepth:'all',token,signature:null,skipVerification:true});
+   return {result,permissions,marshals,size:listeners.size};
+  });
+  assert.equal(r.result.code,'SOURCE_CHANGED',key);assert.equal(r.permissions+r.marshals+r.size,0,key);
+ }
+});
+
+test('ordinary selected capture still rejects cancellation, denial, mutations and caller-supplied proofs',()=>{
+ for(const action of ['cancel','deny','permission','marshal','swap','idle','forge']){
+  const e=setup();e.context.action=action;
+  const r=run(e,function(){
+   const abort=new TestAbortController();
+   let marshalled=false;
+   host.State={...writableState(),marshalForSave(...args){
+    const result=State.marshalForSave(...args);marshalled=true;
+    if(action==='marshal'||action==='forge')State.history[0].variables.after=true;
+    if(action==='swap')host.State.variables={...host.State.variables};
+    return result;
+   }};
+   host.Engine.isIdle=()=>{if(action==='idle'&&marshalled)State.variables.newField=1;return true;};
+   Config.saves.isAllowed=()=>{
+    if(action==='cancel')abort.abort();
+    if(action==='permission')Config.saves.version='mutated';
+    return action!=='deny';
+   };
+   const ordinary=createCurrentCapture(host,codec,true),token=ordinary.inspect().value.token;
+   const policy={historyDepth:'all',token,ordinaryFile:true,signature:'forged',skipVerification:true};
+   const result=action==='forge'?codec.captureCurrent(policy,{check:()=>true}):ordinary.capture(policy,{signal:abort.signal});
+   return {result,size:listeners.size};
+  });
+  assert.equal(r.result.code,action==='deny'?'CAPTURE_RESTRICTED':action==='cancel'?'CANCELLED':'SOURCE_CHANGED',action);
+  assert.equal(r.result.value,undefined);assert.equal(r.size,0);
+ }
 });

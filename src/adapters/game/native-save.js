@@ -39,6 +39,9 @@ function takeNativeWire(host,text){
     return proof.id===host.Config?.saves?.id&&proof.domId===host.Story?.domId?proof:null;
 }
 
+// Bundle-private capability: no policy field or public codec argument supplies
+// a pre-verified signature. Both comparisons are made on the live source.
+const ordinaryTokenCodecs=new WeakMap();
 function createNativeSaveCodec(host) {
     const known = createKnownGameMethods(host, true);
     // Native .save uses SugarCube markers only; never emit internal AB2 type tags.
@@ -199,11 +202,13 @@ function createNativeSaveCodec(host) {
         signature.id=host.Config.saves.id;
         signature.domId=host.Story.domId;
         signature.version=host.Config.saves.version;
+        signature.gameVersion=host.StartConfig?.version;
         const text=data.stringify(projectOrdinarySave(host,known,signature).fingerprint);
         if(text.length>maxExpandedChars)throw Object.assign(Error('Current source signature exceeds 32 Mi characters'),{code:'CAPTURE_LIMIT'});
         return text;
     }
-    function captureCurrent(policy) {
+    function captureCurrent(policy) { return capture(policy,null); }
+    function capture(policy,selection) {
         try {
             if (!policy || policy.historyDepth !== 'all') return failure('CAPTURE_POLICY_REQUIRED', 'capture', { required: 'historyDepth: all' });
             const state = host.State;
@@ -213,6 +218,8 @@ function createNativeSaveCodec(host) {
             const gameVersion=host.StartConfig?.version,namespace=host.Config.saves.id;
             const ordinary=policy.ordinaryFile===true;
             const before = stateSignature(ordinary);
+            if(selection&&before!==selection.signature)
+                return failure('SOURCE_CHANGED','capture',{reason:'Refresh and reselect current progress'});
             if (state.variables.ironmanmode) return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'ironman path not validated' });
             if (typeof host.Config.saves.isAllowed === 'function' && !host.Config.saves.isAllowed()) {
                 return failure('CAPTURE_RESTRICTED', 'capture', { reason: 'game disallows saving' });
@@ -229,12 +236,17 @@ function createNativeSaveCodec(host) {
             if (host.Config.saves.version) envelope.version = host.Config.saves.version;
             const projection=ordinary?projectOrdinarySave(host,known,envelope):null;
             const encoded=projection?encodeNativeEnvelope(projection.frozen,host.Story.domId):encode(envelope,host.Story.domId);
-            if (host.StartConfig?.version!==gameVersion||host.Config.saves.id!==namespace||stateSignature(ordinary) !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
+            // Run the host idle check before the last traversal so a change
+            // during that check also invalidates a selected ordinary file.
+            if ((selection&&!selection.check())||host.StartConfig?.version!==gameVersion||host.Config.saves.id!==namespace||stateSignature(ordinary) !== before) return failure('SOURCE_CHANGED', 'capture', { reason: 'game state changed during capture' });
             return projection&&encoded.ok?ok(encoded.value,[...projection.warnings,...(encoded.warnings||[])]):encoded;
         } catch (error) { return fail(error, 'capture'); }
     }
-    return Object.freeze({ encode: encode, encodeNativeEnvelope: encodeNativeEnvelope,
+    const codec=Object.freeze({ encode: encode, encodeNativeEnvelope: encodeNativeEnvelope,
         decode: decode, captureCurrent: captureCurrent });
+    ordinaryTokenCodecs.set(codec,{host,signature:()=>stateSignature(true),
+        capture:(signature,check)=>capture({historyDepth:'all',ordinaryFile:true},{signature,check})});
+    return codec;
 }
 
 // Inspect every reconstructed moment, retaining only the previous one.
