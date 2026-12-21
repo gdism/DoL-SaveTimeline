@@ -32,7 +32,7 @@ async function main(){
   const ev=x=>c.evaluate(x);
   if(action==='vanilla'){
     for(let i=0;i<240&&!await ev('!!window.SugarCube?.State');i++)await sleep(250);
-    const file=path.join(root,'B3-downloads','AutoBackup.save');
+    const file=path.join(root,'B4-downloads','AutoBackup.save');
     const body=fs.readFileSync(file,'utf8');
     const result=await ev('('+function(text){
         if(modUtils.getModListNameNoAlias().some(x=>/AutoBackup|maplebirch|ModHub|LongerCombat/i.test(x)))throw Error('unexpected third party');

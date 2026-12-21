@@ -28,6 +28,18 @@ function createCurrent(host) {
         if(!saves||!details)throw Error('槽位已变化，请刷新');
         return {saves,details};
     }
+    async function unchanged(dates){
+        if(!dates.size)return;
+        const db=await openExistingSlotDatabase(host,idb.dbName);
+        try{await new Promise((ok,no)=>{
+            const tx=db.transaction('details','readonly');
+            tx.oncomplete=ok;tx.onabort=()=>no(Error('原生槽位已变化，请刷新后重试'));
+            for(const [key,date] of dates){
+                const q=tx.objectStore('details').get(key);
+                q.onsuccess=()=>{if(q.result?.data?.date!==date)tx.abort()};
+            }
+        })}finally{db.close()}
+    }
     function restore(record){
         if(record.text!==undefined){
             const r=Save.deserialize(record.text.trim());
@@ -72,7 +84,7 @@ function createCurrent(host) {
         const text=compress(save);
         return text+compress({[Story.domId]:text.length});
     }
-    return {capture,allowed,slot,restore,exportSave,keys:()=>readBackupSlotKeys(host),
+    return {capture,allowed,slot,unchanged,restore,exportSave,keys:()=>readBackupSlotKeys(host),
         token:()=>[State.turns,State.passage,State.index].join('/'),start:()=>State.passage==='Start'};
 }
 function passiveJSON(text){return (JSON._real_parse||JSON.parse)(text)}

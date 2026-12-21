@@ -29,7 +29,7 @@ def script_path(profile):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", default=str(ROOT / "build"))
+    parser.add_argument("--out", default=str(ROOT / "build" / VERSION))
     args = parser.parse_args()
     out = Path(args.out).resolve()
     if out.exists():
@@ -69,7 +69,7 @@ def main():
             "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
             "sources": sources(profile),
             "scriptSha256": hashlib.sha256(entry.read_bytes()).hexdigest(),
-            "scope": "M0/M1 development program; not a feature-complete release",
+            "scope": "M1 backup; timeline disabled",
         })
     (out / "build-report.json").write_text(
         json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"

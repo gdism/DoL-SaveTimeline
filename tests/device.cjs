@@ -3,7 +3,7 @@ const fs=require('fs'),path=require('path'),{createHash}=require('crypto');
 module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>{
  const sample=(process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})());
  const sha=f=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
- if(sha(sample)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})())||!probe.api||probe.err||probe.launch!==1||probe.stored.length!==28)throw Error('preflight');
+ if(sha(sample)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})())||!probe.api||probe.err||probe.launch!==1||probe.stored.length!==(version==='0.5.0'?27:28))throw Error('preflight');
  const run=async f=>ev('('+f.toString()+')()');
  const setup=await run(()=>{
  const a=AutoBackup2Backup;
@@ -12,7 +12,8 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
  window.durations=[];new PerformanceObserver(l=>durations.push(...l.getEntries().map(x=>x.duration))).observe({type:'longtask'});
  return a.budget
  });
- console.log(setup);await pause(1000);
+ console.log(setup);await pause(7000);
+ await ev('durations.splice(0);performance.clearResourceTimings();true');await pause(1500);
  const fp=()=>run(async()=>Promise.all([1,2,4].map(async k=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON._real_stringify(await AutoBackup2Backup.game.slot(k)))))].join('-'))));
  const before=await fp();
  async function done(){
@@ -55,7 +56,7 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
   await ev("AutoBackup2Backup.shell.open('backup')");
   await click('#ab2-save-current');await click('#ab2-full-export-prepare');await download('AutoBackup.zip');
  }else{
-  const file=path.join(root,'A3-downloads','AutoBackup.zip');
+  const file=path.join(root,'A'+path.basename(profile).slice(1)+'-downloads','AutoBackup.zip');
   console.log('incoming',sha(file));await input(file);
   const rows=await ev('AutoBackup2Backup.store.list().then(a=>a.map(h=>[h.title,h.backupId]))');
   if(!rows.some(x=>x[1]===c))throw Error('missing C');
@@ -75,11 +76,12 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
   console.log('stable-before-log',JSON.stringify(before)===JSON.stringify(await fp()));await ev("AutoBackup2Backup.shell.open('library')");await pause(500);
   await click('#ab2-loaded-new');
   await click('[data-record] button:nth-of-type(3)');await download('AutoBackup.save');
-  await input(path.join(root,'B3-downloads','AutoBackup.save'));
+  await input(path.join(root,path.basename(profile)+'-downloads','AutoBackup.save'));
   const fresh=await ev("AutoBackup2Backup.store.list().then(a=>a.find(h=>h.title==='AutoBackup.save').backupId)");
   await load(fresh);
   await ev("AutoBackup2Backup.shell.open('other')");await click('#ab2-export-log');await download('AutoBackup.jsonl')
  }
+ console.log('external',await run(()=>performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)&&new URL(x.name).origin!==location.origin).map(x=>[x.initiatorType,new URL(x.name).hostname])));
  console.log('stable',JSON.stringify(before)===JSON.stringify(await fp()),'max',await ev('Math.max(0,...durations)'));
 };
 

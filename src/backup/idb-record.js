@@ -1,16 +1,8 @@
 // Passive structured record export. No native loading or revival semantics.
 // Field names travel as data. Reconstruction only defines checked own data properties.
-function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
+function encodeIDBRecordGraph(value,limit=1000000){
     const ids=new WeakMap(),nodes=[];
-    let remaining=limit,rowIndex;
-    // IDB get() returns separate structured clones per record. Keep traversing
-    // after a codec gap so neither safety checks nor the shared budget reset.
-    // Never return a graph containing the temporary placeholder.
-    function unsupported(reason,code){
-        if(!unsupportedRows)throw Error(reason);
-        unsupportedRows.set(rowIndex,code);
-        return null;
-    }
+    let remaining=limit;
     function visit(v,depth){
         if(depth>128||--remaining<0)throw Error('结构副本超过深度或记录预算');
         if(v===null||typeof v==='boolean'||typeof v==='string')return v;
@@ -32,7 +24,7 @@ function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
                 const d=Object.getOwnPropertyDescriptor(v,key);
                 if(!Object.hasOwn(d,'value')||['constructor','prototype','__proto__'].includes(key))
                     throw Error('结构副本存在不安全或访问器字段');
-                if(unsupportedRows&&depth===0)rowIndex=Number(key);
+
                 entries.push([key,child(d.value)]);
             }
         }else if(proto===Date.prototype)slot.push('date',child(Date.prototype.getTime.call(v)));
@@ -41,16 +33,16 @@ function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
         else if(proto===RegExp.prototype)slot.push('regexp',v.source,v.flags,v.lastIndex);
         else if(proto===ArrayBuffer.prototype){
             // v1 cannot distinguish length-tracking views from fixed views on a resizable buffer.
-            if(v.resizable)return unsupported('结构副本 v1 无法保留可变长度缓冲区及其视图','IDB_RESIZABLE_BUFFER');
+            if(v.resizable)throw Error('此缓冲区可变长，仅支持本机备份');
             if(v.byteLength>remaining)throw Error('结构副本二进制预算不足');
             remaining-=v.byteLength;
             slot.push('bytes',Array.from(new Uint8Array(v)));
         }else if(ArrayBuffer.isView(v))slot.push('view',proto.constructor.name,child(v.buffer),v.byteOffset,v.byteLength);
-        else return unsupported('该 IDB 类型尚无可逆的结构副本格式','IDB_TYPE_UNSUPPORTED');
+        else throw Error('此对象仅支持本机备份');
         return ['ref',id];
     }
     const root=visit(value,0);
-    return unsupportedRows?.size?null:[root,nodes];
+    return [root,nodes];
 }
 
 // Allocate passive containers only. Never invoke the SugarCube JSON reviver.

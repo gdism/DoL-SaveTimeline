@@ -35,6 +35,11 @@ function createBackupStore(host){
         return ()=>({header:h.result,body:r.result?.body});
     })}
     async function commit(rows,signal){
+        const write=()=>writeRows(rows,signal);
+        if(!host.navigator?.locks?.request)return write();
+        return host.navigator.locks.request(name,{mode:'exclusive',...(signal?{signal}:{})},write);
+    }
+    async function writeRows(rows,signal){
         const ids=new Set();
         const changes=rows.map(row=>{
             const backupId=row.header?.backupId||crypto.randomUUID();
@@ -44,7 +49,7 @@ function createBackupStore(host){
         });
         signal?.throwIfAborted();
         await transaction(true,(b,p,abort,t)=>{
-            const stop=()=>abort(Error('已取消'));
+            signal?.throwIfAborted();const stop=()=>abort(Error('已取消'));
             signal?.addEventListener('abort',stop,{once:true});
             t.addEventListener('complete',()=>signal?.removeEventListener('abort',stop));
             t.addEventListener('abort',()=>signal?.removeEventListener('abort',stop));

@@ -31,7 +31,7 @@ function installActions(api){
     const note=el(status,'span');note.role='status';
     function say(text){note.textContent=text+' ';status.hidden=false}
     let running,download;
-    const undo=button(status,'撤回',async()=>{await protect.undo();say('已撤回')},'ab2-undo');
+    const undo=button(status,'撤回',async()=>{await protect.undo(running.signal);say('已撤回')},'ab2-undo');
     undo.hidden=true;
     const cancel=el(status,'button','取消');cancel.onclick=()=>{running?.abort();release('cancel')};
     el(status,'button','关闭').onclick=()=>{status.hidden=true};
@@ -76,7 +76,7 @@ function installActions(api){
         if(document.querySelector('#ab2-tab-library.tab-selected'))await refresh(library);
     }
     async function load(h){
-        diagnostics();const ok=await protect.load(h,x=>confirm(x.external?'此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？':'确认加载？将回到进入该页时的进度。'));
+        diagnostics();const ok=await protect.load(h,x=>confirm(x.external?'此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？':'确认加载？将回到进入该页时的进度。'),false,running.signal);
         if(ok){shell.close();say('已加载 · '+h.title)}else say('已取消加载');
     }
     const panels={loaded:s.loadedPanel,implicit:s.implicitHost};
@@ -96,7 +96,7 @@ function installActions(api){
             button(item,'导出 .save',async()=>{
                 log('export','lossy-warning');
                 if(!confirm('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return log('export','cancelled');
-                const {body}=await store.read(h.backupId);
+                const {body,header}=await store.read(h.backupId);running.signal.throwIfAborted();if(header.rev!==h.rev)throw Error('记录已变化，请刷新');
                 prepare(body.bytes||game.exportSave(body),'AutoBackup.save');
             });
             api.manage?.(item,h,()=>refresh(library));
@@ -119,6 +119,7 @@ function installActions(api){
         const data=api.legacySlots();legacyNote.textContent=data.length?data.map(x=>x.header.title).join('、'):'没有旧式存档';
     })};
     async function slots(){
+        emergency.hidden=game.allowed();
         const keys=await game.keys()||[];
         native.replaceChildren();chosen.clear();
         for(const key of keys){
@@ -135,27 +136,31 @@ function installActions(api){
         await store.commit(entries,signal);say('已复制 '+entries.length+' 个槽位');
     },'ab2-copy-slots');
     button(s.backupUI,'备份当前局',()=>saveCurrent('loaded'),'ab2-save-current');
-    async function pack(signal,all=true){
-        const token=game.token(),batch=revision,rows=[],meta={},extras=[];
-        const include=k=>all||api.selection?.has(k);
+    async function pack(signal,all=true,onlySaved=false){
+        const token=game.token(),batch=revision,rows=[],meta={},extras=[],dates=new Map();
+        const include=k=>onlySaved?[2,3,8].includes(k):all||api.selection?.has(k);
         if(include(1)&&game.allowed()){
             const body=game.capture();rows.push({header:{title:'当前局 · '+SugarCube.State.passage},read:()=>body});
         }else if(include(1)){meta.skipped=true;log('capture','skipped')}
-        if(include(2))for(const key of all?await game.keys()||[]:chosen)rows.push({header:{title:'原生槽 '+key},read:()=>game.slot(key)});
+        if(include(2))for(const key of all?await game.keys()||[]:chosen)rows.push({header:{title:'原生槽 '+key},read:async()=>{const body=await game.slot(key);dates.set(key,body.details.data.date);return body}});
         for(const h of await store.list())if(include(h.library==='implicit'?3:8))rows.push({header:h,read:async()=>{
             const x=await store.read(h.backupId);if(x.header.rev!==h.rev)throw Error('记录有变动，请重选');return x.body
         }});
-        await api.enrich?.({include,meta,rows,extras,signal,all});
+        await api.enrich?.({include,meta,rows,extras,signal,all:all&&!onlySaved});
         const result=await archive().pack(rows,meta,extras,{signal,progress:say,check:()=>{if(batch!==revision||token!==game.token())throw Error('选择或进度已变化，请重选')}});
+        await game.unchanged(dates);signal.throwIfAborted();
+        if(batch!==revision||game.token()!==token)throw Error('进度或选择已变化，请重新准备');
         prepare(result.bytes,'AutoBackup.zip');
         note.append(' 共 '+rows.length+' 条存档、'+extras.length+' 个模组文件。');if(meta.skipped)note.append(' 当前页面不允许保存，仅包含已有存档。');
     }
     button(s.fullExport,'准备换机完整备份包',pack,'ab2-full-export-prepare');
+    const emergency=button(s.fullExport,'仅备份已有槽位与库（不采集当前局）',signal=>pack(signal,true,true),'ab2-full-export-saved-only');
+    emergency.hidden=true;
     const input=el(s.cloneImport,'input','','ab2-import-file');input.type='file';input.accept='.zip,.save';
     const single=el(s.nativeRestore,'input','','ab2-native-restore-file');single.type='file';single.accept='.save';
     button(s.cloneContinuation,'撤回最近一次恢复',async()=>{
         if(!protect.last)throw Error('本页没有待撤回的恢复，可在自动备份库查找保护档');
-        await protect.undo();say('已撤回')
+        await protect.undo(running.signal);say('已撤回')
     },'ab2-clone-undo-apply');
     const results=el(s.cloneImport,'div');
     input.onchange=single.onchange=event=>{
