@@ -9,7 +9,7 @@ function createAudit(host,enabled){
         if(!enabled())return;
         const timestamp=new Date().toISOString();
         const row={id:crypto.randomUUID(),scope:'backup|M1',createdAt:timestamp,
-            data:{timestamp,module:'backup',stage:tag(stage),code:tag(code),operationId,source:'local',path:tag(stage),message:tag(code)}};
+            data:{timestamp,module:'backup',stage:tag(stage),code:tag(code),operationId,source:code==='external-confirmed'?'external':'local',path:tag(stage),message:tag(stage)+' / '+tag(code)}};
         const size=enc.encode(wireJSON(row)).length;
         if(queue.length>=1000||bytes+size>8388608){gap++;return}
         bytes+=size;queue.push({size,row});schedule()
@@ -56,7 +56,10 @@ function createCloud(log){
         active=new AbortController();const signal=active.signal;
         try{
             log('cloud',method);
-            const result=await providers.get(name)[method](data,signal);
+            const result=await Promise.race([
+                providers.get(name)[method](data,signal),
+                new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+            ]);
             signal.throwIfAborted();log('cloud','success');return result;
         }catch(e){log('cloud',signal.aborted?'cancel':'failed');throw e}
         finally{active=null}

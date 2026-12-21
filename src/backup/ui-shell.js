@@ -21,7 +21,7 @@ function installAutoBackupShell(host, api, hooks) {
         'ab2-full-export-prepare': ['准备完整备份包', '固定打包全部 9 类数据（当前进度、全部存档位、自动备份、独立库、回溯、模组与配置），适合换机。不会改原生槽位。'],
         'ab2-full-export-download': ['下载完整备份包', '把已准备好的换机完整备份包下载到本地磁盘。'],
         'ab2-full-export-cancel': ['取消准备', '中止当前换机包打包流程，不会删除已有存档。'],
-        'ab2-full-export-saved-only': ['准备仅含已有存档的应急包', '当前页面受限或回溯数据不可用时，单独导出已有存档位和自动备份，不含当前进度与配置。'],
+        'ab2-full-export-saved-only': ['准备仅含已有存档的应急包', '禁存页自动跳过当前进度，保留已有槽位与独立库。'],
         'ab2-backup-all': ['全选可用项', '一键勾选或取消下方清单里所有当前可读取的项目。'],
         'ab2-backup-refresh': ['刷新来源', '重新检查当前进度、游戏存档位、自动备份和模组清单；不会创建或改动存档。'],
         'ab2-backup-all-native': ['一键备份全部正常存档', '直接打包当前进度、全部游戏存档位和自动备份正文；不含模组、配置和回溯链。'],
@@ -219,7 +219,7 @@ function installAutoBackupShell(host, api, hooks) {
     function buildBackupPage(page) {
         const top = makeSection(page, '换机完整备份包 · 固定打包全部 9 类数据（一键换机首选）');
         slots.fullExport = el('div', undefined, top.box);
-        makeBudgetHint(top.box, '换机包处理额度已统一收进「其他」页管理，默认值可直接安全使用。', 'ab2-other-budget-full-export');
+        makeBudgetHint(top.box, '默认 128 MiB。大型整合包可在「其他」页另存并激活更大额度。', 'ab2-other-budget-full-export');
 
         const bottom = makeSection(page, '自选打包清单 · 勾什么打什么');
         slots.backupUI = el('div', undefined, bottom.box);
@@ -237,7 +237,7 @@ function installAutoBackupShell(host, api, hooks) {
         const s2 = makeSection(page, '二、导入单个 .save 存档（不修改游戏原生槽位）');
         slots.nativeRestore = el('div', undefined, s2.box);
 
-        const s3 = makeSection(page, '三、导入进度核对与撤回');
+        const s3 = makeSection(page, '三、恢复与撤回');
         slots.cloneContinuation = el('div', undefined, s3.box);
         makeBudgetHint(s3.box, '继续导入的执行预算与分项组件预算已收进「其他」页管理。', 'ab2-other-budget-continuation');
     }

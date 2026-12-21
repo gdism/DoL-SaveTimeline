@@ -2,6 +2,13 @@
 function installActions(api){
     const {shell,game,store,hooks}=api,s=shell.slots;
     const log=(...args)=>api.audit?.(...args);
+    const diagnostics=()=>{
+        if(window.modUtils?.getModListNameNoAlias?.().includes('LongerCombat')){
+            if(typeof window.TimeHandle==='undefined')log('longercombat','timehandle-unavailable');
+            if(typeof window.iMod==='undefined')log('longercombat','imod-unavailable');
+        }
+    };
+    hooks.isBusy=()=>!!running;
     const protect=api.protect=createProtection(game,store,log);
     const budget=api.budget={maxEntries:4096,maxEntryBytes:134217728,maxArchiveBytes:134217728,maxMs:120000};
     const archive=()=>createArchive(window,budget);
@@ -11,7 +18,8 @@ function installActions(api){
     }
     function button(parent,label,fn,id){
         const b=el(parent,'button',label,id);b.type='button';
-        b.onclick=()=>run(id||'action',fn);return b;
+        const stages={'加载':'load','预览':'preview','导出 .save':'export','删除':'delete','覆盖':'replace','重命名 / 备注':'rename','☆ 固定':'pin','★ 取消固定':'unpin','迁入勾选项':'migrate','导出所选 ZIP':'selected','激活':'activate','另存为 / 修改':'profile'};
+        b.onclick=()=>run(id||stages[label]||'action',fn);return b;
     }
     function check(parent,label,selected=true){
         const l=el(parent,'label'),c=el(l,'input');c.type='checkbox';c.checked=selected;
@@ -29,7 +37,7 @@ function installActions(api){
     el(status,'button','关闭').onclick=()=>{status.hidden=true};
     function release(reason){
         if(!download)return;
-        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download',reason);
+        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download','released-'+reason);
     }
     function prepare(bytes,name){
         release('replace');
@@ -45,7 +53,7 @@ function installActions(api){
         say('已准备就绪 · '+name);
     }
     async function run(stage,fn){
-        if(running){log('operation','busy');return}
+        if(running){log('operation','busy');say('请等待当前操作完成或先取消');return}
         release('selection');const start=performance.now();running=new AbortController();api.operationId=crypto.randomUUID();
         cancel.hidden=false;say('正在处理…');log(stage,'start');
         try{
@@ -54,17 +62,21 @@ function installActions(api){
             note.append(' '+Math.round(performance.now()-start)+' ms ');log(stage,'done');
         }catch(e){
             log(stage,e.name==='AbortError'?'cancelled':'failed');
-            say(e.name==='AbortError'?'已取消':e.message||'处理失败，请重试');
+            const msg=/budget|limit exceeded/i.test(e.message)?'本次处理超过额度，请在「其他」页调高预算或减少选择。已有存档不受影响。':e.message;
+            say(e.name==='AbortError'?'已取消':msg||'处理失败，请重试');
         }finally{running=null;cancel.hidden=true;undo.hidden=!protect.last}
     }
     function row(body,title,library='loaded'){
         return {body,header:{title,library,day:body.saves?.data.delta?.[0]?.variables?.days}}
     }
     async function saveCurrent(library){
-        await store.commit([row(game.capture(),SugarCube.State.passage,library)]);await refresh(library);
+        const token=game.token(),snapshot=game.capture();
+        if(game.token()!==token)throw Error('进度已变化，请重新保存');
+        await store.commit([row(snapshot,SugarCube.State.passage,library)],running.signal);
+        if(document.querySelector('#ab2-tab-library.tab-selected'))await refresh(library);
     }
     async function load(h){
-        const ok=await protect.load(h,x=>confirm(x.external?'此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？':'确认加载？将回到进入该页时的进度。'));
+        diagnostics();const ok=await protect.load(h,x=>confirm(x.external?'此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？':'确认加载？将回到进入该页时的进度。'));
         if(ok){shell.close();say('已加载 · '+h.title)}else say('已取消加载');
     }
     const panels={loaded:s.loadedPanel,implicit:s.implicitHost};
@@ -83,7 +95,7 @@ function installActions(api){
             button(item,'预览',async()=>preview((await store.read(h.backupId)).body));
             button(item,'导出 .save',async()=>{
                 log('export','lossy-warning');
-                if(!confirm('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return;
+                if(!confirm('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return log('export','cancelled');
                 const {body}=await store.read(h.backupId);
                 prepare(body.bytes||game.exportSave(body),'AutoBackup.save');
             });
@@ -93,17 +105,25 @@ function installActions(api){
     }
     function preview(body){
         const f=body.saves?.data,head=f?.history?.[f.index]||f?.delta?.[0],v=head?.variables;
-        log('preview','partial');
+        log('preview',body.markers?'native-markers':'partial');
         say((body.summary||body.details?.data.title||head?.title||'存档')+' · 首帧天数 '+(v?.days??'未知')+' · 金钱 '+(v?.money??'未知')+' · 可能包含原生还原标记，其他字段加载后由游戏解析');
     }
     const native=el(s.backupUI,'div','','ab2-native-list');
     const chosen=new Set();
+    let revision=0;
+    api.selectionChanged=()=>{revision++;release('selection')};
+    button(s.backupUI,'刷新槽位',slots,'ab2-native-refresh');
+    const legacy=el(s.backupUI,'details');el(legacy,'summary','旧式原生槽位（展开读取）');
+    const legacyNote=el(legacy,'p');
+    legacy.ontoggle=()=>{if(legacy.open)run('legacy-preview',async()=>{
+        const data=api.legacySlots();legacyNote.textContent=data.length?data.map(x=>x.header.title).join('、'):'没有旧式存档';
+    })};
     async function slots(){
         const keys=await game.keys()||[];
         native.replaceChildren();chosen.clear();
         for(const key of keys){
             const c=check(native,'原生槽 '+key);chosen.add(key);
-            c.onchange=()=>{release('selection');if(c.checked)chosen.add(key);else chosen.delete(key)};
+            c.onchange=()=>{api.selectionChanged();if(c.checked)chosen.add(key);else chosen.delete(key)};
         }
     }
     hooks.activateLoadedSlots=()=>refresh().catch(()=>say('读取列表失败'));
@@ -116,7 +136,7 @@ function installActions(api){
     },'ab2-copy-slots');
     button(s.backupUI,'备份当前局',()=>saveCurrent('loaded'),'ab2-save-current');
     async function pack(signal,all=true){
-        const token=game.token(),rows=[],meta={},extras=[];
+        const token=game.token(),batch=revision,rows=[],meta={},extras=[];
         const include=k=>all||api.selection?.has(k);
         if(include(1)&&game.allowed()){
             const body=game.capture();rows.push({header:{title:'当前局 · '+SugarCube.State.passage},read:()=>body});
@@ -126,21 +146,34 @@ function installActions(api){
             const x=await store.read(h.backupId);if(x.header.rev!==h.rev)throw Error('记录有变动，请重选');return x.body
         }});
         await api.enrich?.({include,meta,rows,extras,signal,all});
-        const result=await archive().pack(rows,meta,extras,{signal,progress:say,check:()=>{if(token!==game.token())throw Error('进度已变化，请重选')}});
+        const result=await archive().pack(rows,meta,extras,{signal,progress:say,check:()=>{if(batch!==revision||token!==game.token())throw Error('选择或进度已变化，请重选')}});
         prepare(result.bytes,'AutoBackup.zip');
-        if(meta.skipped)note.append(' 当前页面不允许保存，仅包含已有存档。');
+        note.append(' 共 '+rows.length+' 条存档、'+extras.length+' 个模组文件。');if(meta.skipped)note.append(' 当前页面不允许保存，仅包含已有存档。');
     }
     button(s.fullExport,'准备换机完整备份包',pack,'ab2-full-export-prepare');
     const input=el(s.cloneImport,'input','','ab2-import-file');input.type='file';input.accept='.zip,.save';
+    const single=el(s.nativeRestore,'input','','ab2-native-restore-file');single.type='file';single.accept='.save';
+    button(s.cloneContinuation,'撤回最近一次恢复',async()=>{
+        if(!protect.last)throw Error('本页没有待撤回的恢复，可在自动备份库查找保护档');
+        await protect.undo();say('已撤回')
+    },'ab2-clone-undo-apply');
     const results=el(s.cloneImport,'div');
-    input.onchange=()=>{release('selection');results.replaceChildren();run('inspect',async signal=>{
-        const file=input.files[0];if(!file)return;
+    input.onchange=single.onchange=event=>{
+        const element=event.currentTarget,file=element.files[0];element.value='';
+        if(running){log('inspect','busy');say('请先取消当前操作再换文件');return}
+        release('selection');element.parentNode.appendChild(results);results.replaceChildren();run('inspect',async signal=>{
+        if(!file)return;
         if(file.size>budget.maxArchiveBytes)throw Error('文件超过限制，请在其他页调整');
         const bytes=new Uint8Array(await file.arrayBuffer());
         const data=/\.save$/i.test(file.name)?{items:[{header:{title:file.name,external:true,sha256:await createByteTools(window).sha256(bytes)},read:()=>archive().saveFile(bytes)}],problems:[],mods:[]}:await archive().inspect(bytes,{signal});
         if(!data.meta&&/\.save$/i.test(file.name))await data.items[0].read();
         signal.throwIfAborted();
         const selected=new Set(data.items);
+        const inherit=data.meta?.full?check(results,'完整导入时继承设置与首载答复',true):null;
+        if(data.meta?.settings)try{api.validateSettings(data.meta.settings)}catch{
+            if(inherit){inherit.disabled=true;inherit.checked=false}
+            el(results,'p','设置不兼容，仍可导入存档');log('settings','rejected')
+        }
         for(const item of data.items){
             const p=el(results,'div'),c=check(p,item.header.title);
             c.onchange=()=>c.checked?selected.add(item):selected.delete(item);
@@ -157,12 +190,16 @@ function installActions(api){
                 rows.push({header,body:await item.read()});
             }
             await store.commit(rows,signal);
-            if(selected.size===data.items.length&&data.meta?.full)await api.inherit?.(data.meta);
+            if(selected.size===data.items.length&&inherit?.checked&&data.meta?.full)await api.inherit?.(data.meta);
             say('已导入 '+rows.length+' 条，跳过 '+(data.problems.length+selected.size-rows.length)+' 条');
         },'ab2-import-commit');
         say('验包完成 · '+data.items.length+' 条可选');
     })};
     Object.assign(api,{refresh,run,el,check,button,prepare,say,log,pack,archive,release});
-    if(typeof setupTransfer==='function')setupTransfer(api);
+    setupTransfer(api);
+    diagnostics();
+    window.addEventListener('error',()=>log('host','uncaught-error'));
+    window.addEventListener('unhandledrejection',()=>log('host','rejected'));
+    window.addEventListener('pagehide',()=>release('exit'));
 }
 

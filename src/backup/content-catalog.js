@@ -41,7 +41,7 @@ function setupTransfer(api){
     const all=check(advanced,'全选'),grid=el(advanced,'div');grid.className='settingsGrid';
     function sync(){
         all.checked=selection.size===titles.length;all.indeterminate=selection.size>0&&!all.checked;
-        api.release('selection');
+        api.selectionChanged();
     }
     const inputs=titles.map((t,i)=>{
         const c=check(grid,t,selection.has(i));
@@ -75,20 +75,22 @@ function setupTransfer(api){
         if(result.more)button(area,'下一页',()=>page(source,result.after));
     }
     for(const source of ['idb','localStorage'])button(demo,'读取 '+source,()=>page(source,0));
+    api.legacySlots=()=>{
+        const rows=[];
+        const raw=localStorage.getItem(gameId+'.saves');
+        if(!raw)return rows;
+        let x;
+        try{x=passiveJSON(raw)}catch{x=passiveJSON(LZString.decompressFromUTF16(raw))}
+        for(const [i,f] of [x.autosave,...x.slots].entries())if(f){
+            const text=LZString.compressToBase64(wireJSON(f));
+            rows.push({header:{title:'旧式槽 '+i},read:()=>({text:text+LZString.compressToBase64(wireJSON({[gameId]:text.length}))})});
+        }
+        return rows
+    };
     api.enrich=async({include,meta,rows,extras,signal,all})=>{
         meta.full=all;meta.categories=titles.filter((_,i)=>include(i));
         if(include(0))meta.environment={game:window.StartConfig?.version,engine:String(SugarCube.version)};
-        if(include(2)){
-            const raw=localStorage.getItem(gameId+'.saves');
-            if(raw){
-                let x;
-                try{x=passiveJSON(raw)}catch{x=passiveJSON(LZString.decompressFromUTF16(raw))}
-                for(const [i,f] of [x.autosave,...x.slots].entries())if(f){
-                    const text=LZString.compressToBase64(wireJSON(f));
-                    rows.push({header:{title:'旧式槽 '+i},read:()=>({text:text+LZString.compressToBase64(wireJSON({[gameId]:text.length}))})});
-                }
-            }
-        }
+        if(include(2))rows.push(...api.legacySlots());
         if(include(4))meta.mods=await collectPackages(window,extras,log,signal);
         if(include(5))meta.timeline=null;
         if(include(6)){meta.first=(await read())?.firstExport?.answer||null;meta.settings=api.settings?.()}

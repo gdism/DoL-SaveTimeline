@@ -55,6 +55,7 @@ function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
 
 // Allocate passive containers only. Never invoke the SugarCube JSON reviver.
 function reconstructOwnIDBGraph([root,nodes]){
+    if(!Array.isArray(nodes)||nodes.length>16000000)throw Error('无效图目录');
     const objects=new Array(nodes.length);
     const views=[DataView,Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,
         Int32Array,Uint32Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array];
@@ -64,8 +65,8 @@ function reconstructOwnIDBGraph([root,nodes]){
         const [kind,arg]=token;
         if(kind==='ref'&&Number.isInteger(arg)&&Object.hasOwn(objects,arg))return objects[arg];
         if(kind==='undefined')return undefined;
-        if(kind==='bigint')return BigInt(arg);
-        if(kind==='number')return Number(arg);
+        if(kind==='bigint'&&typeof arg==='string'&&/^-?[0-9]+$/.test(arg))return BigInt(arg);
+        if(kind==='number'&&['NaN','Infinity','-Infinity','-0'].includes(arg))return Number(arg);
         throw Error('结构副本引用或数值无效');
     }
     // Allocate containers before filling any field, including self references.
@@ -77,8 +78,8 @@ function reconstructOwnIDBGraph([root,nodes]){
         case 'map':objects[i]=new Map();break;
         case 'set':objects[i]=new Set();break;
         case 'date':objects[i]=new Date(value(arg));break;
-        case 'regexp':objects[i]=new RegExp(arg,flags);objects[i].lastIndex=last;break;
-        case 'bytes':objects[i]=Uint8Array.from(arg).buffer;break;
+        case 'regexp':if(typeof arg!=='string'||typeof flags!=='string'||!Number.isSafeInteger(last))throw Error('正则节点无效');objects[i]=new RegExp(arg,flags);objects[i].lastIndex=last;break;
+        case 'bytes':if(!Array.isArray(arg)||arg.some(v=>!Number.isInteger(v)||v<0||v>255))throw Error('字节节点无效');objects[i]=Uint8Array.from(arg).buffer;break;
         case 'view':break;
         default:throw Error('结构副本节点无效');
         }
@@ -86,7 +87,7 @@ function reconstructOwnIDBGraph([root,nodes]){
     nodes.forEach(([kind,name,ref,offset,length],i)=>{
         if(kind!=='view')return;
         const View=views.find(Type=>Type.name===name),buffer=value(ref);
-        if(!View||!(buffer instanceof ArrayBuffer))throw Error('结构副本无法还原二进制视图');
+        if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||!View||length%(View.BYTES_PER_ELEMENT||1)||!(buffer instanceof ArrayBuffer))throw Error('结构副本无法还原二进制视图');
         objects[i]=new View(buffer,offset,length/(View.BYTES_PER_ELEMENT||1));
     });
     nodes.forEach(([kind,arg,entries],i)=>{

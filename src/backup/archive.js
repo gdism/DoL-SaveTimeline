@@ -46,7 +46,8 @@ function createArchive(host,budget){
         const result=await zip.readPartial(input,budget,options);
         const files=new Map(result.files.map(f=>[f.path,f]));
         const manifest=files.get('manifest.json'),items=[],mods=[],problems=result.problems;
-        const json=manifest?passiveJSON(decode(manifest.bytes)):null;
+        let json;
+        if(manifest)try{json=passiveJSON(decode(manifest.bytes))}catch{problems.push({path:'manifest.json',code:'INVALID_MANIFEST'})}
         if(json?.archiveFormat!==1){
             for(const f of files.values()){
                 if(!/\.save$/i.test(f.path))continue;
@@ -75,7 +76,7 @@ function createArchive(host,budget){
                 const data=await graphStream(f.bytes,true,budget.maxEntryBytes);
                 const body=reconstructOwnIDBGraph(passiveJSON(decode(data)));
                 const state=body?.saves?.data,frames=state?.delta||state?.history;
-                if(!body?.details?.data||!Array.isArray(frames)||!Number.isInteger(state.index)||state.index<0||state.index>=frames.length)throw Error('存档结构不完整');
+                if(!Object.hasOwn(body,'saves')||!Object.hasOwn(body,'details')||!body?.details?.data||!Array.isArray(frames)||!Number.isInteger(state.index)||state.index<0||state.index>=frames.length)throw Error('存档结构不完整');
                 return body;
             }});
         }

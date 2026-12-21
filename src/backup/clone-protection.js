@@ -4,7 +4,7 @@ function createProtection(game,store,log){
     async function load(header,confirmLoad,undo=false){
         if(busy)throw Error('正在恢复存档');
         busy=true;
-        const token=game.token();
+        const token=game.token(),previous=last;
         let changed=false;
         try{
             const {body,header:h}=await store.read(header.backupId);
@@ -15,7 +15,7 @@ function createProtection(game,store,log){
                 log('protect','saved');
                 if(!undo)last=protection;
             }else if(!undo)last=null;
-            if(!undo&&!await confirmLoad(h)){log('load','cancel');return false}
+            if(!undo&&!await confirmLoad(h)){last=previous;log('load','cancel');return false}
             if(game.token()!==token||!game.start()&&!game.allowed())throw Error('游戏已推进或当前禁止加载');
             log('load',h.external?'external-confirmed':'local-confirmed');
             changed=true;

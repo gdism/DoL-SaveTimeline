@@ -42,6 +42,7 @@ function setupManagement(api){
         for(const name of ['medium',...Object.keys(config.profiles)])el(select,'option',name).value=name;
         select.value=config.active;display();activeLabel.textContent='当前生效 · '+config.active+'（重启后保留）';
     }
+    api.validateSettings=validate;
     api.applySettings=apply;select.onchange=display;
     toggle.onchange=()=>apply({...config,logging:toggle.checked});
     try{apply(passiveJSON(localStorage.getItem(key))||config,false)}catch{apply(config,false);log('settings','invalid')}
@@ -59,9 +60,9 @@ function setupManagement(api){
         prepare(rows.map(r=>wireJSON(r)+'\n').join(''),'AutoBackup.jsonl');
     });
     async function remove(rows,refresh){
-        if(!rows.length||!confirm('确认删除 '+rows.length+' 条独立记录？'))return;
-        if(rows.some(h=>h.pin||h.protection)&&!confirm('包含星标或保护记录，删除后无法撤回。仍要删除？'))return;
-        await store.commit(rows.map(header=>({header,expected:header.rev,remove:true})));await refresh();
+        if(!rows.length||!confirm('确认删除 '+rows.length+' 条独立记录？'))return log('delete','cancelled');
+        if(rows.some(h=>h.pin||h.protection)&&!confirm('包含星标或保护记录，删除后无法撤回。仍要删除？'))return log('delete','protected');
+        log('delete','confirmed');await store.commit(rows.map(header=>({header,expected:header.rev,remove:true})));await refresh();
     }
     api.page=(box,list,rows,render,refresh)=>{
         const tools=el(box,'div');box.insertBefore(tools,list);
