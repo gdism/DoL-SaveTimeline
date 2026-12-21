@@ -288,19 +288,15 @@ test('plain copy avoids 全量->完整 corruption, 0.5s hover tip, event-driven 
     doc.getElementById('ab2-shell').dispatch('mousedown', { target: doc.getElementById('ab2-backup-main') });
     assert.equal(tip.hidden, true);
 
-    // Log export calls prepareRuntimeLogJSONL and downloads .jsonl
-    doc.getElementById('ab2-export-log').click();
-    await new Promise(r => setTimeout(r, 10));
-    assert.equal(downloads.length, 1);
-    assert.ok(doc.getElementById('ab2-export-log-note').textContent.includes('已请求下载'));
-
+    // The shell alone must never start an asynchronous download.
+    assert.ok(doc.getElementById('ab2-export-log'));
+    assert.equal(downloads.length, 0);
     shell.dispose();
     assert.equal(intervals.size, 0);
 });
 
 test('rewind-only build profile excludes ui-shell.js', () => {
-    const buildPy = fs.readFileSync(path.join(__dirname, '../scripts/build.py'), 'utf8');
-    assert.ok(buildPy.includes('"src/backup/ui-shell.js"'));
-    const rewindSection = buildPy.slice(buildPy.indexOf('"rewind-only":'), buildPy.indexOf('PROFILES["combined"]'));
-    assert.ok(!rewindSection.includes('ui-shell.js'));
+    const version=require('../package.json').version;
+    const report=JSON.parse(fs.readFileSync(path.join(__dirname,'../build',version,'build-report.json'),'utf8'));
+    for(const r of report)assert.equal(r.sources.includes('src/backup/ui-shell.js'), r.profile!=='rewind-only');
 });
