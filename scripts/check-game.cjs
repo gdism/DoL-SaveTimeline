@@ -1,0 +1,72 @@
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{spawn}=require('node:child_process');
+const {connect,targets}=require('./lib/cdp.cjs');
+const pause=require('node:timers/promises').setTimeout;
+const [side,action='probe',version='0.1.0']=process.argv.slice(2);
+if(!['A','B'].includes(side)||!/^\d+\.\d+\.\d+$/.test(version))throw Error('args');
+const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
+const profile=path.join(root,side),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
+const kind=side==='A'?'backup-only':'combined',name='AutoBackup-'+kind;
+const pkg=path.resolve(__dirname,'../build',version,name+'-'+version+'.mod.zip');
+const url='http://127.0.0.1:4029/'+(()=>{const id=process.env.AB_ORIGIN_ID;if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw Error('Set AB_ORIGIN_ID');return id})()+'/game-source.html';
+const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+async function main(){
+ if(fs.realpathSync.native(profile)!==profile)throw Error('profile');
+ const server=http.createServer((q,r)=>{
+ const file=q.headers.host==='127.0.0.1:4029'&&(q.url===new URL(url).pathname?game:q.headers['sec-fetch-site']==='same-origin'&&q.url==='/ab.zip'&&action==='install'?pkg:null);
+ if(!file||!fs.existsSync(file)){r.writeHead(404);r.end();return}
+ r.writeHead(200,{'Content-Type':file===game?'text/html; charset=utf-8':'application/zip','Cache-Control':'no-store'});
+ fs.createReadStream(file).pipe(r)
+ });
+ await new Promise((ok,no)=>server.once('error',no).listen(4029,'127.0.0.1',ok));
+ let client,child,spawnError;
+ try{
+  const started=Date.now()-50;child=spawn(edge,['--headless=new','--no-first-run','--disable-extensions','--disable-background-networking',
+   '--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+   '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],
+   {windowsHide:true,stdio:'ignore'});
+  child.once('error',()=>{spawnError=true;});
+  const marker=path.join(profile,'DevToolsActivePort');
+  let endpoint,target;
+  for(let i=0;i<200&&!spawnError&&child.exitCode===null;i++){
+   await pause(100);
+   if(!fs.existsSync(marker)||fs.statSync(marker).mtimeMs<started)continue;
+   const port=fs.readFileSync(marker,'utf8').split(/\r?\n/)[0];
+   if(!/^\d+$/.test(port))continue;
+   endpoint='http://127.0.0.1:'+port;
+   const pages=(await targets(endpoint).catch(()=>[])).filter(p=>p.type==='page'&&p.url==='about:blank');
+   if(pages.length===1){target=pages[0];break;}
+  }
+  if(!target)throw Error('target');
+  client=await connect(endpoint,45000,(method,p)=>{
+    if(method==='Page.javascriptDialogOpening'){
+     console.log(p.type,p.message.slice(0,180))
+     client.send('Page.handleJavaScriptDialog',{accept:false}).catch(()=>{})
+    }
+  },target.id);
+  await client.send('Browser.setDownloadBehavior',{behavior:'deny'});
+
+  await client.send('Page.enable');await client.send('Page.navigate',{url});const ev=x=>client.evaluate(x);
+  for(let i=0;i<90;i++){
+    if(await ev('!!window.SugarCube?.State && !!window.modUtils && document.readyState==="complete"').catch(e=>{if(e.code)throw e;return false}))break;
+    await pause(500)
+  }
+  console.log(await ev("({ready:document.readyState,sc:!!window.SugarCube,utils:!!window.modUtils,title:document.title,buttons:[...document.querySelectorAll('button')].slice(0,5).map(b=>b.textContent.slice(0,30))})"))
+  await pause(1200)
+  const probe=await ev("({mods:modUtils.getModListNameNoAlias(),stored:await_placeholder,launch:document.querySelectorAll('#ab2-shell-launch').length,api:!!window.AutoBackup2Backup,err:window.abBootError,db:window.idb?.dbName,slots:window.idb?.saveDetails?.map(x=>x.slot),passage:SugarCube.State.passage})".replace('await_placeholder','null'))
+  probe.stored=await ev('modUtils.getModLoadController().listModIndexDB()')
+  console.log(probe)
+  if(action==='install'){
+    console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');await c.addModIndexDB(j.name,b);return c.listModIndexDB()})()"))
+  }else if(action!=='probe')await require('../tests/device.cjs')({action,side,client,ev,pause,root,probe})
+ }finally{
+  if(client){await client.send('Browser.close').catch(()=>{});client.close()}
+  server.close()
+  for(let i=0;i<100&&child?.exitCode===null;i++)await pause(100)
+  if(child?.exitCode===null)child.kill()
+ }
+}
+main().catch(e=>{console.error(e);process.exitCode=1})
+
+
+
+

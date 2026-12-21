@@ -1,4 +1,4 @@
-// DoL-vanilla standalone UI shell for AutoBackup 2.x (BBBA layout).
+// DoL-vanilla standalone UI shell for AutoBackup (BBBA layout).
 function installAutoBackupShell(host, api, hooks) {
     const doc = host?.document;
     if (!doc?.createElement || !doc.body) return { open() {}, close() {}, afterBackupRender() {}, dispose() {} };
@@ -781,7 +781,7 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     return {
-        open: openShell,
+        slots, open: openShell,
         close: closeShell,
         selectTab,
         selectLibrarySubtab,
