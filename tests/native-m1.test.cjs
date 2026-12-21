@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const [createCurrent,protect]=new Function(['current','clone-protection'].map(f=>fs.readFileSync('src/backup/'+f+'.js','utf8')).join('\n')+';return [createCurrent,createProtection]')();
 test('history only, original hooks and native deserialize',()=>{
- const calls=[],State={passage:'Room',length:101,index:100,variables:{},get active(){throw Error('active')},
+ const calls=[],State={passage:'Room',length:97,history:{length:101},index:96,variables:{},get active(){throw Error('active')},
  marshalForSave:n=>({history:Array.from({length:n},()=>({variables:{}})),index:100}),deltaEncode:x=>x,deltaDecode:x=>x,unmarshalForSave:()=>calls.push('state')};
  const idb={baddies:['prior'],funNuke(){this.baddies.push('path')},ekuNnuf(){calls.push('revive')}};
  const game=createCurrent({idb,SugarCube:{State,Story:{},Config:{saves:{}},Save:{onLoad:{handlers:[()=>calls.push('hook')]},deserialize:()=>undefined},Engine:{show:()=>calls.push('show')}}});

@@ -36,8 +36,11 @@ module.exports=async({ev,client,pause,action,probe,side,root})=>{
  console.log('items',await ev("document.querySelectorAll('[data-record]').length"));
  await click('[data-record] button');
  await pause(800);console.log('game',await stats());
- await ev(ab+".shell.open('backup')");await click('#ab2-save-current');
+ await ev(ab+".shell.open('backup')"); console.log('capture',await ev("(()=>{try{AutoBackup2Backup.game.capture();return 'ok'}catch(e){return e.stack.slice(0,900)}})()"))
+ console.log('loader',await ev("(()=>{const c=modUtils.getModLoader().modIndexDBLoader.constructor;return [c.dbName,c.storeName,c.modDataIndexDBZipPrefix]})()"))
+ await click('#ab2-save-current');
  await click('#ab2-full-export-prepare');
  console.log('maxTask',await ev('Math.max(0,...window.testDurations)'));
 }
+
 

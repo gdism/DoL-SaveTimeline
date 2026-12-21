@@ -309,11 +309,11 @@ function installAutoBackupShell(host, api, hooks) {
         on(feBtn, 'click', () => { hooks?.refreshFirstExport?.(); void refreshFirstExportStatus(); });
 
         const infoSec = makeSection(page, '安装检测与后续版本预留');
-        const conflictText = el('p', '安装冲突检测已启用：若同时加载重复版本或旧版 1.0，页面顶部会自动弹出醒目提示。', infoSec.box);
+        const conflictText = el('p', '安装冲突检测已启用：若同时加载重复版本或早期 Demo 测试版（旧 DolAutoBackup），页面顶部会自动弹出醒目提示。', infoSec.box);
         conflictText.id = 'ab2-other-conflict-status';
         const ul = el('ul', undefined, infoSec.box);
         for (const item of [
-            '旧版 1.0 备份库界面迁移入口（待后续界面接入；底层只读分页与迁移能力已开发）。',
+            '早期 Demo 测试版（旧 DolAutoBackup） 可在恢复与导入页迁入。',
             '手动网盘导出/导入入口（后续版本预留）。'
         ]) el('li', item, ul);
     }

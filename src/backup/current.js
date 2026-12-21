@@ -8,7 +8,7 @@ function createCurrent(host) {
     }
     function capture(){
         if(!allowed())throw Error('当前页面无法保存，请翻页后重试');
-        const data=State.marshalForSave(State.length);
+        const data=State.marshalForSave(State.history.length);
         const vars=data.history[data.index].variables;
         const details={id:Story.domId,idx:State.qc,title:State.passage,date:Date.now(),
             metadata:{saveId:vars.saveId,saveName:vars.saveName}};
