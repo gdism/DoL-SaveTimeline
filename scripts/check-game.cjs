@@ -40,7 +40,7 @@ async function main(){
   client=await connect(endpoint,45000,(method,p)=>{
     if(method==='Page.javascriptDialogOpening'){
      console.log(p.type,p.message.slice(0,180))
-     client.send('Page.handleJavaScriptDialog',{accept:false}).catch(()=>{})
+     client.send('Page.handleJavaScriptDialog',{accept:action==='smoke'&&p.type==='confirm'&&p.message.includes('确认来源可信')}).catch(()=>{})
     }
   },target.id);
   await client.send('Browser.setDownloadBehavior',{behavior:'deny'});
@@ -67,6 +67,7 @@ async function main(){
  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1})
+
 
 
 
