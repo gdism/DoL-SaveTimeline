@@ -4,7 +4,7 @@ const pause=require('node:timers/promises').setTimeout;
 const [side,action='probe',version='0.1.0']=process.argv.slice(2);
 if(!['A','B'].includes(side)||!/^\d+\.\d+\.\d+$/.test(version))throw Error('args');
 const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
-const profile=path.join(root,side+(version.startsWith('0.4.')?'2':'')),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
+const profile=path.join(root,side+(version==='0.4.0'?'2':version==='0.4.1'?'3':'')),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
 const kind=side==='A'?'backup-only':'combined',name='AutoBackup-'+kind;
 const pkg=path.resolve(__dirname,'../build',version,name+'-'+version+'.mod.zip');
 const url='http://127.0.0.1:4029/'+(()=>{const id=process.env.AB_ORIGIN_ID;if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw Error('Set AB_ORIGIN_ID');return id})()+'/game-source.html';
@@ -39,11 +39,11 @@ async function main(){
   if(!target)throw Error('target');
   client=await connect(endpoint,45000,(method,p)=>{
     if(method==='Page.javascriptDialogOpening'){
-     console.log(p.type,p.message.slice(0,180))
+     console.log(p.type,p.message.includes('iMod is not defined')?'iMod is not defined':p.message.slice(0,180))
      client.send('Page.handleJavaScriptDialog',{accept:['smoke','transfer','receive'].includes(action)&&p.type==='confirm'&&/确认来源可信|确认加载|原版 .save/.test(p.message)}).catch(()=>{})
     }
   },target.id);
-  await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(root,side+'-downloads')});
+  await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(root,path.basename(profile)+'-downloads')});
 
   await client.send('Page.enable');await client.send('Page.navigate',{url});const ev=x=>client.evaluate(x);
   for(let i=0;i<90;i++){
@@ -58,7 +58,7 @@ async function main(){
   console.log({...probe,stored:probe.stored.slice(26),mods:probe.mods.slice(-4)},await ev('[typeof window.DoLSave,typeof window.LZString,typeof JSON._real_parse,typeof window.TimeHandle,typeof window.SugarCube.Save.deserialize]'))
   if(action==='install'){
     console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');const list=await c.listModIndexDB();if(list.includes('AutoBackup2-backup-only'))await c.removeModIndexDB('AutoBackup2-backup-only');if(list.includes(j.name))await c.removeModIndexDB(j.name);await c.addModIndexDB(j.name,b);return (await c.listModIndexDB()).slice(26)})()"))
-  }else if(action!=='probe')await require('../tests/device.cjs')({action,side,client,ev,pause,root,probe})
+  }else if(action!=='probe')await require('../tests/device.cjs')({action,side,client,ev,pause,root,probe,profile,version})
  }finally{
   if(client){await client.send('Browser.close').catch(()=>{});client.close()}
   server.close()
@@ -67,6 +67,7 @@ async function main(){
  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1})
+
 
 
 

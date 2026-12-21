@@ -1,46 +1,86 @@
 
-const path=require('node:path'),fs=require('node:fs'),crypto=require('node:crypto');
-module.exports=async({ev,client,pause,action,probe,side,root})=>{
- if(!probe.api||probe.launch!==1||probe.err||probe.stored.length!==28)throw Error('mount');
+const fs=require('fs'),path=require('path'),{createHash}=require('crypto');
+module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>{
  const sample=(process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})());
- const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
- if(hash(sample)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('sample');
- const ab='window.AutoBackup2Backup';
- async function wait(expr,ms=60000){
-    for(let start=Date.now();Date.now()-start<ms;){
-        if(await ev(expr))return;
-        await pause(150)
+ const sha=f=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+ if(sha(sample)!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})())||!probe.api||probe.err||probe.launch!==1||probe.stored.length!==28)throw Error('preflight');
+ const run=async f=>ev('('+f.toString()+')()');
+ const setup=await run(()=>{
+ const a=AutoBackup2Backup;
+ a.applySettings({active:'large',logging:true,profiles:{large:{maxEntries:4096,maxArchiveBytes:536870912,maxEntryBytes:268435456,maxMs:240000,page:10,bytes:16777216,document:67108864}}});
+ a.shell.open('backup');
+ window.durations=[];new PerformanceObserver(l=>durations.push(...l.getEntries().map(x=>x.duration))).observe({type:'longtask'});
+ return a.budget
+ });
+ console.log(setup);await pause(1000);
+ const fp=()=>run(async()=>Promise.all([1,2,4].map(async k=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON._real_stringify(await AutoBackup2Backup.game.slot(k)))))].join('-'))));
+ const before=await fp();
+ async function done(){
+  for(let i=0;i<1300;i++){
+   await pause(200);
+   if(await ev("document.querySelector('#ab2-operation button:nth-of-type(2)').hidden")){console.log(await ev("document.querySelector('#ab2-operation span').textContent.slice(0,140)"));return}
+  }throw Error('timeout')
+ }
+ async function click(s){await ev('document.querySelector('+JSON.stringify(s)+').click()');await done()}
+ async function input(file){
+  await ev("AutoBackup2Backup.shell.open('restore')");
+  const {root:doc}=await client.send('DOM.getDocument',{depth:0});
+  const {nodeId}=await client.send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#ab2-import-file'});
+  await client.send('DOM.setFileInputFiles',{nodeId,files:[path.resolve(file)]});await done();await click('#ab2-import-commit')
+ }
+ async function download(name){
+  const f=path.join(root,path.basename(profile)+'-downloads',name);if(fs.existsSync(f))throw Error('existing');
+  const xy=await run(()=>{const b=document.querySelector('#ab2-download');const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}});
+  for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,...xy,button:'left',clickCount:1});
+  for(let i=0;i<300&&!fs.existsSync(f);i++)await pause(100);
+  console.log('browser',name,fs.statSync(f).size,sha(f))
+ }
+ const stats=()=>run(()=>[SugarCube.State.passage,SugarCube.State.length,SugarCube.State.variables.NPCName?.[0]?.constructor?.name,AutoBackup2Backup.game.allowed()]);
+ async function load(id){
+  await ev("AutoBackup2Backup.shell.open('library')");await pause(500);
+  await click('[data-record="'+id+'"] button');await pause(500);console.log('loaded',await stats())
+ }
+ console.log('version',version,'idle',await ev('durations.splice(0)'));
+ 
+ if(side==='A')await click('#ab2-copy-slots');
+ await input(sample);
+ const c=await ev('AutoBackup2Backup.store.list().then(a=>a.find(h=>h.title.includes('+JSON.stringify((process.env.AB_SAMPLE_TITLE || (()=>{throw Error('Set AB_SAMPLE_TITLE')})()))+')).backupId)');
+ await load(c);
+ if(side==='A'){
+  console.log('timing',await run(()=>{
+    const t=performance.now(),s=SugarCube.State,h=s.marshalForSave(s.history.length),m=performance.now(),old=idb.baddies.splice(0);
+    try{for(const f of h.history){idb.funNuke(f.variables,'',false);if(idb.baddies.length)f.baddies=idb.baddies.splice(0)}
+    const n=performance.now();s.deltaEncode(h.history);return [m-t,n-m,performance.now()-n]}finally{idb.baddies.splice(0,idb.baddies.length,...old)}
+  }));
+  await ev("AutoBackup2Backup.shell.open('backup')");
+  await click('#ab2-save-current');await click('#ab2-full-export-prepare');await download('AutoBackup.zip');
+ }else{
+  const file=path.join(root,'A3-downloads','AutoBackup.zip');
+  console.log('incoming',sha(file));await input(file);
+  const rows=await ev('AutoBackup2Backup.store.list().then(a=>a.map(h=>[h.title,h.backupId]))');
+  if(!rows.some(x=>x[1]===c))throw Error('missing C');
+  console.log('outside',rows.some(x=>x[1]===c),rows.map(x=>x[0]));
+  const seen=new Set();
+  for(const [title,id] of rows.filter(x=>/^(当前局|原生槽)/.test(x[0]))){
+   if(seen.has(title))continue;seen.add(title);await load(id);
+   if(await ev("!document.querySelector('#ab2-undo').hidden")){
+    for(let step=0;step<2;step++){
+     if(!await run(()=>{const a=[...document.querySelectorAll('#passages a.link-internal')].find(x=>x.offsetWidth&&!/导出|导入|删除|存档|保存|重启/.test(x.textContent));if(!a)return false;a.click();return true}))break;
+     await pause(900);console.log('step',await stats())
     }
-    throw Error('timeout '+expr)
+    await click('#ab2-undo');console.log('undo',await stats());
+   }
+  }
+  if(seen.size!==4)throw Error('expected four records');
+  console.log('stable-before-log',JSON.stringify(before)===JSON.stringify(await fp()));await ev("AutoBackup2Backup.shell.open('library')");await pause(500);
+  await click('#ab2-loaded-new');
+  await click('[data-record] button:nth-of-type(3)');await download('AutoBackup.save');
+  await input(path.join(root,'B3-downloads','AutoBackup.save'));
+  const fresh=await ev("AutoBackup2Backup.store.list().then(a=>a.find(h=>h.title==='AutoBackup.save').backupId)");
+  await load(fresh);
+  await ev("AutoBackup2Backup.shell.open('other')");await click('#ab2-export-log');await download('AutoBackup.jsonl')
  }
- async function click(selector){
-    await ev('document.querySelector('+JSON.stringify(selector)+').click()');
-    await wait("document.querySelector('#ab2-operation button:nth-of-type(2)').hidden");
-    console.log(selector,await ev("document.querySelector('#ab2-operation span').textContent.slice(0,150)"))
- }
- async function fileInput(file){
-    await ev(ab+".shell.open('restore')");
-    const {root:doc}=await client.send('DOM.getDocument',{depth:0});
-    const {nodeId}=await client.send('DOM.querySelector',{nodeId:doc.nodeId,selector:'#ab2-import-file'});
-    await client.send('DOM.setFileInputFiles',{nodeId,files:[path.resolve(file)]});
-    await wait("document.querySelector('#ab2-import-commit')");
-    await click('#ab2-import-commit');
- }
- const stats=()=>ev("({passage:SugarCube.State.passage,frames:SugarCube.State.length,allowed:AutoBackup2Backup.game.allowed(),npc:typeof SugarCube.State.variables.NPCName?.[0],links:[...document.querySelectorAll('#passages a.link-internal')].slice(0,4).map(x=>x.textContent.slice(0,20))})");
- await ev("window.testDurations=[];new PerformanceObserver(l=>window.testDurations.push(...l.getEntries().map(x=>x.duration))).observe({type:'longtask'});true");
- await ev(ab+".shell.open('backup')");await pause(1000);
- console.log('idle',await ev('window.testDurations.splice(0)'));
- await click('#ab2-copy-slots');
- await fileInput(sample);
- await ev(ab+".shell.open('library')");await pause(500);
- console.log('items',await ev("document.querySelectorAll('[data-record]').length"));
- await click('[data-record] button');
- await pause(800);console.log('game',await stats());
- await ev(ab+".shell.open('backup')"); console.log('capture',await ev("(()=>{try{AutoBackup2Backup.game.capture();return 'ok'}catch(e){return e.stack.slice(0,900)}})()"))
- console.log('loader',await ev("(()=>{const c=modUtils.getModLoader().modIndexDBLoader.constructor;return [c.dbName,c.storeName,c.modDataIndexDBZipPrefix]})()"))
- await click('#ab2-save-current');
- await click('#ab2-full-export-prepare');
- console.log('maxTask',await ev('Math.max(0,...window.testDurations)'));
-}
+ console.log('stable',JSON.stringify(before)===JSON.stringify(await fp()),'max',await ev('Math.max(0,...durations)'));
+};
 
 
