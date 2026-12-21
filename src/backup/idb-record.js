@@ -27,11 +27,11 @@ function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
             const entries=[];
             if(Array.isArray(v))slot.push('array',v.length,entries);
             else slot.push(proto===null?'dictionary':'object',entries);
-            for(const key of Object.getOwnPropertyNames(v)){
+            for(const key of Object.keys(v)){
                 if(Array.isArray(v)&&key==='length')continue;
                 const d=Object.getOwnPropertyDescriptor(v,key);
-                if(!d.enumerable||!Object.hasOwn(d,'value')||['constructor','prototype','__proto__'].includes(key))
-                    throw Error('结构副本存在不安全或不可枚举字段');
+                if(!Object.hasOwn(d,'value')||['constructor','prototype','__proto__'].includes(key))
+                    throw Error('结构副本存在不安全或访问器字段');
                 if(unsupportedRows&&depth===0)rowIndex=Number(key);
                 entries.push([key,child(d.value)]);
             }
@@ -53,17 +53,16 @@ function encodeIDBRecordGraph(value,limit=1000000,unsupportedRows=null){
     return unsupportedRows?.size?null:[root,nodes];
 }
 
-// Private round trip only: input must match the graph just produced from the
-// readonly transaction. This is not an admission path for arbitrary uploads.
+// Allocate passive containers only. Never invoke the SugarCube JSON reviver.
 function reconstructOwnIDBGraph([root,nodes]){
     const objects=new Array(nodes.length);
     const views=[DataView,Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,
         Int32Array,Uint32Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array];
     if(typeof Float16Array==='function')views.push(Float16Array);
     function value(token){
-        if(!Array.isArray(token))return token;
+        if(!Array.isArray(token)){if(token!==null&&typeof token==='object')throw Error('无效标量');return token}
         const [kind,arg]=token;
-        if(kind==='ref'&&Object.hasOwn(objects,arg))return objects[arg];
+        if(kind==='ref'&&Number.isInteger(arg)&&Object.hasOwn(objects,arg))return objects[arg];
         if(kind==='undefined')return undefined;
         if(kind==='bigint')return BigInt(arg);
         if(kind==='number')return Number(arg);
@@ -74,7 +73,7 @@ function reconstructOwnIDBGraph([root,nodes]){
         switch(kind){
         case 'object':objects[i]={};break;
         case 'dictionary':objects[i]=Object.create(null);break;
-        case 'array':objects[i]=new Array(arg);break;
+        case 'array':if(!Number.isInteger(arg)||arg<0||arg>0xffffffff)throw Error('无效长度');objects[i]=new Array(arg);break;
         case 'map':objects[i]=new Map();break;
         case 'set':objects[i]=new Set();break;
         case 'date':objects[i]=new Date(value(arg));break;
@@ -98,7 +97,7 @@ function reconstructOwnIDBGraph([root,nodes]){
             for(const v of arg)target.add(value(v));
         }else if(kind==='object'||kind==='dictionary'||kind==='array'){
             for(const [k,v] of kind==='array'?entries:arg){
-                if(['constructor','prototype','__proto__'].includes(k)||Object.hasOwn(target,k))
+                if(typeof k!=='string'||['constructor','prototype','__proto__'].includes(k)||Object.hasOwn(target,k))
                     throw Error('结构副本字段重复或不安全');
                 Object.defineProperty(target,k,{value:value(v),writable:true,enumerable:true,configurable:true});
             }
@@ -157,81 +156,3 @@ async function readBackupSlotPair(host,id,name){
     }finally{db.close();}
 }
 
-async function prepareIDBRecordCopy(host,ids,signal,listed,allowOmissions=false){
-    const data=createDataTools(host.JSON),bytes=createByteTools(host);
-    const check=()=>{if(signal?.aborted)throw Error('已取消');};
-    try{
-        check();
-        if(!Array.isArray(ids)||!ids.length||ids.length>10000||ids.some(id=>!Number.isSafeInteger(id)||id<0||id>=10000)||
-            new Set(ids).size!==ids.length)throw Error('请选择有效的 IDB 槽位');
-        const expected=listed===undefined?null:listed.slice();
-        if(expected&&expected.length!==ids.length)throw Error('列表不匹配，请刷新');
-        const selected=ids.slice(),name=host.idb?.dbName;
-        if(typeof name!=='string'||!name)throw Error('无法确定游戏存档库');
-        const db=await openExistingSlotDatabase(host,name);
-        async function collect(){
-            check();
-            const rows=await readSlotPairs(db,selected);
-            check();
-            const missing=[];
-            rows.forEach(([save,detail],i)=>{
-                const id=selected[i];
-                if(save===undefined&&detail===undefined)throw Error('槽位已消失，请刷新');
-                for(const row of [save,detail]){
-                    if(row!==undefined&&row?.slot!==id)throw Error('槽位编号不匹配，请刷新');
-                }
-                const part=save===undefined?'正文':detail===undefined?'详情':null;
-                if(expected&&expected[i]!==slotListingToken(data,String(id),detail?.data,part))
-                    throw Error('槽位 '+id+' 的列表信息已变化，请刷新后重新选择');
-                if(part)missing.push({id,part});
-            });
-            const gaps=new Map();
-            const graph=encodeIDBRecordGraph(rows,undefined,allowOmissions===true?gaps:null);
-            const omitted=Array.from(gaps,([index,code])=>({id:selected[index],code}));
-            const kept=selected.filter((_,i)=>!gaps.has(i));
-            const payload=data.stringify(['ab2-idb-records-v1',name,kept,
-                graph??encodeIDBRecordGraph(rows.filter((_,i)=>!gaps.has(i)))]);
-            const content=bytes.bytes(payload);
-            if(content.length>128*1024*1024)throw Error('结构副本超过 128 MiB');
-            return {payload,missing,kept,omitted,sha256:await bytes.sha256(content),size:content.length};
-        }
-        try{
-            const first=await collect(),next=await collect();
-            check();
-            if(data.stringify(first.omitted)!==data.stringify(next.omitted)||first.payload!==next.payload||first.sha256!==next.sha256||name!==host.idb.dbName)throw Error('准备期间存档已变更，请重试');
-            if(!first.kept.length)return ok({ids:[],omitted:first.omitted,graphVerified:false});
-            const text=data.stringify({format:'ab2-idb-copy-v1',sha256:first.sha256,byteCount:first.size,payload:first.payload});
-            const blob=new host.Blob([text],{type:'application/json'});
-            const back=data.parse(await blob.text());
-            if(back.payload!==first.payload||back.byteCount!==first.size||back.sha256!==first.sha256)
-                throw Error('结构副本回读不一致');
-            check();
-            const packet=data.parse(back.payload);
-            const rows=reconstructOwnIDBGraph(packet[3]);
-            packet[3]=encodeIDBRecordGraph(rows);
-            if(data.stringify(packet)!==first.payload)throw Error('结构副本重建后与原记录不一致');
-            const keptIds=new Set(first.kept);
-            check();return ok({blob,sha256:first.sha256,ids:first.kept,missing:first.missing.filter(m=>keptIds.has(m.id)),
-                ...(first.omitted.length?{omitted:first.omitted}:{}),graphVerified:true});
-        }finally{db.close();}
-    }catch(e){return failure(signal?.aborted?'CANCELLED':'IDB_COPY_FAILED','copy-idb-records',{reason:e.message});}
-}
-
-// Re-read both stores together once before offering a prepared preservation packet.
-async function checkIDBRecordCopy(host,ids,sha256,signal){
-    const name=host.idb?.dbName;
-    try{
-        if(!name||signal?.aborted||!Array.isArray(ids)||!ids.length||ids.length>4093||
-            ids.some(id=>!Number.isSafeInteger(id)||id<0||id>=10000))throw Error('Invalid selection');
-        const selected=ids.slice(),db=await openExistingSlotDatabase(host,name);
-        try{
-            const rows=await readSlotPairs(db,selected);
-            if(signal?.aborted)throw Error('Cancelled');
-            const wire=createDataTools(host.JSON).stringify(['ab2-idb-records-v1',name,selected,encodeIDBRecordGraph(rows)]);
-            const b=createByteTools(host);
-            if(await b.sha256(b.bytes(wire))!==sha256||host.idb.dbName!==name||signal?.aborted)
-                throw Error('Original source changed');
-            return ok({unchanged:true});
-        }finally{db.close();}
-    }catch(e){return failure(signal?.aborted?'CANCELLED':'SOURCE_CHANGED','recheck-idb-originals',{reason:e.message});}
-}

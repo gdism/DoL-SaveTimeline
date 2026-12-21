@@ -1,7 +1,7 @@
 // ZIP32 STORE only: complete independent files, no cross-save compression scheme.
-function createZipStore(host) {
+function createZipStore(host,budget={}) {
     const byteTools=createByteTools(host);
-    const limits=Object.freeze({entries:4096,totalBytes:128*1024*1024,nameBytes:1024});
+    const limits=Object.freeze({entries:budget.maxEntries||4096,totalBytes:budget.maxArchiveBytes||128*1024*1024,nameBytes:1024});
     const table=new Uint32Array(256);
     for(let n=0;n<256;n++){let value=n;for(let k=0;k<8;k++)value=value&1?0xedb88320^(value>>>1):value>>>1;table[n]=value>>>0;}
     function issue(code,message){const e=new Error(message);e.code=code;throw e;}
