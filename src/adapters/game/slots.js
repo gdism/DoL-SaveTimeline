@@ -24,7 +24,7 @@ function createSlotReader(host,passiveLegacy=false,readPair,inventoryKeys) {
     const known=createKnownGameMethods(host, true),data = createDataTools(host.JSON,{encode:known.encode,decode:known.decode,encodePrototype:known.encodePrototype,plainGameObjects:true}), bytes = createByteTools(host);
     const codec = createNativeSaveCodec(host);
     const maxSlots = 10000;
-    function error(code, reason) { const e = new Error(reason); e.code = code; throw e; }
+    function error(code, reason, path) { const e = new Error(reason); e.code = code; if (path) e.path = path; throw e; }
     function ref(backend, id) {
         if (!Number.isSafeInteger(id) || id < 0 || id >= maxSlots) error('SLOT_READ_FAILED', 'invalid slot id');
         return { backend: backend, kind: backend === 'idb' && id === 0 ? 'auto' : 'manual', id: String(id) };
@@ -40,38 +40,111 @@ function createSlotReader(host,passiveLegacy=false,readPair,inventoryKeys) {
         if (expected.id !== value.id || expected.kind !== value.kind) error('SLOT_READ_FAILED', 'slot kind/id mismatch');
         return expected;
     }
-    function restoreBaddies(wire) {
-        for (const frame of wire.state.history) {
-            if (!Object.hasOwn(frame, 'baddies')) continue;
-            if (!Array.isArray(frame.baddies) || frame.baddies.length > 10000) error('SLOT_READ_FAILED', 'invalid baddies list');
-            const seen = new Set();
-            for (const path of frame.baddies) {
-                if (typeof path !== 'string' || path.length > 4096 ||
-                    !/^(?:\['[^'\\\]\x00-\x1f]*'\])+$/.test(path) || seen.has(path)) {
-                    error('SLOT_READ_FAILED', 'unsupported or duplicate baddies path');
+    function parseBaddiesPath(raw) {
+        if (typeof raw !== 'string' || !raw.length || raw.length > 4096 || raw.includes('\x00')) return null;
+        const parts = [];
+        let pos = 0;
+        while (pos < raw.length) {
+            if (raw[pos] !== '[' || parts.length >= 128) return null;
+            const next = raw[pos + 1];
+            if (next === "'") {
+                let end = -1, search = pos + 2;
+                while (search < raw.length) {
+                    const idx = raw.indexOf("']", search);
+                    if (idx === -1) break;
+                    const after = idx + 2;
+                    if (after === raw.length || raw[after] === '[') { end = idx; break; }
+                    search = idx + 1;
                 }
-                seen.add(path);
-                const parts = path.slice(2, -2).split("']['");
+                if (end === -1) return null;
+                const key = raw.slice(pos + 2, end);
+                if (key.includes("']") && key.includes("['")) return null;
+                parts.push(key);
+                pos = end + 2;
+            } else if (next === '"') {
+                let i = pos + 2, escaped = false, close = -1;
+                while (i < raw.length) {
+                    const ch = raw[i];
+                    if (escaped) escaped = false;
+                    else if (ch === '\\') escaped = true;
+                    else if (ch === '"') { close = i; break; }
+                    i++;
+                }
+                if (close === -1 || raw[close + 1] !== ']') return null;
+                const after = close + 2;
+                if (after !== raw.length && raw[after] !== '[') return null;
+                let key;
+                try { key = data.parse(raw.slice(pos + 1, close + 1)); } catch { return null; }
+                if (typeof key !== 'string' || key.includes('\x00')) return null;
+                parts.push(key);
+                pos = after;
+            } else {
+                const close = raw.indexOf(']', pos + 1);
+                if (close === -1) return null;
+                const idxText = raw.slice(pos + 1, close);
+                if (!/^(?:0|[1-9][0-9]*)$/.test(idxText)) return null;
+                const after = close + 1;
+                if (after !== raw.length && raw[after] !== '[') return null;
+                parts.push(idxText);
+                pos = after;
+            }
+        }
+        return parts.length ? parts : null;
+    }
+    function formatBaddiesPath(frameIndex, parts) {
+        let out = '$.state.history[' + frameIndex + '].variables';
+        for (const key of parts) {
+            const clean = String(key).replace(/[\x00-\x1f\x7f]/g, '?');
+            if (/^(?:0|[1-9][0-9]*)$/.test(clean)) out += '[' + clean + ']';
+            else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(clean)) out += '.' + clean;
+            else out += "['" + clean.slice(0, 64) + "']";
+            if (out.length > 512) return out.slice(0, 512);
+        }
+        return out;
+    }
+    function restoreBaddies(wire) {
+        const warnings = [];
+        for (let frameIndex = 0; frameIndex < wire.state.history.length; frameIndex++) {
+            const frame = wire.state.history[frameIndex];
+            if (!Object.hasOwn(frame, 'baddies')) continue;
+            const listPath = '$.state.history[' + frameIndex + '].baddies';
+            if (!Array.isArray(frame.baddies) || frame.baddies.length > 10000) error('SLOT_READ_FAILED', 'invalid baddies list', listPath);
+            const seen = new Set();
+            for (let baddieIndex = 0; baddieIndex < frame.baddies.length; baddieIndex++) {
+                const rawPath = frame.baddies[baddieIndex];
+                const parts = parseBaddiesPath(rawPath);
+                if (!parts) error('SLOT_READ_FAILED', 'unsupported baddies path', listPath + '[' + baddieIndex + ']');
+                const formatted = formatBaddiesPath(frameIndex, parts);
+                const sig = data.stringify(parts);
+                if (seen.has(sig)) {
+                    warnings.push({code:'NATIVE_BADDIES_DUPLICATE_IGNORED', path:formatted, reason:'忽略帧内重复的 baddies 路径，保留首次还原结果。'});
+                    continue;
+                }
                 let target = frame.variables;
                 for (let n = 0; n < parts.length; n++) {
                     const key = parts[n];
-                    if (['__proto__', 'constructor', 'prototype'].includes(key) || !target ||
-                        typeof target !== 'object' || !Object.hasOwn(target, key)) error('SLOT_READ_FAILED', 'unresolvable baddies path');
+                    if (['__proto__', 'constructor', 'prototype'].includes(key)) error('SLOT_READ_FAILED', 'reserved baddies path key', formatted);
+                    if (!target || typeof target !== 'object' || !Object.hasOwn(target, key)) error('SLOT_READ_FAILED', 'unresolvable baddies path', formatted);
                     if (n === parts.length - 1) {
-                        if (typeof target[key] !== 'string' || target[key].length > 4 * 1024 * 1024) error('SLOT_READ_FAILED', 'invalid baddies payload');
-                        const revivedWire = data.parse(target[key]);
-                        data.validateNativeTree(revivedWire);
+                        if (typeof target[key] !== 'string' || target[key].length > 4 * 1024 * 1024) error('SLOT_READ_FAILED', 'invalid baddies payload', formatted);
+                        let revivedWire;
+                        try { revivedWire = data.parse(target[key]); }
+                        catch { error('SLOT_READ_FAILED', 'invalid baddies JSON payload', formatted); }
+                        try { data.validateNativeTree(revivedWire); }
+                        catch (e) { error(e.code || 'SLOT_READ_FAILED', 'invalid baddies payload: ' + e.message, formatted); }
                         target[key] = revivedWire;
                     } else {
                         // Traversal inside a revival wrapper cannot be mapped without evaluating it.
                         if (Array.isArray(target[key]) && typeof target[key][0] === 'string' &&
-                            target[key][0].startsWith('(revive:')) error('SLOT_READ_FAILED', 'baddies path crosses revival wrapper');
+                            target[key][0].startsWith('(revive:')) error('SLOT_READ_FAILED', 'baddies path crosses revival wrapper', formatted);
                         target = target[key];
                     }
                 }
+                seen.add(sig);
             }
             delete frame.baddies;
         }
+        return warnings;
     }
     async function snapshot(source) {
         if (source === null) return {status:'empty'};
@@ -101,13 +174,13 @@ function createSlotReader(host,passiveLegacy=false,readPair,inventoryKeys) {
                 delete payload.delta;
             }
         }
-        if (slotRef.backend === 'idb' && payload.history) restoreBaddies(wire);
+        const baddieWarnings = slotRef.backend === 'idb' && payload.history ? restoreBaddies(wire) : [];
         const encoded = codec.encodeNativeEnvelope(wire, host.Story.domId);
         if (!encoded.ok) throw Object.assign(new Error(encoded.details.reason), {code:encoded.code, path:encoded.details.path, cause:sourceFailureDetails(encoded)});
         const encodedBytes = bytes.bytes(encoded.value.text);
         return {slotRef:slotRef, status:'readable', revision:revision,
             text:encoded.value.text, byteCount:encodedBytes.length, sha256:await bytes.sha256(encodedBytes),
-            summary:encoded.value.summary, warnings:[...selected.warnings,...(encoded.warnings||[])]};
+            summary:encoded.value.summary, warnings:[...selected.warnings,...baddieWarnings,...(encoded.warnings||[])]};
     }
     function idbSource(item, details, id) {
         if (item === undefined) error('SLOT_READ_FAILED', 'IDB item missing/undefined');

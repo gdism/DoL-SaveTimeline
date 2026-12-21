@@ -186,7 +186,7 @@ function createAllNativeCollector(host, api) {
                 ...(storedAttachmentSnapshot?{storedAttachmentSnapshot,physicalAttachmentCoverage}:{}),
                 counts:{current:Number(input.includeCurrent),slots:initial.slots.length-failedIDB.length-failedLegacy,implicit:initial.implicit.length},
                 consistency:'bookend-checked',nativeOnly:!legacyCopy&&!idbCopy&&timelineAttachments.length===0},warnings);
-        }catch(error){return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message,...(error.cause?{cause:error.cause}:{})});}
+        }catch(error){const path=typeof error.cause?.path==='string'?error.cause.path:typeof error.path==='string'?error.path:null;return failure(typeof error.code==='string'?error.code:'COLLECTION_FAILED','collect-all-native',{reason:error.message,...(path?{path}:{}),...(error.cause?{cause:error.cause}:{})});}
         finally{if(controller){options?.signal?.removeEventListener('abort',forward);if(active===controller)active=null;}}
     }
     return Object.freeze({collect:collect,dispose:function(){disposed=true;active?.abort();}});

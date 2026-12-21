@@ -209,8 +209,8 @@ function installBackupUI(host, api) {
             }
             if (!item.available && item.slotFailure) {
                 const {code, details} = item.slotFailure;
-                const info = [code, details?.reason, details?.path].filter(Boolean).join(' · ');
-                const note = element('small', info, groups.slots);
+                const info = [code, details?.reason, details?.path || details?.cause?.path].filter(Boolean).join(' · ');
+                const note = element('small', info, groups[item.group]);
                 note.style.overflowWrap = 'anywhere';
             }
             row.dataset.key = item.key; row.checked = model.has(item.key); row.disabled = busy || !item.available;
@@ -284,7 +284,8 @@ function installBackupUI(host, api) {
                     failure('SOURCE_READ_FAILED', 'ui-refresh', { reason: ['槽位', '隐式库', 'mod', '当前进度'][index] + '：' + String(result.reason?.message || result.reason) }));
                 const [slots, hidden, mods, current] = values;
                 inventory.push({ key: 'current', group: 'current', label: '当前进度' + (current.ok ? ' · 准备时采集全部原生历史 ' + current.value.historyCount + ' 帧' : ''),
-                    available: current.ok, reason: current.ok ? '' : describe(current), revision: current.ok ? current.value.token : null });
+                    available: current.ok, reason: current.ok ? '' : describe(current), revision: current.ok ? current.value.token : null,
+                    slotFailure: current.ok ? null : current });
                 inventory.push({key:'current-session',group:'session',requires:'current',label:'当前完整会话（同时勾选当前进度）',
                     available:current.ok&&typeof api.captureSessionSnapshot==='function',reason:'当前会话不可用',revision:current.ok?current.value.token:null});
                 if (slots.ok) {

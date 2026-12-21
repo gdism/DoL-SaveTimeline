@@ -165,6 +165,7 @@ function createBackupServices(host, mode) {
             return result;
         }),
         reportSlotResult:createSlotFailureReporter((kind,details)=>diagnostics?.record(kind,details)),
+        reportExportResult:createExportFailureReporter((kind,details)=>diagnostics?.record(kind,details)),
         auditCloneOperation:(operation,action)=>audit.run(operation,action),
         prepare:prepare,download:download,release:release,
         dispose:function(){disposed=true;firstExportListeners.clear();runtimeSettings?.dispose();liveVerifier?.dispose();automaticLogs?.dispose();diagnostics?.dispose();storedReader?.dispose();portableVerifier?.dispose();providerPublication?.dispose();for(const controller of controllers)controller.abort();for(const handle of exports.keys())release(handle);}

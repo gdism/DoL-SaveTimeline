@@ -130,21 +130,62 @@ test('slot revision binds a selection and changes during repeated reads are reje
     assert.equal(r.first.ok&&r.matched.ok,true);
     assert.equal(r.stale.code,'SOURCE_CHANGED');assert.equal(r.racing.code,'SOURCE_CHANGED');
 });
-test('unsafe, broken and duplicate baddies paths fail individually without evaluation',async()=>{
-    for(const pathText of ["['__proto__']['x']","['missing']","['x']);globalThis.pwned=1;//"]){
+test('unsafe and broken baddies paths fail individually with distinct reasons and paths without evaluation',async()=>{
+    const cases=[
+        ["['__proto__']['x']", /reserved baddies path key/, /\$\.state\.history\[0\]\.variables\.__proto__\.x/],
+        ["['missing']", /unresolvable baddies path/, /\$\.state\.history\[0\]\.variables\.missing/],
+        ["['x']);globalThis.pwned=1;//", /unsupported baddies path/, /\$\.state\.history\[0\]\.baddies\[0\]/],
+        ["['x']);globalThis.pwned=1;['y']", /unsupported baddies path/, /\$\.state\.history\[0\]\.baddies\[0\]/],
+        ["['arr'][abc]", /unsupported baddies path/, /\$\.state\.history\[0\]\.baddies\[0\]/]
+    ];
+    for(const [pathText, reasonRe, pathRe] of cases){
         const e=setup();e.context.testPath=pathText;
         const r=await run(e,async function(){
             globalThis.pwned=0;base.state.history[0].baddies=[testPath];
             const result=await reader.read(ref);return {result,pwned};
         });
-        assert.equal(r.result.ok,false);assert.equal(r.pwned,0);
+        assert.equal(r.result.ok,false,pathText);
+        assert.equal(r.result.code,'SLOT_READ_FAILED',pathText);
+        assert.match(r.result.details.reason,reasonRe,pathText);
+        assert.match(r.result.details.path||'',pathRe,pathText);
+        assert.equal(r.pwned,0,pathText);
     }
+});
+
+test('native baddies with apostrophes, brackets, backslashes, indices, double quotes and duplicates restore safely',async()=>{
     const e=setup();
     const r=await run(e,async function(){
-        base.state.history[0].variables.x='1';base.state.history[0].baddies=["['x']","['x']"];
-        return await reader.read(ref);
+        globalThis.pwned=0;
+        const vars=base.state.history[0].variables;
+        vars.NPC={"Avery's":{special:JSON._real_stringify(['(revive:date)','2020-01-01T00:00:00.000Z'])}};
+        vars.mods={'[Deadwood]':{fn:JSON._real_stringify(['(revive:eval)','(globalThis.pwned=1)'])}};
+        vars.paths={'C:\\mod':{val:JSON._real_stringify({ok:true})}};
+        vars.items=[{when:JSON._real_stringify(['(revive:date)','2021-02-03T00:00:00.000Z'])}];
+        vars.quoted={'a"b':JSON._real_stringify(42)};
+        base.state.history[0].baddies=[
+            "['NPC']['Avery's']['special']",
+            "['mods']['[Deadwood]']['fn']",
+            "['paths']['C:\\mod']['val']",
+            "['items'][0]['when']",
+            "['items']['0']['when']",
+            '["quoted"]["a\\"b"]'
+        ];
+        base.state.delta=State.deltaEncode(base.state.history);delete base.state.history;
+        const before=dataTools.signature({stored,detail});
+        const result=await reader.read(ref);
+        if(!result.ok)return {result};
+        const wire=codec.decode(result.value.text,Config.saves.id,Story.domId).value.nativeEnvelope;
+        return {result,vars:wire.state.history[0].variables,unchanged:before===dataTools.signature({stored,detail}),pwned};
     });
-    assert.equal(r.ok,false);
+    assert.equal(r.result.ok,true,JSON.stringify(r.result));
+    assert.equal(r.unchanged,true);
+    assert.equal(r.pwned,0);
+    assert.equal(r.vars.NPC["Avery's"].special[0],'(revive:date)');
+    assert.equal(r.vars.mods['[Deadwood]'].fn[0],'(revive:eval)');
+    assert.equal(r.vars.paths['C:\\mod'].val.ok,true);
+    assert.equal(r.vars.items[0].when[0],'(revive:date)');
+    assert.equal(r.vars.quoted['a"b'],42);
+    assert.ok(r.result.warnings.some(w=>w.code==='NATIVE_BADDIES_DUPLICATE_IGNORED'&&/items\[0\]\.when$/.test(w.path)));
 });
 test('invalid references and unsupported values fail, missing crypto preserves slot revision',async()=>{
     const e=setup();

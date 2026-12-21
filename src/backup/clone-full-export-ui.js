@@ -42,7 +42,7 @@ function createCloneFullExportFlow(host, api, ownerDisposed) {
             result = ok({ prepared: true, conversionNotice, filename: prepared.filename, byteCount: prepared.byteCount, sha256: prepared.sha256,
                 selectionForced: true, completion: 'complete', cloneContentExport: data.nativeData(q), downloadRequested: false, diskConfirmed: false, fullClone: false });
             phase = 'ready'; return result;
-        } catch (e) { result = failure(e.code || 'EXPORT_PREPARATION_FAILED', 'prepare-player-full-export', { reason: e.message, downloadRequested: false, diskConfirmed: false }); phase = e.code === 'CANCELLED' ? 'cancelled' : 'error'; return result; }
+        } catch (e) { result = failure(e.code || 'EXPORT_PREPARATION_FAILED', 'prepare-player-full-export', { reason: e.message, ...(typeof e.path === 'string' ? { path: e.path } : {}), downloadRequested: false, diskConfirmed: false }); phase = e.code === 'CANCELLED' ? 'cancelled' : 'error'; return result; }
         finally { if (candidate?.handle) api.releaseExport(candidate.handle); controller = null; notify(); }
     }
     function download() {

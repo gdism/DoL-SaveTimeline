@@ -32,6 +32,7 @@ function createBackupModule(adapter, services, host, options) {
     function slots(){return editableSlots||(editableSlots=createLoadedSlots(host||{},api,()=>disposed));}
     function workflow(){return cloneWorkflow||(cloneWorkflow=createCloneWorkflow(host||{},api,()=>disposed,undefined,
         (record,expected,options)=>services.replaceFirstExport(record,expected,options)));}
+    function reportExport(stage,result,options){return services.reportExportResult?services.reportExportResult(stage,result,options):result;}
     const api = Object.freeze({
         version: '0.1.0-m0',
         status: function () {
@@ -69,7 +70,7 @@ function createBackupModule(adapter, services, host, options) {
             return disposed ? failure('MODULE_DISPOSED', 'probe') : adapter.probe();
         },
         inspectCoordination: function(){const s=session();return s.ok?s.value.inspect():s;},
-        captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session');},
+        captureSessionSnapshot: function(){return disposed?failure('MODULE_DISPOSED','capture-session'):reportExport('capture-session',snapshotCodec?snapshotCodec.capture():failure('ENGINE_UNSUPPORTED','capture-session'));},
         decodeSessionSnapshot: function(wire){return disposed?failure('MODULE_DISPOSED','decode-session'):snapshotCodec?snapshotCodec.decode(wire):failure('ENGINE_UNSUPPORTED','decode-session');},
         prepareNativeSaveRestore: async function(text,options){
             if(disposed)return failure('MODULE_DISPOSED','prepare-native-save-restore');
@@ -140,17 +141,17 @@ function createBackupModule(adapter, services, host, options) {
         inspectCloneLoadedArchiveExtras:(operationId,budgets,options)=>createCloneLoadedArchiveInspection(host||{},api,()=>disposed).inspect(operationId,budgets,options),
         removeCloneLoadedArchiveExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneLoadedArchiveExtras',()=>createCloneLoadedArchiveExtras(host||{},api,()=>disposed).run(operationId,selection,budgets,options)),
         removeCloneLoadedSlotExtras:(operationId,selection,budgets,options)=>services.auditCloneOperation('removeCloneLoadedSlotExtras',()=>(cloneLoadedExtras||(cloneLoadedExtras=createCloneLoadedSlotExtras(host||{},api,()=>disposed))).run(operationId,selection,budgets,options)),
-        prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options),
+        prepareCloneContentExport:(request,options)=>(cloneExport||(cloneExport=createCloneContentExport(host||{},api,()=>disposed))).prepare(request,options).then(r=>reportExport('clone-export',r)),
         collectExportContent:(request,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','collect-export-content')):!host?Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-export-content')):(contentCollection||(contentCollection=createExportContentCollector(host,api))).collect(request,options),
-        collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
+        collectAllNativeSaves: function (policy, options) { return nativeCollection ? nativeCollection.collect(policy, options).then(r=>reportExport('all-native',r)) : Promise.resolve(failure('ENGINE_UNSUPPORTED','collect-all-native')); },
         observeOrdinaryCurrent:()=>ordinaryCurrent?ordinaryCurrent.observe():failure('ENGINE_UNSUPPORTED','observe-current'),
-        inspectOrdinaryCurrent:()=>ordinaryCurrent?ordinaryCurrent.inspect():failure('ENGINE_UNSUPPORTED','inspect-current'),
-        captureOrdinaryCurrent:(policy,options)=>ordinaryCurrent?ordinaryCurrent.capture(policy,options):failure('ENGINE_UNSUPPORTED','capture-current'),
+        inspectOrdinaryCurrent:()=>reportExport('inspect-ordinary-current',ordinaryCurrent?ordinaryCurrent.inspect():failure('ENGINE_UNSUPPORTED','inspect-current'),{deduplicate:true}),
+        captureOrdinaryCurrent:(policy,options)=>reportExport('capture-ordinary-current',ordinaryCurrent?ordinaryCurrent.capture(policy,options):failure('ENGINE_UNSUPPORTED','capture-current')),
         inspectCurrentProgress: function () {
-            return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current');
+            return disposed ? failure('MODULE_DISPOSED', 'inspect-current') : reportExport('inspect-current', current ? current.inspect() : failure('ENGINE_UNSUPPORTED', 'inspect-current'), {deduplicate:true});
         },
         captureNativeSave: function (policy, options) {
-            return disposed ? failure('MODULE_DISPOSED', 'capture') : current ? current.capture(policy, options) : adapter.createSaveCodec().captureCurrent(policy);
+            return disposed ? failure('MODULE_DISPOSED', 'capture') : reportExport('capture-current', current ? current.capture(policy, options) : adapter.createSaveCodec().captureCurrent(policy));
         },
         prepareLegacyTextCopy:options=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-legacy-text')):prepareLegacyTextCopy(host,options),
         prepareOriginalFile:(file,options)=>disposed?Promise.resolve(failure('MODULE_DISPOSED','copy-original')):prepareOriginalFile(host,file,options),

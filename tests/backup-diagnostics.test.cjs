@@ -28,3 +28,39 @@ test('slot failures deduplicate until recovery and omit mod keys, expressions an
  assert.match(r.events[0].details.path,/LongerCombat$/);
  assert.doesNotMatch(JSON.stringify(r.events),/PRIVATE/);
 });
+
+test('slot and export reporters distinguish baddies/prototype, hash unknown mod keys and log clone/current failures',async()=>{
+ const r=await setup().run(async function(){
+  svc.enableRuntimeDiagnostics({maxEvents:32,maxBytes:65536});
+  const slotRef={backend:'idb',kind:'manual',id:'4'};
+  const baddiesErr=failure('SLOT_READ_FAILED','read-slot',{reason:'unsupported baddies path SECRET_EXPR',path:"$.state.history[0].variables.SecretModA['Avery's'].fn"});
+  svc.reportSlotResult('selected',baddiesErr,slotRef);
+  const cloneErr=failure('CODEC_UNSUPPORTED_TYPE','collect-export-content',{
+   reason:'unsupported object prototype SECRET_BODY',cloneExportStage:'collect-confirmed-content',
+   cause:{code:'CODEC_UNSUPPORTED_TYPE',phase:'capture-session',frameIndex:3,reason:'unsupported object prototype',path:'$.moment.variables.SecretModB[1].state'}
+  });
+  const same=svc.reportExportResult('clone-export',cloneErr)===cloneErr;
+  svc.reportExportResult('inspect-ordinary-current',cloneErr,{deduplicate:true});
+  svc.reportExportResult('inspect-ordinary-current',cloneErr,{deduplicate:true});
+  svc.reportExportResult('inspect-ordinary-current',ok({token:'t'}),{deduplicate:true});
+  svc.reportExportResult('inspect-ordinary-current',cloneErr,{deduplicate:true});
+  await svc.flushRuntimeDiagnostics();
+  return {
+   same,
+   slotEvents:[...rows.values()].filter(v=>v.kind==='backup-slot-failed'),
+   exportEvents:[...rows.values()].filter(v=>v.kind==='backup-export-failed')
+  };
+ });
+ assert.equal(r.same,true);
+ assert.equal(r.slotEvents.length,1);
+ assert.equal(r.slotEvents[0].details.category,'baddies');
+ assert.match(r.slotEvents[0].details.path,/^\$\.state\.history\[0\]\.variables\.\*#[0-9a-f]{6}\.\*#[0-9a-f]{6}\.\*#[0-9a-f]{6}$/);
+ assert.equal(r.exportEvents.length,3);
+ assert.equal(r.exportEvents[0].details.stage,'clone-export');
+ assert.equal(r.exportEvents[0].details.cloneExportStage,'collect-confirmed-content');
+ assert.equal(r.exportEvents[0].details.phase,'capture-session');
+ assert.equal(r.exportEvents[0].details.category,'prototype');
+ assert.equal(r.exportEvents[0].details.frameIndex,3);
+ assert.match(r.exportEvents[0].details.path,/^\$\.moment\.variables\.\*#[0-9a-f]{6}\[1\]\.state$/);
+ assert.doesNotMatch(JSON.stringify(r),/SecretModA|SecretModB|Avery|SECRET_EXPR|SECRET_BODY/);
+});
