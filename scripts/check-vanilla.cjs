@@ -7,15 +7,19 @@ const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})(
 const fixture=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
 const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const action=process.argv[2];
-if(!['demo','vanilla'].includes(action)||fs.realpathSync.native(root)!==path.resolve(root))throw Error('target');
+if(!['demo','vanilla','seed','cold'].includes(action)||fs.realpathSync.native(root)!==path.resolve(root))throw Error('target');
 async function main(){
- const profile=fs.mkdtempSync(path.join(root,action+'-'));
+ const legacy=['seed','cold'].includes(action);
+ const profile=legacy?path.join(root,'demo-real-050'):fs.mkdtempSync(path.join(root,action+'-'));
+ if(action==='seed')fs.mkdirSync(profile);
+ if(legacy&&fs.realpathSync.native(profile)!==profile)throw Error('path');
+ const started=Date.now()-20;
  const server=http.createServer((q,r)=>{
     if(q.url!=='/index.html'||q.headers.host!=='127.0.0.1:'+server.address().port){r.writeHead(404);r.end();return}
     r.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});
-    if(action==='vanilla')fs.createReadStream(fixture).pipe(r);else r.end('<!doctype html><title>Isolated storage test</title>');
+    if(action==='vanilla'||legacy)fs.createReadStream(fixture).pipe(r);else r.end('<!doctype html><title>Isolated storage test</title>');
  });
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ await new Promise(resolve=>server.listen(legacy?4066:0,'127.0.0.1',resolve));
  const url='http://127.0.0.1:'+server.address().port+'/index.html';
  const child=spawn(edge,['--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-component-update',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,url],{windowsHide:true,stdio:'ignore'});
@@ -23,14 +27,46 @@ async function main(){
  try{
   const marker=path.join(profile,'DevToolsActivePort');
   for(let i=0;i<200&&!c;i++){
-   await sleep(120);if(!fs.existsSync(marker))continue;
+   await sleep(120);if(!fs.existsSync(marker)||fs.statSync(marker).mtimeMs<started)continue;
    const u='http://127.0.0.1:'+fs.readFileSync(marker,'utf8').split(/\r?\n/)[0];
    const page=(await targets(u)).find(p=>p.url===url);
    if(page)c=await connect(u,45000,(m,p)=>{if(m==='Page.javascriptDialogOpening'){console.log(p.type,p.message.slice(0,100));c.send('Page.handleJavaScriptDialog',{accept:false}).catch(()=>{})}},page.id)
   }
   await c.send('Page.enable');
   const ev=x=>c.evaluate(x);
-  if(action==='vanilla'){
+  if(legacy){
+    for(let i=0;i<240&&!await ev('!!window.SugarCube?.State');i++)await sleep(250);
+    const sample=fs.readFileSync((process.env.AB_SAMPLE || (()=>{throw Error('Set AB_SAMPLE')})()),'utf8');
+    if(require('crypto').createHash('sha256').update(sample).digest('hex')!==(process.env.AB_SAMPLE_SHA256 || (()=>{throw Error('Set AB_SAMPLE_SHA256')})()))throw Error('sample');
+    const sources=['shared/bytes','shared/zip-store','shared/bounded-lz','backup/current','backup/idb-record','backup/idb-store','backup/legacy-store-reader','backup/archive','backup/clone-protection'].map(n=>fs.readFileSync(path.resolve(__dirname,'../src/'+n+'.js'),'utf8')).join('\n');
+    const test=async function(action,sample,expectedPassage){
+        const store=createBackupStore(window),demo=createDemo(window,store,()=>createArchive(window,{maxEntryBytes:134217728}),()=>{},{page:10,bytes:16777216,document:67108864});
+        const key='dolAutoBackup.backups.v1',seed={text:sample,id:1,ts:Date.now(),app:'demo',mode:'implicit',size:sample.length};
+        if(action==='seed'){
+            localStorage.setItem(key,wireJSON([{...seed,id:2}]));
+            await new Promise((ok,no)=>{
+                const q=indexedDB.open('DoLAutoBackup',1);
+                q.onupgradeneeded=()=>q.result.createObjectStore('backups',{keyPath:'id'}).add(seed);
+                q.onsuccess=()=>{q.result.close();ok()};q.onerror=no;
+            });
+        }
+        const statuses=[];
+        for(const backend of ['idb','localStorage']){
+            const row=(await demo.page(backend)).rows[0];
+            if(row.x.text!==sample)throw Error('source');
+            statuses.push(await demo.migrate(row));
+        }
+        const rows=await store.list();if(rows.length!==2)throw Error('count');
+        if(action==='cold'){
+            const p=createProtection(createCurrent(window),store,()=>{});
+            for(const h of rows){
+                if(!await p.load(h,()=>true)||SugarCube.State.passage!==expectedPassage)throw Error('load');
+            }
+        }
+        return {statuses,passage:SugarCube.State.passage,count:rows.length}
+    };
+    console.log(await ev('(async()=>{'+sources+';return ('+test.toString()+')('+JSON.stringify(action)+','+JSON.stringify(sample)+','+JSON.stringify((process.env.AB_SAMPLE_PASSAGE || (()=>{throw Error('Set AB_SAMPLE_PASSAGE')})()))+')})()'));
+  }else if(action==='vanilla'){
     for(let i=0;i<240&&!await ev('!!window.SugarCube?.State');i++)await sleep(250);
     const file=path.join(root,'B4-downloads','AutoBackup.save');
     const body=fs.readFileSync(file,'utf8');

@@ -38,6 +38,13 @@ async function main(){
   }
   if(!target)throw Error('target');
   client=await connect(endpoint,45000,(method,p)=>{
+    if(action==='phase'&&method==='Runtime.consoleAPICalled'&&p.args?.[0]?.value==='ab-test-rejection')console.log('rejection observation',p.args.map(x=>x.value));if(action==='phase'&&method==='Runtime.exceptionThrown'){
+      const d=p.exceptionDetails;
+      console.log('exception',d.text,d.exception?.className,d.stackTrace?.callFrames?.slice(0,4).map(x=>x.functionName))
+    }
+    if(action==='phase'&&method==='Network.requestWillBeSent'&&/^https?:/.test(p.request.url)&&new URL(p.request.url).origin!==new URL(url).origin){
+      console.log('external-request',new URL(p.request.url).hostname,p.type,p.initiator?.stack?.callFrames?.slice(0,4).map(x=>x.functionName))
+    }
     if(method==='Page.javascriptDialogOpening'){
      console.log(p.type,p.message.includes('iMod is not defined')?'iMod is not defined':p.message.slice(0,180))
      client.send('Page.handleJavaScriptDialog',{accept:['smoke','transfer','receive','phase'].includes(action)&&p.type==='confirm'&&/确认来源可信|确认加载|原版 .save/.test(p.message)}).catch(()=>{})
@@ -45,7 +52,7 @@ async function main(){
   },target.id);
   await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:path.join(root,path.basename(profile)+'-downloads')});
 
-  await client.send('Page.enable');await client.send('Page.navigate',{url});const ev=x=>client.evaluate(x);
+  if(action==='phase'){await client.send('Network.enable');await client.send('Runtime.enable');await client.send('Page.addScriptToEvaluateOnNewDocument',{source:"window.addEventListener('unhandledrejection',e=>{const t=e.reason?.target;console.info('ab-test-rejection',e.reason?.constructor?.name,t?.tagName,t?.tagName==='LINK'&&t.href.endsWith('/style.css')?'style.css':'other')})"})}await client.send('Page.enable');await client.send('Page.navigate',{url});const ev=x=>client.evaluate(x);
   for(let i=0;i<90;i++){
     if(await ev('!!window.SugarCube?.State && !!window.modUtils && document.readyState==="complete"').catch(e=>{if(e.code)throw e;return false}))break;
     await pause(500)
@@ -73,6 +80,8 @@ async function main(){
  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1})
+
+
 
 
 

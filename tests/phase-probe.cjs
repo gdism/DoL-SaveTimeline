@@ -39,6 +39,19 @@ module.exports=async({client,ev,pause,side,root,probe,profile,version})=>{
     });
     await phase('release',()=>{AutoBackup2Backup.release('test');return true})
  }else{
+    const source=require('fs').readFileSync(path.resolve(__dirname,'../src/backup/idb-record.js'),'utf8');
+    const fingerprint=()=>ev('(async()=>{'+source+';return ('+(async function(){
+        const hashes=[];
+        for(const k of await AutoBackup2Backup.game.keys()){
+            const pair=await AutoBackup2Backup.game.slot(k);
+            const bytes=new TextEncoder().encode(JSON._real_stringify(encodeIDBRecordGraph(pair,16000000)));
+            hashes.push([k,new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)).toHex()])
+        }
+        const legacy=localStorage.getItem(SugarCube.Story.domId+'.saves')||'';
+        return {hashes,legacy:new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(legacy))).toHex()};
+    }).toString()+')()})()');
+    const before=await fingerprint();
+    console.log('keys',before.hashes.map(x=>x[0]));
     const file=path.join(root,'A'+path.basename(profile).slice(1)+'-downloads','AutoBackup.zip');
     await ev("AutoBackup2Backup.shell.open('restore')");
     const {root:doc}=await client.send('DOM.getDocument',{depth:0});
@@ -46,6 +59,12 @@ module.exports=async({client,ev,pause,side,root,probe,profile,version})=>{
     await ev('window.phaseTasks=[];window.phaseStart=performance.now();true');
     await client.send('DOM.setFileInputFiles',{nodeId,files:[file]});
     await phaseWait();
+    await ev("document.querySelector('#ab2-import-commit').click()");
+    for(let n=0;n<300;n++){await pause(100);if(await ev("document.querySelector('#ab2-operation button:nth-of-type(2)').hidden"))break}
+    console.log('second import',await ev("document.querySelector('#ab2-operation span').textContent"));
+    const after=await fingerprint();
+    if(JSON.stringify(before)!==JSON.stringify(after))throw Error('native graph changed');
+    console.log('native graph hashes unchanged',after.hashes.length)
     async function phaseWait(){
         for(let i=0;i<300;i++){
             await pause(100);
@@ -56,5 +75,6 @@ module.exports=async({client,ev,pause,side,root,probe,profile,version})=>{
  }
  console.log('origins',await run(()=>performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)&&new URL(x.name).origin!==location.origin).map(x=>[x.initiatorType,new URL(x.name).hostname,Math.round(x.startTime)]))); console.log('external resource attempts',await ev("performance.getEntriesByType('resource').filter(x=>/^https?:/.test(x.name)&&new URL(x.name).origin!==location.origin).length"));
 }
+
 
 
