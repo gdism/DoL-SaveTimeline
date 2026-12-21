@@ -54,9 +54,10 @@ async function main(){
   await pause(1200)
   const probe=await ev("({mods:modUtils.getModListNameNoAlias(),stored:await_placeholder,launch:document.querySelectorAll('#ab2-shell-launch').length,api:!!window.AutoBackup2Backup,err:window.abBootError,db:window.idb?.dbName,slots:window.idb?.saveDetails?.map(x=>x.slot),passage:SugarCube.State.passage})".replace('await_placeholder','null'))
   probe.stored=await ev('modUtils.getModLoadController().listModIndexDB()')
-  console.log(probe)
+    probe.slots=await ev('new Promise((ok,no)=>{const r=indexedDB.open(idb.dbName);r.onupgradeneeded=()=>r.transaction.abort();r.onerror=no;r.onsuccess=()=>{const q=r.result.transaction("saves").objectStore("saves").getAllKeys();q.onsuccess=()=>ok(q.result);r.result.close()}})')
+  console.log({...probe,stored:probe.stored.slice(26),mods:probe.mods.slice(-4)},await ev('[typeof window.DoLSave,typeof window.LZString,typeof JSON._real_parse,typeof window.TimeHandle,typeof window.SugarCube.Save.deserialize]'))
   if(action==='install'){
-    console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');await c.addModIndexDB(j.name,b);return c.listModIndexDB()})()"))
+    console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');const list=await c.listModIndexDB();if(list.includes('AutoBackup2-backup-only'))await c.removeModIndexDB('AutoBackup2-backup-only');if(list.includes(j.name))await c.removeModIndexDB(j.name);await c.addModIndexDB(j.name,b);return (await c.listModIndexDB()).slice(26)})()"))
   }else if(action!=='probe')await require('../tests/device.cjs')({action,side,client,ev,pause,root,probe})
  }finally{
   if(client){await client.send('Browser.close').catch(()=>{});client.close()}
@@ -66,6 +67,7 @@ async function main(){
  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1})
+
 
 
 
