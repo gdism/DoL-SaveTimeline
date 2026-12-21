@@ -42,7 +42,7 @@ function createFirstExportStore(host) {
                         const row = request.result;
                         if (replacement) {
                             const equal = (a, b) => a == null ? b == null : b != null &&
-                                Object.keys(a).length === 4 && Object.keys(b).length === 4 &&
+                                a.firstExport && b.firstExport ? a.gameId===b.gameId && a.firstExport.answer===b.firstExport.answer : b!=null && Object.keys(a).length === 4 && Object.keys(b).length === 4 &&
                                 ['gameId','schemaVersion','text','sha256'].every(key => a[key] === b[key]);
                             replacement.check?.();
                             if (equal(row, candidate)) result = { committed: false };

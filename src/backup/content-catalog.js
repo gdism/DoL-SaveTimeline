@@ -1,7 +1,7 @@
 
 function setupTransfer(api){
     const {shell,el,button,check,pack,log,store,prepare,say}=api,s=shell.slots;
-    if(typeof setupManagement==='function')setupManagement(api);
+
     const first=createFirstExportStore(window),gameId=SugarCube.Story.domId;
     const read=()=>first.read(gameId);
     async function answer(value){
@@ -56,6 +56,7 @@ function setupTransfer(api){
     sync();button(advanced,'准备自选 ZIP',signal=>pack(signal,false),'ab2-selected-export');
     const demo=el(s.cloneImport,'details');el(demo,'summary','早期 Demo 测试版（旧 DolAutoBackup）');
     const limits=api.demoLimits={page:10,bytes:16777216,document:67108864};
+    setupManagement(api);
     const reader=createDemo(window,store,api.archive,log,limits);
     const area=el(demo,'div');
     async function page(source,after){

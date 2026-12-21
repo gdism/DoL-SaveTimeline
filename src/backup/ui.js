@@ -46,7 +46,7 @@ function installActions(api){
     }
     async function run(stage,fn){
         if(running){log('operation','busy');return}
-        release('selection');const start=performance.now();running=new AbortController();
+        release('selection');const start=performance.now();running=new AbortController();api.operationId=crypto.randomUUID();
         cancel.hidden=false;say('正在处理…');log(stage,'start');
         try{
             await fn(running.signal);

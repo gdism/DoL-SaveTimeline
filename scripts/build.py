@@ -9,7 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT/'package.json').read_text('utf8'))['version']
 COMMON = []
-BACKUP = ["src/shared/"+n+".js" for n in ("bytes","bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
+BACKUP = ["src/shared/"+n+".js" for n in ("bytes","bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","operation-audit","library-ui","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
 STUB = ["src/profiles/pending.js"]
 PROFILES = {"backup-only": BACKUP, "rewind-only": STUB, "combined": BACKUP + STUB}
 

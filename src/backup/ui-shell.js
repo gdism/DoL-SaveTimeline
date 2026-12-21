@@ -245,7 +245,7 @@ function installAutoBackupShell(host, api, hooks) {
     function buildRewindPage(page) {
         const sec = makeSection(page, '步进回溯与窗口恢复');
         slots.rewindUI = el('div', undefined, sec.box);
-        const absent = el('p', '当前安装的是仅备份包，未启用步进回溯功能。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。', sec.box);
+        const absent = el('p', '回溯模块待 1.0.0 启用。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。', sec.box);
         absent.id = 'ab2-rewind-absent-note';
         slots.rewindAbsent = absent;
     }
@@ -278,7 +278,7 @@ function installAutoBackupShell(host, api, hooks) {
         el('p', '把 AutoBackup 运行记录导出为 .jsonl 文本文件，排查问题时可发给开发者核对。', logSec.box);
         const logBtn = el('button', '导出运行日志 (.jsonl)', logSec.box);
         logBtn.type = 'button'; logBtn.id = 'ab2-export-log';
-        on(logBtn, 'click', exportLog);
+
         const logNote = el('p', '', logSec.box);
         logNote.id = 'ab2-export-log-note'; logNote.setAttribute('role', 'status');
 
@@ -314,7 +314,7 @@ function installAutoBackupShell(host, api, hooks) {
         const ul = el('ul', undefined, infoSec.box);
         for (const item of [
             '早期 Demo 测试版（旧 DolAutoBackup） 可在恢复与导入页迁入。',
-            '手动网盘导出/导入入口（后续版本预留）。'
+            '手动云接口只在主动调用时工作。'
         ]) el('li', item, ul);
     }
 
@@ -323,16 +323,16 @@ function installAutoBackupShell(host, api, hooks) {
         const ol = el('ol', undefined, s1.box);
         for (const step of [
             '换机备份：打开「全量备份」→ 点上方「准备完整备份包」→ 就绪后点「下载完整备份包」保存到本地。',
-            '换机导入：新设备打开「恢复与导入」→ 选 ZIP → 可先「只读预览 ZIP」核对模组与版本 → 点「校验并保存保险备份」→ 勾选确认 →「确认导入并恢复」。',
-            '日常救档：进入「备份库」在「已载入存档」或「自动备份库」里找回存档，或在「回溯」页按步恢复。'
+            '换机导入：新设备打开「恢复与导入」→ 选 ZIP → 核对模组与版本 → 勾选并确认导入独立库 → 在备份库加载。',
+            '日常救档：进入「备份库」在「已载入存档」或「自动备份库」里找回存档，回溯待 1.0.0 启用。'
         ]) el('li', step, ol);
 
         const s2 = makeSection(page, '常见疑问');
         const faq = el('ul', undefined, s2.box);
         for (const q of [
             '游戏原生槽位安全吗？安全。本工具所有导入、恢复、保存与撤回均不覆盖游戏原生槽位，导入的存档统一放在独立的「已载入存档」库中。',
-            '标题页 / 禁存页为什么不能做完整换机包？游戏在这些页面禁止采集当前进度；此时可点「另行准备仅含已有存档的应急包」先导出已有槽位与自动备份。',
-            '看到“含不兼容模组数据”是不是存档坏了？不是存档损坏，而是个别模组自定义对象无法安全序列化，为防损坏数据才拒绝保存该项。',
+            '标题页与禁存页可打包已有槽位和备份库，自动跳过当前局。',
+            '预览未解析的字段由游戏加载时处理，请确认存档来源可信。',
             '把鼠标停在任意页签或按钮上 0.5 秒，会弹出该按钮的作用与风险说明。'
         ]) el('li', q, faq);
 
@@ -342,41 +342,6 @@ function installAutoBackupShell(host, api, hooks) {
             const li = el('li', undefined, ul);
             el('strong', TIPS[key][0], li);
             li.appendChild(doc.createTextNode('：' + TIPS[key][1]));
-        }
-    }
-
-    async function exportLog() {
-        const note = doc.getElementById('ab2-export-log-note');
-        const setNote = text => { if (note && !disposed) note.textContent = text; };
-        if (!api || typeof api.prepareRuntimeLogJSONL !== 'function') {
-            setNote('日志导出接口不可用。');
-            return;
-        }
-        setNote('正在导出运行日志…');
-        try {
-            const result = await api.prepareRuntimeLogJSONL({ maxEntries: 20000, maxBytes: 16777216 }, {});
-            if (disposed) return;
-            if (!result?.ok) {
-                setNote('导出失败：' + (result?.code || '未知原因') + (result?.details?.reason ? '（' + result.details.reason + '）' : ''));
-                return;
-            }
-            const text = result.value?.text || '';
-            if (!text) { setNote('当前运行日志为空：尚未产生可导出的记录。'); return; }
-            const BlobCtor = host.Blob || win?.Blob;
-            const UrlApi = host.URL || win?.URL;
-            if (typeof BlobCtor !== 'function' || typeof UrlApi?.createObjectURL !== 'function') {
-                setNote('导出失败：当前环境不支持本地文件下载。');
-                return;
-            }
-            const name = 'AutoBackup2-log-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jsonl';
-            const url = UrlApi.createObjectURL(new BlobCtor([text], { type: 'application/x-ndjson;charset=utf-8' }));
-            const link = doc.createElement('a');
-            link.href = url; link.download = name;
-            doc.body.appendChild(link); link.click(); link.remove();
-            setTimer(() => { try { UrlApi.revokeObjectURL(url); } catch (_) {} }, 4000);
-            setNote('已请求下载 ' + name + '（共 ' + (result.value.entries || 0) + ' 条，' + (result.value.byteCount || text.length) + ' 字节）。');
-        } catch (error) {
-            setNote('导出失败：' + String(error?.message || error));
         }
     }
 
