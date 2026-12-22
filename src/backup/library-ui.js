@@ -16,7 +16,7 @@ function setupManagement(api){
             });
         }
         if(data.active!=='medium'&&!Object.hasOwn(profiles,data.active))throw Error('找不到所选参数档');
-        return {profiles,active:data.active,logging:data.logging!==false}
+        return {layout:shell.normalizeLayout(data.layout),profiles,active:data.active,logging:data.logging!==false}
     }
     const audit=createAudit(window,()=>config.logging);
     api.audit=(stage,code,d)=>audit.log(stage,code,api.operationId,d);
@@ -35,7 +35,7 @@ function setupManagement(api){
     function apply(d,persist=true){
         const c=validate(d);
         if(persist)localStorage.setItem(key,wireJSON(c));
-        config=c;const p=config.profiles[config.active]||medium;
+        config=c;shell.configure(c.layout);const p=config.profiles[config.active]||medium;
         for(const k of Object.keys(api.budget))api.budget[k]=p[k];
         Object.assign(api.demoLimits,{page:p.page,bytes:p.bytes,document:p.document});
         toggle.checked=config.logging;
@@ -43,6 +43,12 @@ function setupManagement(api){
         for(const name of ['medium',...Object.keys(config.profiles)])el(select,'option',name).value=name;
         select.value=config.active;display();activeLabel.textContent='当前生效 · '+config.active+'（重启后保留）';
     }
+    api.saveLayout=layout=>{
+        const next={...config,layout:shell.normalizeLayout(layout)};
+        localStorage.setItem(key,wireJSON(next));
+        config=next;
+        shell.configure(next.layout);
+    };
     api.validateSettings=validate;
     api.applySettings=apply;select.onchange=()=>{display();log('profile','selected',{profile:select.value,message:'查看参数档 '+select.value})};
     toggle.onchange=()=>apply({...config,logging:toggle.checked});
@@ -71,25 +77,25 @@ function setupManagement(api){
     }catch(e){log('table','defaults',{message:e.message})}
     const persist=()=>localStorage.setItem(prefsKey,wireJSON(prefs));
     el(document.head,'style',`
-    #ab2-shell .ab2-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.35;margin:5px 0}
-    #ab2-shell .ab2-table :is(td,th){padding:4px 3px;text-align:left;border-bottom:1px solid #555;vertical-align:middle}
-    #ab2-shell .ab2-table label{display:inline-flex;margin:0 3px;vertical-align:middle}
-    #ab2-shell .ab2-table th{background:#303030;color:#ddd}
-    #ab2-shell .ab2-table tr:hover{background:#222}
-    #ab2-shell .ab2-table button,#ab2-shell .ab2-footer button{padding:3px 6px!important;margin:1px;font:inherit;line-height:1.35;background:#383838;border:1px solid #666;color:white;min-width:0}
-    #ab2-shell button.ab2-blue{background:#235aae;border-color:#527dd3}
-    #ab2-shell button.ab2-red{background:#a0222b;border-color:#d15357}
-    #ab2-shell button.ab2-light{background:transparent;color:#b1cae9;border-color:transparent;padding:2px!important;font-size:13px}
-    #ab2-shell button.ab2-star{color:#ffcf57;background:transparent;border:0;padding:0!important}
-    #ab2-shell .ab2-table button:hover,#ab2-shell .ab2-footer button:hover{filter:brightness(1.4);text-decoration:underline}
-    #ab2-shell .ab2-table button:disabled,#ab2-shell .ab2-footer button:disabled{opacity:.45;cursor:default}
-    #ab2-shell .ab2-clip{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-    #ab2-shell .ab2-end{float:right;margin-left:4px}
-    #ab2-shell .ab2-footer{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:14px;margin:6px 0}
-    #ab2-shell .ab2-footer input[type=number]{width:4em;min-width:0;text-align:center}
-    #ab2-shell .ab2-table .ab2-latest{color:#67e883}
-    #ab2-shell .ab2-table .ab2-clock{color:#ffa0cf}
-    @media(max-width:1000px){#ab2-shell .ab2-table{min-width:710px}}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.35;margin:5px 0}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table :is(td,th){padding:4px 3px;text-align:left;border-bottom:1px solid #555;vertical-align:middle}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table label{display:inline-flex;margin:0 3px;vertical-align:middle}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table th{background:#303030;color:#ddd}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table tr:hover{background:#222}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table button,:is(#ab2-shell,#ab2-native-overlay-host) .ab2-footer button{padding:3px 6px!important;margin:1px;font:inherit;line-height:1.35;background:#383838;border:1px solid #666;color:white;min-width:0}
+    :is(#ab2-shell,#ab2-native-overlay-host) button.ab2-blue{background:#235aae;border-color:#527dd3}
+    :is(#ab2-shell,#ab2-native-overlay-host) button.ab2-red{background:#a0222b;border-color:#d15357}
+    :is(#ab2-shell,#ab2-native-overlay-host) button.ab2-light{background:transparent;color:#b1cae9;border-color:transparent;padding:2px!important;font-size:13px}
+    :is(#ab2-shell,#ab2-native-overlay-host) button.ab2-star{color:#ffcf57;background:transparent;border:0;padding:0!important}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table button:hover,:is(#ab2-shell,#ab2-native-overlay-host) .ab2-footer button:hover{filter:brightness(1.4);text-decoration:underline}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table button:disabled,:is(#ab2-shell,#ab2-native-overlay-host) .ab2-footer button:disabled{opacity:.45;cursor:default}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-clip{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-end{float:right;margin-left:4px}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-footer{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:14px;margin:6px 0}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-footer input[type=number]{width:4em;min-width:0;text-align:center}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table .ab2-latest{color:#67e883}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-table .ab2-clock{color:#ffa0cf}
+    @media(max-width:1000px){:is(#ab2-shell,#ab2-native-overlay-host) .ab2-table{min-width:710px}}
     `);
     const pages={loaded:1,implicit:1};
     api.table=(box,rows,library,refresh,save,load,preview)=>{
@@ -128,7 +134,7 @@ function setupManagement(api){
             const chosen=[...selected].map(h=>({header:h,read:()=>get(h)}));
             if(!chosen.length)throw Error('请先选择存档');
             prepare((await api.archive().pack(chosen,{},[],{signal})).bytes,'AutoBackup-selected.zip');
-        },'','ab2-selected-save').title='导出所选无损 ZIP';
+        },'',loaded?'ab2-selected-save':'ab2-implicit-selected-save').title='导出所选无损 ZIP';
         if(loaded)tool(bottom,'读取外部文件…',()=>{
             shell.open('restore');document.getElementById('ab2-native-restore-file').click();
         }).title='选择 .save 导入独立库';
@@ -146,7 +152,7 @@ function setupManagement(api){
         size.onchange=()=>{prefs.size=Math.min(200,Math.max(1,Math.trunc(+size.value)));size.value=prefs.size;persist();go(1)};
         const switches=el(box,'div','操作时需要确认：');switches.className='ab2-footer';
         for(const [k,label] of [['replace','覆盖'],['load','读取'],['remove','删除']]){
-            const c=check(switches,label,prefs[k]);c.id='ab2-confirm-'+k;
+            const c=check(switches,label,prefs[k]);c.id=(loaded?'ab2-confirm-':'ab2-implicit-confirm-')+k;
             c.onchange=()=>{prefs[k]=c.checked;persist()};
         }
         function go(n){

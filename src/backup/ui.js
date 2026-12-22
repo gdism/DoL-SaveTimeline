@@ -34,7 +34,7 @@ function installActions(api){
     let running,download;
     const undo=button(status,'撤回',async()=>{await protect.undo(running.signal);say('已撤回')},'ab2-undo');
     undo.hidden=true;
-    const cancel=el(status,'button','取消');cancel.onclick=()=>{running?.abort();release('cancel')};
+    const cancel=el(status,'button','取消');cancel.hidden=true;cancel.onclick=()=>{running?.abort();release('cancel')};
     el(status,'button','关闭').onclick=()=>{status.hidden=true};
     function release(reason){
         if(!download)return;
@@ -116,11 +116,11 @@ function installActions(api){
         panel.scrollIntoView({block:'nearest'});
     }
     el(document.head,'style',`
-    #ab2-shell .ab2-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:6px;margin:8px 0}
-    #ab2-shell .ab2-cards>div{background:#202023;padding:6px;border:1px solid #555}
-    #ab2-shell .ab2-preview{font-size:14px;line-height:1.5;padding:6px;color:#ddd;background:#12161d;border-left:3px solid #578ad4;clear:both}
-    #ab2-shell .ab2-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-    #ab2-shell .ab2-actions button{flex:1 1 210px;padding:10px!important;font-weight:bold;background:#2457a4}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:6px;margin:8px 0}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-cards>div{background:#202023;padding:6px;border:1px solid #555}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-preview{font-size:14px;line-height:1.5;padding:6px;color:#ddd;background:#12161d;border-left:3px solid #578ad4;clear:both}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-actions button{flex:1 1 210px;padding:10px!important;font-weight:bold;background:#2457a4}
     `);
     const native=el(s.backupUI,'div','','ab2-native-list');
     const chosen=new Set();
@@ -242,7 +242,7 @@ function installActions(api){
             const f=n.files[0];log('user','file',{target:f?.name,bytes:f?.size,message:'选择文件 '+f?.name});return;
         }
         const value=type==='change'?(n.type==='checkbox'?n.checked:n.type==='number'||n.tagName==='SELECT'?n.value:'已修改'):'';
-        log('user',type,{target,message:(type==='click'?'点击 ':'修改 ')+(n.tagName==='SELECT'?'参数档':label)+' '+value});
+        log('user',type,{target,message:(type==='click'?'点击 ':'修改 ')+(n.tagName==='SELECT'?(n.dataset.label||'参数档'):label)+' '+value});
     },true);
     setupTransfer(api);
     diagnostics();

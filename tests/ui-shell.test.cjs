@@ -300,3 +300,20 @@ test('rewind-only build profile excludes ui-shell.js', () => {
     const report=JSON.parse(fs.readFileSync(path.join(__dirname,'../build',version,'build-report.json'),'utf8'));
     for(const r of report)assert.equal(r.sources.includes('src/backup/ui-shell.js'), r.profile!=='rewind-only');
 });
+test('layout defaults, independent orders and safe fallback for removed library routes', () => {
+    const {shell} = createMockEnv(true);
+    const defaults = shell.normalizeLayout();
+    assert.equal(defaults.main.join(), 'backup,restore,rewind,library,settings,other,help');
+    assert.equal(defaults.native.join(), 'settings');
+    assert.equal(defaults.home, 'backup');
+    assert.equal(defaults.first, 'original');
+    assert.equal(defaults.sidebar, true);
+    const custom = shell.normalizeLayout({main:['settings','settings','unknown'],native:['library','settings','library'],first:'library-implicit',home:'library',sidebar:false});
+    assert.equal(custom.main[0], 'settings');
+    assert.equal(custom.main.length, 7);
+    assert.equal(custom.native.join(), 'library,settings');
+    assert.equal(custom.first, 'library-implicit');
+    assert.equal(custom.sidebar, false);
+    assert.equal(shell.normalizeLayout({...custom,native:[]}).first,'original');
+    assert.equal(shell.normalizeLayout({...custom,native:[]}).home,'library');
+});

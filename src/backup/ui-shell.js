@@ -9,8 +9,9 @@ function installAutoBackupShell(host, api, hooks) {
     const TABS = [
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
         { key: 'restore', label: '恢复与导入', hint: '导入全量备份 ZIP、导入单个 .save 存档，或核对/继续/撤回之前的导入操作。' },
-        { key: 'rewind', label: '回溯', hint: '按步骤查看并恢复游戏进度（组合包可用；仅备份包会提示未启用）。' },
+        { key: 'rewind', label: '回溯', hint: '回溯功能暂未启用。' },
         { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
+        { key: 'settings', label: '设置', hint: '调整入口、页签顺序和默认页面。' },
         { key: 'other', label: '其他', hint: '导出运行日志 (.jsonl)、集中管理全部性能与额度参数、查看首次使用提示状态。' },
         { key: 'help', label: '帮助', hint: '三步上手指南、常用按钮说明与常见疑问解答。' }
     ];
@@ -184,7 +185,9 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     function jumpToOtherBudget(sectionId) {
-        selectTab('other');
+        if (nativeKey && layout.native.includes('other')) embed('other');
+        else if (nativeKey) openShell('other');
+        else selectTab('other');
         const target = doc.getElementById(sectionId);
         if (target) {
             const det = target.querySelector?.('details');
@@ -200,22 +203,220 @@ function installAutoBackupShell(host, api, hooks) {
         return { grid, box };
     }
 
+    const keys = TABS.map(t => t.key);
+    const label = key => TABS.find(t => t.key === key)?.label;
+    function normalizeLayout(value) {
+        const data = value || {};
+        const valid = list => [...new Set(Array.isArray(list) ? list.filter(k => keys.includes(k)) : [])];
+        const main = [...new Set([...valid(data.main), ...keys])];
+        const native = Array.isArray(data.native) ? valid(data.native) : ['settings'];
+        const allowed = (key, list) => list.includes(key === 'library-implicit' ? 'library' : key);
+        return { main, native, sidebar: data.sidebar !== false,
+            home: allowed(data.home, main) ? data.home : 'backup',
+            first: allowed(data.first, native) ? data.first : 'original' };
+    }
+    let layout = normalizeLayout(), nativeKey = '', nativeHost, currentTabs;
+    const pages = new Map(), anchors = new Map();
+    function record(code, message, target, start) {
+        api.audit?.('layout', code, { message, target, durationMs: performance.now() - start });
+    }
+    function configure(data) {
+        layout = normalizeLayout(data);
+        const bar = doc.getElementById('ab2-overlay-tabs');
+        for (const key of layout.main) bar.appendChild(doc.getElementById('ab2-tab-' + key));
+        renderSettings();
+        ensureLauncher();
+        syncNative();
+    }
+    function update(patch, message) {
+        const start = performance.now();
+        try {
+            api.saveLayout(patch ? {...layout, ...patch} : normalizeLayout());
+            record('saved', message, Object.keys(patch || {})[0] || 'reset', start);
+        } catch (error) {
+            renderSettings();
+            record('error', '保存界面设置失败 ' + error.message, 'RuntimeSettings', start);
+            api.say?.('无法保存界面设置，请检查浏览器存储空间');
+        }
+    }
+    function renderSettings() {
+        const page = pages.get('settings');
+        page.replaceChildren();
+        const general = makeSection(page, '入口与默认页面').box;
+        function check(parent, id, title, value, change) {
+            const row = el('label', undefined, parent);
+            const input = el('input', undefined, row);
+            input.id = 'ab2-' + id;
+            input.type = 'checkbox';
+            input.checked = value;
+            input.dataset.label = title;
+            input.onchange = () => change(input.checked);
+            el('span', title, row);
+        }
+        function choice(key, title, list) {
+            const row = el('label', undefined, general);
+            el('span', title, row);
+            const select = el('select', undefined, row);
+            select.id = 'ab2-' + key;
+            select.dataset.label = title;
+            if (key === 'first') el('option', '游戏原版「存档」页', select).value = 'original';
+            for (const k of list) {
+                if (k === 'library') {
+                    el('option', '备份库（已载入存档）', select).value = k;
+                    el('option', '备份库（自动备份库）', select).value = 'library-implicit';
+                } else el('option', label(k), select).value = k;
+            }
+            select.value = layout[key];
+            select.onchange = () => update({[key]:select.value}, title + ' → ' + select.selectedOptions[0].textContent);
+        }
+        choice('home', '点击侧栏「备份与恢复」时打开', layout.main);
+        choice('first', '点击游戏「存档」时打开', layout.native);
+        check(general, 'sidebar', '在游戏进行过程中显示侧栏「备份与恢复」按钮', layout.sidebar,
+            sidebar => update({sidebar}, '游戏内侧栏入口' + (sidebar ? '显示' : '隐藏')));
+        el('small', '游戏主菜单页将始终保留显示该按钮，防止误关全部入口。', general);
+        const grid = el('div', undefined, page, 'settingsGrid');
+        for (const scope of ['main', 'native']) {
+            const list = layout[scope], mapped = scope === 'native';
+            const title = mapped ? '原生存档窗 · 勾选并排序' : '独立窗口 · 页签排序';
+            const box = el('div', undefined, grid, 'settingsToggleItem');
+            el('div', title, box, 'card-title');
+            for (const k of [...list, ...keys.filter(k => !list.includes(k))]) {
+                const row = el('div', undefined, box, 'ab2-order');
+                const i = list.indexOf(k);
+                if (mapped) check(row, 'map-' + k, label(k), i >= 0, enabled => {
+                    const native = enabled ? [...list,k] : list.filter(v => v !== k);
+                    const fallback = normalizeLayout({...layout,native}).first !== layout.first;
+                    update({native}, (enabled ? '映射' : '取消映射') + label(k) + (fallback ? '，默认页回到游戏存档' : ''));
+                });
+                else el('span', label(k), row);
+                if (i < 0) continue;
+                for (const d of [-1,1]) {
+                    const btn = el('button', d < 0 ? '上移' : '下移', row);
+                    btn.id = 'ab2-' + scope + '-' + k + (d < 0 ? '-up' : '-down');
+                    btn.type = 'button';
+                    btn.disabled = !list[i+d];
+                    btn.onclick = () => {
+                        const order = list.slice();
+                        [order[i],order[i+d]] = [order[i+d],order[i]];
+                        update({[scope]:order}, title + ' → ' + order.map(label).join('、'));
+                    };
+                }
+            }
+        }
+        const reset = el('button', '恢复默认界面设置', page);
+        reset.id = 'ab2-layout-reset';
+        reset.type = 'button';
+        reset.onclick = () => update(null, '恢复默认界面设置');
+    }
+    function releasePage() {
+        if (!nativeKey) return;
+        const start = performance.now(), key = nativeKey;
+        hideTip();
+        anchors.get(key).after(pages.get(key));
+        nativeHost.parentElement?.classList.remove('ab2-embedded');
+        nativeHost.remove();
+        nativeKey = '';
+        for (const b of currentTabs?.children || []) {
+            if (b.dataset.ab2Selected) {
+                b.classList.add('tab-selected');
+                delete b.dataset.ab2Selected;
+            }
+            if (b.dataset.ab2Page) b.classList.remove('tab-selected');
+        }
+        record('return', '页面归还独立窗口 · ' + label(key), key, start);
+    }
+    function embed(key) {
+        const start = performance.now();
+        releasePage();
+        if (!layout.native.includes(key)) return;
+        if (!shell.hidden) closeShell();
+        const content = doc.getElementById('customOverlayContent');
+        if (!nativeHost) {
+            nativeHost = el('div');
+            nativeHost.id = 'ab2-native-overlay-host';
+            installTipDelegation(nativeHost);
+        }
+        content.classList.add('ab2-embedded');
+        content.appendChild(nativeHost);
+        nativeHost.appendChild(pages.get(key));
+        nativeKey = key;
+        syncSelection();
+        selectTab(key);
+        content.scrollTop = 0;
+        record('mount', '原生窗口显示 · ' + label(key) + (key === 'library' ? '/' + activeLibSub : ''), key, start);
+    }
+    // SugarCube sets its initial selection asynchronously after rendering the title.
+    function syncSelection() {
+        if (!nativeKey || !currentTabs) return;
+        for (const b of currentTabs.children) {
+            if (b.dataset.ab2Page) b.classList.toggle('tab-selected', b.dataset.ab2Page === nativeKey);
+            else if (b.classList.contains('tab-selected')) {
+                b.dataset.ab2Selected = '1';
+                b.classList.remove('tab-selected');
+            }
+        }
+    }
+    function syncNative() {
+        const bar = doc.querySelector?.('#customOverlay:not(.hidden)[data-overlay="saves"] #overlayTabs');
+        const start = performance.now();
+        const opening = bar && bar !== currentTabs;
+        if (bar !== currentTabs) {
+            releasePage();
+            currentTabs?.querySelectorAll('[data-ab2-page]').forEach(b => b.remove());
+            currentTabs = bar;
+        }
+        if (!bar) return;
+        if (opening && !shell.hidden) closeShell();
+        if (nativeKey && (!layout.native.includes(nativeKey) || !nativeHost.isConnected)) releasePage();
+        const order = [...bar.querySelectorAll('[data-ab2-page]')].map(b => b.dataset.ab2Page);
+        if (order.join() !== layout.native.join()) {
+            bar.querySelectorAll('[data-ab2-page]').forEach(b => b.remove());
+            for (const key of layout.native) {
+                const b = el('button', label(key), bar, 'link-internal macro-button');
+                b.type = 'button';
+                b.id = 'ab2-native-' + key;
+                b.dataset.ab2Page = key;
+                b.classList.toggle('tab-selected', key === nativeKey);
+                b.onclick = () => embed(key);
+            }
+            record('tabs', '更新存档窗口子页 · ' + layout.native.map(label).join('、'), 'native', start);
+        }
+        syncSelection();
+        if (opening) {
+            record('open', '打开原生存档窗口，默认页 ' + layout.first, layout.first, start);
+            if (layout.first !== 'original') embed(resolvePage(layout.first));
+        }
+    }
+    function resolvePage(value) {
+        if (value === 'library-implicit') { activeLibSub = 'implicit'; return 'library'; }
+        if (value === 'library') activeLibSub = 'loaded';
+        return value;
+    }
     function ensureLauncher() {
         if (disposed) return;
-        const sidebar = doc.getElementById('ui-bar-body') || doc.body;
-        const existing = doc.getElementById('ab2-shell-launch');
-        if (existing) {
-            launchBtn = existing;
-            if (sidebar && existing.parentNode !== sidebar) sidebar.appendChild(existing);
-            return;
+        const start = win.performance?.now() || 0;
+        const menu = doc.getElementById('overlayButtons');
+        const sidebar = menu || doc.getElementById('story-caption') || doc.getElementById('ui-bar-body') || doc.body;
+        if (!launchBtn) {
+            launchBtn = el('button', '备份与恢复');
+            launchBtn.id = 'ab2-shell-launch';
+            launchBtn.type = 'button';
+            launchBtn.title = '打开 AutoBackup 备份与恢复窗口';
+            on(launchBtn, 'click', () => openShell(resolvePage(layout.home)));
         }
-        launchBtn = el('button', '备份与恢复', sidebar);
-        launchBtn.id = 'ab2-shell-launch';
-        launchBtn.type = 'button';
-        launchBtn.title = '打开 AutoBackup 备份与恢复窗口';
-        on(launchBtn, 'click', () => openShell('backup'));
+        const visible = win.SugarCube?.State?.passage === 'Start' || layout.sidebar;
+        const changed = launchBtn.parentNode !== sidebar || launchBtn.hidden === visible;
+        if (!changed) return;
+        const stale = doc.getElementById(launchBtn.id);
+        if (stale && stale !== launchBtn) stale.remove();
+        launchBtn.hidden = !visible;
+        if (launchBtn.parentNode !== sidebar) {
+            const split = menu?.querySelector('.sidebarButtonSplit');
+            if (split) split.after(launchBtn);
+            else sidebar.appendChild(launchBtn);
+        }
+        record('sidebar', '侧栏入口' + (visible ? '显示' : '隐藏') + ' · ' + sidebar.id, sidebar.id, start);
     }
-
     function buildBackupPage(page) {
         const top = makeSection(page, '换机完整备份包 · 固定打包全部 9 类数据（一键换机首选）');
         slots.fullExport = el('div', undefined, top.box);
@@ -377,7 +578,16 @@ function installAutoBackupShell(host, api, hooks) {
         shell.setAttribute('aria-modal', 'false');
         shell.setAttribute('aria-label', 'AutoBackup 备份与恢复');
 
-        const style = el('style', CSS, shell);
+        const style = el('style', CSS.replaceAll('#ab2-shell ', ':is(#ab2-shell,#ab2-native-overlay-host) ') + `
+            #ab2-shell-launch[hidden]{display:none!important}
+            #overlayButtons #ab2-shell-launch{grid-column:1/-1;margin:2px 0}
+            .ab2-order{display:flex;align-items:center;gap:4px;min-height:36px}
+            .ab2-order>:first-child{flex:1}
+            #customOverlayContent.ab2-embedded>:not(#ab2-native-overlay-host),
+            #customOverlay:has(.ab2-embedded) .dgs-titlebar{display:none!important}
+            #customOverlay[data-overlay="saves"] #overlayTabs:has([data-ab2-page]){display:flex!important;flex-wrap:wrap;width:auto!important}
+            #ab2-native-overlay-host{padding:8px;overflow:auto;color:var(--000,#fff)}
+        `, shell);
         style.id = 'ab2-shell-style';
 
         const overlay = el('div', undefined, shell, 'customOverlay ab2-overlay');
@@ -410,6 +620,12 @@ function installAutoBackupShell(host, api, hooks) {
 
             const page = el('div', undefined, content, 'ab2-page');
             page.setAttribute('data-page', tab.key);
+            pages.set(tab.key,page);
+            if (doc.createComment) {
+                const anchor = doc.createComment('ab2-' + tab.key);
+                content.insertBefore(anchor,page);
+                anchors.set(tab.key,anchor);
+            }
             if (tab.key === 'backup') buildBackupPage(page);
             else if (tab.key === 'restore') buildRestorePage(page);
             else if (tab.key === 'rewind') buildRewindPage(page);
@@ -558,7 +774,7 @@ function installAutoBackupShell(host, api, hooks) {
         if (t2) { t2.classList?.toggle('active', activeLibSub === 'implicit'); t2.setAttribute('aria-selected', String(activeLibSub === 'implicit')); }
         if (p1) p1.hidden = activeLibSub !== 'loaded';
         if (p2) p2.hidden = activeLibSub !== 'implicit';
-        if (!shell || shell.hidden) return;
+        if (!shell || (shell.hidden && !nativeKey)) return;
         if (activeLibSub === 'loaded') hooks?.activateLoadedSlots?.();
         else hooks?.openLibraryInline?.(slots.implicitHost);
         applyCopy();
@@ -572,11 +788,11 @@ function installAutoBackupShell(host, api, hooks) {
             btn.classList?.toggle('tab-selected', onTab);
             btn.setAttribute('aria-selected', String(onTab));
         }
-        for (const page of Array.from(shell.querySelectorAll?.('.ab2-page') || [])) {
+        for (const page of pages.values()) {
             page.setAttribute('data-active', String(page.getAttribute('data-page') === activeTab));
         }
         hideTip();
-        if (!shell.hidden) {
+        if (!shell.hidden || nativeKey) {
             if (activeTab === 'backup') runQuietRefresh();
             else if (activeTab === 'library') selectLibrarySubtab(activeLibSub);
             else if (activeTab === 'other') void refreshFirstExportStatus();
@@ -602,10 +818,10 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     function applyCopy() {
-        if (!shell || shell.hidden || disposed) return;
+        if (!shell || (shell.hidden && !nativeKey) || disposed) return;
         syncBackupBar();
         if (typeof doc.createTreeWalker === 'function') {
-            const walker = doc.createTreeWalker(shell, 4, null);
+            const walker = doc.createTreeWalker(nativeKey ? nativeHost : shell, 4, null);
             let n;
             while ((n = walker.nextNode())) replaceTextNode(n);
         } else {
@@ -614,12 +830,12 @@ function installAutoBackupShell(host, api, hooks) {
                 if (node.nodeType === 3) { replaceTextNode(node); return; }
                 for (const child of Array.from(node.childNodes || node.children || [])) walk(child);
             };
-            walk(shell);
+            walk(nativeKey ? nativeHost : shell);
         }
     }
 
     function runQuietRefresh() {
-        if (!shell || shell.hidden || disposed || doc.hidden) return;
+        if (!shell || (shell.hidden && !nativeKey) || disposed || doc.hidden) return;
         if (activeTab !== 'backup' || hooks?.isBusy?.()) return;
         if (badge) badge.textContent = '静默刷新中…';
         Promise.resolve(hooks?.refreshQuiet?.()).then(() => {
@@ -674,23 +890,23 @@ function installAutoBackupShell(host, api, hooks) {
         if (tip) tip.hidden = true;
     }
 
-    function installTipDelegation() {
-        on(shell, 'mouseover', event => {
+    function installTipDelegation(root = shell) {
+        on(root, 'mouseover', event => {
             const found = tipInfoFor(event.target);
             if (!found || found.el === tipOwner) return;
             showTipFor(found.el, found.info[0], found.info[1]);
         });
-        on(shell, 'mouseout', event => {
+        on(root, 'mouseout', event => {
             if (tipOwner && (event.target === tipOwner || tipOwner.contains?.(event.target))) {
                 if (!event.relatedTarget || !tipOwner.contains?.(event.relatedTarget)) hideTip();
             }
         });
-        on(shell, 'mousedown', hideTip);
-        on(shell, 'focusin', event => {
+        on(root, 'mousedown', hideTip);
+        on(root, 'focusin', event => {
             const found = tipInfoFor(event.target);
             if (found) showTipFor(found.el, found.info[0], found.info[1]);
         });
-        on(shell, 'focusout', hideTip);
+        on(root, 'focusout', hideTip);
     }
 
     function syncSidebarPosition() {
@@ -706,6 +922,7 @@ function installAutoBackupShell(host, api, hooks) {
 
     function openShell(key) {
         if (!shell || disposed) return;
+        releasePage();
         try { if (typeof win?.closeOverlay === 'function') win.closeOverlay(); } catch (_) {}
         relocate();
         syncSidebarPosition();
@@ -723,13 +940,43 @@ function installAutoBackupShell(host, api, hooks) {
         hooks?.closeLibraryInline?.();
     }
 
+        if (win.MutationObserver) {
+        const observer = new win.MutationObserver(changes => {
+            let menu = false, overlay = false;
+            for (const change of changes) {
+                const node = change.target;
+                menu ||= node === doc.body || !!node.closest?.('#ui-bar');
+                overlay ||= node === doc.body || !!node.closest?.('#customOverlayContainer,#customOverlay');
+                if (menu && overlay) break;
+            }
+            if (menu) ensureLauncher();
+            if (overlay) syncNative();
+        });
+        observer.observe(doc.body, {childList:true,subtree:true,attributes:true,attributeFilter:['class','data-overlay']});
+        cleanup.push(() => observer.disconnect());
+        const originalTab = e => {
+            const trigger = e.target.closest?.('#overlayButtons button, #customOverlayTitle .customOverlayClose');
+            if (trigger && (/^(存档|Saves)$/.test(trigger.textContent.trim()) || (currentTabs && trigger.classList.contains('customOverlayClose')))) {
+                api.audit?.('user','click',{target:'saves',message:trigger.closest('#overlayButtons') ? '点击原生存档入口' : '点击关闭存档窗口'});
+            }
+            const button = e.target.closest?.('#overlayTabs button');
+            if (button && currentTabs?.contains(button) && !button.dataset.ab2Page) {
+                const start = performance.now();
+                releasePage();
+                record('original', '切换游戏页签 · ' + button.textContent, 'original', start);
+            }
+        };
+        doc.addEventListener('click', originalTab, true);
+        cleanup.push(() => doc.removeEventListener('click', originalTab, true));
+    }
+
     buildShell();
     relocate();
     selectTab('backup');
     selectLibrarySubtab('loaded');
     on(win, 'resize', () => { if (!disposed && !shell.hidden) syncSidebarPosition(); });
     on(doc.body, 'click', event => {
-        if (!shell || shell.hidden || disposed) return;
+        if (!shell || (shell.hidden && !nativeKey) || disposed) return;
         const bar = doc.getElementById('ui-bar');
         if (!bar?.contains?.(event.target)) return;
         if (event.target?.id === 'ab2-shell-launch') return;
@@ -739,6 +986,10 @@ function installAutoBackupShell(host, api, hooks) {
     if (host.jQuery) {
         const target = host.jQuery(doc), ev = ':storyready.ab2Shell';
         target.on(ev, relocate);
+        const redraw = ':passagedisplay.ab2Shell :passageend.ab2Shell';
+        target.on(redraw, ensureLauncher);
+        target.on(':oncloseoverlay.ab2Shell', releasePage);
+        cleanup.push(() => target.off(redraw, ensureLauncher).off(':oncloseoverlay.ab2Shell', releasePage));
         const passage = ':passageend.ab2Shell';
         target.on(passage, runQuietRefresh);
         cleanup.push(() => target.off(passage, runQuietRefresh));
@@ -746,8 +997,11 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     return {
-        slots, open: openShell,
-        close: closeShell,
+        slots, normalizeLayout, configure, open: openShell,
+        close() {
+            if (nativeKey) { releasePage(); win.closeOverlay?.(); }
+            closeShell();
+        },
         selectTab,
         selectLibrarySubtab,
         relocate,
@@ -755,10 +1009,11 @@ function installAutoBackupShell(host, api, hooks) {
         afterBackupRender() {
             syncBackupBar();
             gridify();
-            if (shell && !shell.hidden) applyCopy();
+            if (shell && (!shell.hidden || nativeKey)) applyCopy();
         },
         dispose() {
             if (disposed) return;
+            releasePage();
             disposed = true;
             hideTip();
             for (const fn of cleanup) try { fn(); } catch (_) {}
