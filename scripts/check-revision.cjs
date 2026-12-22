@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const {connect,targets}=require('./lib/cdp.cjs');
 const pause=require('node:timers/promises').setTimeout;
 const [side,action,rev]=process.argv.slice(2),version='0.5.0';
-if(!['install','source','receive','resume','play','probe'].includes(action)||!['A','B','B2','C'].includes(side)||!/^rev\d+$/.test(rev))throw Error('args');
+if(!['install','source','receive','resume','persist','layout','play','probe'].includes(action)||!['A','B','B2','C'].includes(side)||!/^rev\d+$/.test(rev))throw Error('args');
 const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
 const profile=path.join(root,side+'-'+rev),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
 const kind=side!=='C'?'backup-only':'combined',name='AutoBackup-'+kind;
@@ -67,7 +67,7 @@ async function main(){
     if(method==='Browser.downloadWillBegin'||method==='Browser.downloadProgress'&&p.state!=='inProgress')console.log(method,p.suggestedFilename,p.state,p.receivedBytes);
     if(method==='Page.javascriptDialogOpening'){
      console.log(p.type,p.message.includes('iMod is not defined')?'iMod is not defined':p.message.slice(0,180))
-     client.send('Page.handleJavaScriptDialog',{accept:['source','receive','resume','play'].includes(action)&&p.type==='confirm'&&/确认来源可信|确认加载|原版 .save|确认按顺序安装/.test(p.message)}).catch(()=>{})
+     client.send('Page.handleJavaScriptDialog',{accept:['source','receive','resume','persist','layout','play'].includes(action)&&p.type==='confirm'&&/确认来源可信|确认加载|原版 .save|确认按顺序安装/.test(p.message)}).catch(()=>{})
     }
   },target.id);
   await client.send('Browser.setDownloadBehavior',{behavior:'allow',eventsEnabled:true,downloadPath:path.join(root,path.basename(profile)+'-downloads')});

@@ -10,7 +10,7 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
  assert.ok(probe.api&&!probe.err&&probe.launch===1);
  console.log('stored',probe.stored.length,'runtime',probe.mods.length);
  if(action==='receive')assert.deepEqual(probe.stored,['AutoBackup-backup-only']);
- if(['source','play'].includes(action)){
+ if(['source','play','layout'].includes(action)){
     assert.deepEqual(probe.stored,expected);
     assert.deepEqual(probe.mods.filter(n=>expected.includes(n)),expected);
  }
@@ -33,7 +33,14 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
     await pause(350);
     const save=async id=>fs.writeFileSync(path.join(dir,id+'.png'),Buffer.from((await client.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
     await save(name);
-    if(['preview','mods','table','receive','resume'].includes(name)){
+    if(name.startsWith('native-')){
+        const z=await ev("document.querySelector('#customOverlayContainer').style.zIndex");
+        try{
+            await ev("document.querySelector('#customOverlayContainer').style.zIndex='2147483645'");
+            await pause(150);await save(name+'-panel');
+        }finally{await ev("document.querySelector('#customOverlayContainer').style.zIndex="+JSON.stringify(z))}
+    }
+    if(['preview','mods','table','receive','resume','settings'].includes(name)){
         const z=await ev("document.querySelector('#ab2-shell').style.zIndex");
         try{
             await ev("document.querySelector('#ab2-shell').style.zIndex='2147483645'");
@@ -48,7 +55,7 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
    if(await ev("document.querySelector('#ab2-operation button:nth-of-type(2)').hidden")){console.log(await ev("document.querySelector('#ab2-operation span').textContent.slice(0,140)"));return}
   }throw Error('timeout')
  }
- async function click(s){await ev('document.querySelector('+JSON.stringify(s)+').click()');await done()}
+ async function click(s){console.log('click',s);await ev('document.querySelector('+JSON.stringify(s)+').click()');if(await ev("!document.querySelector('#ab2-operation').hidden"))await done();else await pause(180)}
  async function input(file,commit=true){
   await ev("AutoBackup2Backup.shell.open('restore')");
   const {root:doc}=await client.send('DOM.getDocument',{depth:0});
@@ -74,6 +81,111 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
  const archive=path.join(root,'A-'+rev+'-downloads','AutoBackup.zip');
  const reset=()=>ev('durations.splice(0);true'),max=()=>ev('Math.max(0,...durations)');
  assert.equal(setup.maxArchiveBytes,536870912);
+ if(action==='persist'){
+    const config=()=>ev('AutoBackup2Backup.settings().layout');
+    const saved=await config();
+    assert.equal(saved.sidebar,false);assert.equal(saved.first,'library');
+    assert.equal((await stats())[0],'Start');
+    assert.ok(await ev("document.querySelector('#ab2-shell-launch').offsetWidth"));
+    await click('#ab2-shell-launch');
+    assert.ok(await ev("document.querySelector('.ab2-page[data-active=true]').dataset.page==='settings'"));
+    await click('#ab2-tab-backup');await click('#ab2-full-export-prepare');await download('AutoBackup.zip');
+    await click('#ab2-tab-settings');await click('#ab2-layout-reset');
+    const defaults=await config();assert.equal(defaults.sidebar,true);
+    await input(archive,false);
+    await click('.ab2-cards input[type=checkbox]');await click('#ab2-import-commit');
+    assert.deepEqual(await config(),defaults);
+    await click('.ab2-cards input[type=checkbox]');await click('#ab2-import-commit');
+    assert.deepEqual(await config(),saved);
+    assert.deepEqual(await fp(),before);
+    console.log('cold start and settings round trip verified',saved);
+    return;
+ }
+ if(action==='layout'){
+    const layout=()=>ev('AutoBackup2Backup.settings().layout');
+    const change=async (key,v)=>{await ev(`(()=>{const s=document.querySelector('#ab2-${key}');s.value='${v}';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);await pause(100)};
+    const visible=()=>ev("document.querySelectorAll('#ab2-shell-launch').length===1&&!!document.querySelector('#ab2-shell-launch').offsetWidth");
+    const saves=async()=>{
+        assert.ok(await run(()=>{const b=[...document.querySelectorAll('#overlayButtons button')].find(x=>x.offsetWidth&&x.textContent.trim()==='存档');if(!b)return false;b.click();return true}));
+        await pause(700);
+        console.log(await run(()=>[...document.querySelectorAll('#overlayTabs button')].map(b=>[b.textContent,b.offsetWidth,b.classList.contains('tab-selected')])));
+    };
+    const active=()=>run(()=>document.querySelector('#ab2-native-overlay-host .ab2-page[data-active=true]')?.dataset.page||'original');
+    const unique=async()=>assert.deepEqual(await run(()=>{const ids=[...document.querySelectorAll('[id^=ab2-]')].map(n=>n.id);return [ids.filter((v,i)=>ids.indexOf(v)!==i),refs.filter(n=>!n.isConnected).length,document.querySelectorAll('.ab2-page').length]}),[[],0,7]);
+    const close='#customOverlayTitle .customOverlayClose';
+    assert.equal((await stats())[0],'Start');
+    assert.ok(await visible());
+    await ev("window.refs=[...document.querySelectorAll('.ab2-page')];true");
+    await click('#ab2-shell-launch');await click('#ab2-tab-settings');
+    await click('#ab2-layout-reset');
+    assert.deepEqual((await layout()).native,['settings']);
+    await click('#ab2-main-settings-up');await change('home','library-implicit');
+    await click('#ab2-shell-close');await click('#ab2-shell-launch');
+    assert.ok(await ev("document.querySelector('#ab2-lib-tab-implicit').classList.contains('active')&&document.querySelectorAll('.ab2-tab')[3].dataset.tab==='settings'"));
+    await click('#ab2-tab-settings');await change('home','settings');await shot('settings');
+    await input(sample);
+    const id=await ev('AutoBackup2Backup.store.list().then(a=>a.find(h=>h.title.includes('+JSON.stringify((process.env.AB_SAMPLE_TITLE || (()=>{throw Error('Set AB_SAMPLE_TITLE')})()))+')).backupId)');
+    await click('#ab2-tab-library');await click('#ab2-lib-tab-loaded');
+    await load(id);
+    const entry=await stats();assert.equal(entry[2],'NamedNPC');
+    for(let step=0;step<2;step++){
+        assert.ok(await visible());
+        const prior=await stats();
+        assert.ok(await run(()=>{const a=[...document.querySelectorAll('#passages a.link-internal')].find(x=>x.offsetWidth&&!/导出|导入|删除|存档|保存|重启/.test(x.textContent));if(!a)return false;a.click();return true}));
+        await pause(900);console.log('step',await stats());assert.notDeepEqual(await stats(),prior);
+    }
+    assert.ok(await visible());
+    const progressed=await stats(), baseline=await fp();
+    await saves();await shot('native-default');
+    assert.equal(await active(),'original');
+    assert.ok(await ev("document.querySelector('#ab2-native-settings').offsetWidth&&document.querySelector('#saveList').offsetWidth"));
+    await click('#ab2-native-settings');await unique();
+    for(const k of ['library','restore','backup'])await click('#ab2-map-'+k);
+    await click('#ab2-native-library-up');await change('first','library');await click('#ab2-sidebar');
+    assert.equal(await visible(),false);
+    await shot('native-settings');await click(close);await unique();
+    await saves();await shot('native-library');
+    assert.equal(await active(),'library');
+    assert.deepEqual(await run(()=>[...document.querySelectorAll('#overlayTabs .tab-selected')].map(n=>n.textContent)),['备份库']);
+    assert.ok(await ev("document.querySelector('#ab2-native-overlay-host .ab2-table').offsetWidth&&document.querySelector('#ab2-lib-tab-loaded').classList.contains('active')"));
+    assert.deepEqual(await run(()=>[...document.querySelectorAll('[data-ab2-page]')].map(n=>n.dataset.ab2Page)),['library','settings','restore','backup']);
+    for(const [i,k] of ['restore','backup','settings'].entries()){
+        await click('#ab2-native-'+k);await unique();assert.equal(await active(),k);
+        await click('#overlayTabs button:nth-of-type('+(i+1)+')');await unique();
+        assert.equal(await active(),'original');await pause(300);
+        assert.deepEqual(await run(()=>[...document.querySelectorAll('#overlayTabs .tab-selected')].map(n=>n.textContent)),[['存档','导出/载入','云存档'][i]]);
+    }
+    await click('#ab2-native-library');await pause(500);
+    const count=()=>ev('AutoBackup2Backup.store.list().then(a=>a.length)'),old=await count();
+    await click('#ab2-loaded-new');await pause(500);assert.equal(await count(),old+1);
+    await click('[data-record="'+id+'"] button.ab2-blue');await pause(700);assert.deepEqual(await stats(),entry);
+    await click('#ab2-undo');await pause(700);assert.deepEqual(await stats(),progressed);
+    await unique();assert.deepEqual((await fp())[0].filter(([k])=>k>0),before[0].filter(([k])=>k>0));
+    assert.deepEqual(await fp(),baseline);
+    await saves();await click('#ab2-native-settings');await click('#ab2-map-library');
+    assert.equal((await layout()).first,'original');
+    await click('#ab2-map-library');for(let i=0;i<3;i++)await click('#ab2-native-library-up');
+    await change('first','library');await click(close);
+    console.log('layout verified',await layout());
+    if(side==='B'){
+        const expectedLayout=await layout();
+        await ev("AutoBackup2Backup.shell.open('settings')");
+        await click('#ab2-layout-reset');
+        await input(archive);
+        assert.deepEqual(await layout(),expectedLayout);
+        assert.deepEqual(await fp(),baseline);
+        await saves();
+        assert.equal(await active(),'library');await unique();
+        console.log('Inherited',await run(()=>['#overlayTabs','#ab2-native-overlay-host','.ab2-table'].map(s=>{
+            const n=document.querySelector(s),r=n.getBoundingClientRect();
+            if(!r.width||!r.height||r.top>=innerHeight)throw Error('hidden '+s);
+            return [s,r.x,r.y,r.width,r.height]
+        })));
+        await click(close);
+    }
+    await ev("AutoBackup2Backup.shell.open('other')");await click('#ab2-export-log');await download('AutoBackup.jsonl');
+    return;
+ }
  if(action==='source'){
     const fresh=!(await ev('AutoBackup2Backup.store.list().then(a=>a.length)'));
     if(fresh){await click('#ab2-copy-slots');await input(sample)}
