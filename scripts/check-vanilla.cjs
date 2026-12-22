@@ -68,16 +68,18 @@ async function main(){
     console.log(await ev('(async()=>{'+sources+';return ('+test.toString()+')('+JSON.stringify(action)+','+JSON.stringify(sample)+','+JSON.stringify((process.env.AB_SAMPLE_PASSAGE || (()=>{throw Error('Set AB_SAMPLE_PASSAGE')})()))+')})()'));
   }else if(action==='vanilla'){
     for(let i=0;i<240&&!await ev('!!window.SugarCube?.State');i++)await sleep(250);
-    const file=path.join(root,'B4-downloads','AutoBackup.save');
+    const file=path.join(root,/^rev\d+$/.test(process.argv[3])?(process.argv[4]==='B2'?'B2-':'B-')+process.argv[3]+'-downloads':'B4-downloads','AutoBackup.save');
     const body=fs.readFileSync(file,'utf8');
     const result=await ev('('+function(text){
         if(modUtils.getModListNameNoAlias().some(x=>/AutoBackup|maplebirch|ModHub|LongerCombat/i.test(x)))throw Error('unexpected third party');
         const ok=SugarCube.Save.deserialize(text);
         return {accepted:ok!==null&&ok!==false,passage:SugarCube.State.passage,frames:SugarCube.State.length};
     }.toString()+')('+JSON.stringify(body)+')');
-    console.log(result);if(!result.accepted||result.passage!==(process.env.AB_SAMPLE_PASSAGE || (()=>{throw Error('Set AB_SAMPLE_PASSAGE')})()))throw Error('vanilla');
+    console.log(result);
+    const revised=/^rev\d+$/.test(process.argv[3]);
+    if(!result.accepted||result.passage!==(revised?(process.env.AB_REVISED_PASSAGE || (()=>{throw Error('Set AB_REVISED_PASSAGE')})()):(process.env.AB_SAMPLE_PASSAGE || (()=>{throw Error('Set AB_SAMPLE_PASSAGE')})()))||result.frames!==(revised?19:17))throw Error('vanilla');
   }else{
-    const sources=['shared/bytes','backup/current','backup/idb-record','backup/idb-store','backup/legacy-store-reader','backup/operation-audit'].map(n=>fs.readFileSync(path.resolve(__dirname,'../src/'+n+'.js'),'utf8')).join('\n');
+    const sources=['shared/bytes','backup/current','backup/idb-record','backup/idb-store','backup/legacy-store-reader','backup/archive','shared/zip-store','backup/operation-audit'].map(n=>fs.readFileSync(path.resolve(__dirname,'../src/'+n+'.js'),'utf8')).join('\n');
     const result=await ev('(async()=>{'+sources+'\nreturn ('+(async function(){
         let calls=0;
         const a=createAudit(window,()=>true),store=createBackupStore(window),demo=createDemo(window,store,()=>({saveFile:b=>({text:new TextDecoder().decode(b)})}),a.log,{page:1,bytes:1024,document:4096});

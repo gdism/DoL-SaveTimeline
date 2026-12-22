@@ -1,7 +1,7 @@
 const test=require('node:test'), assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const version=require('../package.json').version;
 for(const p of ['backup-only','combined','rewind-only'])test(p,()=>{
- const dir='build/'+version+'/'+p+'/';
+ const dir='build/'+(process.env.AB_BUILD||version)+'/'+p+'/';
  const j=JSON.parse(fs.readFileSync(dir+'boot.json'));
  assert.equal(j.version,version);
  assert.equal(j.name,'AutoBackup-'+p);
