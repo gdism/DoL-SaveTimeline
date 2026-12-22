@@ -16,7 +16,7 @@ with zipfile.ZipFile(A / 'AutoBackup.zip') as z:
     for i,m in enumerate(mods,1):
         assert m['path'].startswith(f'mods/{i:02}_') and 'LongerCombat' not in m['path']
         assert m['path'].endswith(('.zip','.modpack'))
-        src=next(Path(os.environ['AB_MODS']).glob(f'{i if i<26 else 27:02}_*')) if i<27 else Path('build')/rev/'AutoBackup-backup-only-0.5.0.mod.zip'
+        src=next(Path(os.environ['AB_MODS']).glob(f'{i if i<26 else 27:02}_*')) if i<27 else Path('build')/rev/('AutoBackup-backup-only-'+json.loads(Path('package.json').read_text())['version']+'.mod.zip')
         assert sha(z.read(m['path']))==sha(src.read_bytes()),m['path']
     print('Original bytes matched',len(mods),[m['path'] for m in mods[:2]+mods[22:]])
 for side in (A,B):

@@ -188,11 +188,11 @@ module.exports=async({ev,client,pause,action,probe,side,root,profile,version})=>
  }
  if(action==='source'){
     const fresh=!(await ev('AutoBackup2Backup.store.list().then(a=>a.length)'));
-    if(fresh){await click('#ab2-copy-slots');await input(sample)}
+    if(fresh){await reset();await click('#ab2-copy-slots');console.log('slots-max',await max());await input(sample)}
     const id=await ev('AutoBackup2Backup.store.list().then(a=>a.find(h=>h.title.includes('+JSON.stringify((process.env.AB_SAMPLE_TITLE || (()=>{throw Error('Set AB_SAMPLE_TITLE')})()))+')).backupId)');
     await load(id);assert.ok((await stats())[3]);
     await ev("AutoBackup2Backup.shell.open('backup')");
-    if(fresh)await click('#ab2-save-current');await reset();
+    if(fresh){await reset();await click('#ab2-save-current');console.log('current-max',await max())}await reset();
     await click('#ab2-full-export-prepare');console.log('pack-max',await max());await download('AutoBackup.zip');
     assert.deepEqual(await fp(),before);
     await ev("AutoBackup2Backup.shell.open('other')");await click('#ab2-export-log');await download('AutoBackup.jsonl');

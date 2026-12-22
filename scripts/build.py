@@ -62,6 +62,9 @@ def main():
         with zipfile.ZipFile(package) as archive:
             assert set(archive.namelist()) == {"boot.json", script_path(profile)}
             assert archive.read("boot.json") == (folder / "boot.json").read_bytes()
+            manifest = json.loads(archive.read("boot.json"))
+            assert manifest["version"] == VERSION
+            assert package.name == f'{manifest["name"]}-{manifest["version"]}.mod.zip'
             assert archive.read(boot["scriptFileList_preload"][0]) == entry.read_bytes()
         reports.append({
             "profile": profile,

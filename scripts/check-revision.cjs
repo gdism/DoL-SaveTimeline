@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{spawn}=require('node:child_process');
 const {connect,targets}=require('./lib/cdp.cjs');
 const pause=require('node:timers/promises').setTimeout;
-const [side,action,rev]=process.argv.slice(2),version='0.5.0';
+const [side,action,rev]=process.argv.slice(2),version=require('../package.json').version;
 if(!['install','source','receive','resume','persist','layout','play','probe'].includes(action)||!['A','B','B2','C'].includes(side)||!/^rev\d+$/.test(rev))throw Error('args');
 const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
 const profile=path.join(root,side+'-'+rev),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
@@ -85,7 +85,7 @@ async function main(){
   console.log({...probe,stored:probe.stored.slice(26),mods:probe.mods.slice(-4)},await ev('[typeof window.DoLSave,typeof window.LZString,typeof JSON._real_parse,typeof window.TimeHandle,typeof window.SugarCube.Save.deserialize]'))
   if(action==='install'){
     if(side!=='A'&&probe.stored.length)throw Error('not clean');
-    console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');const list=await c.listModIndexDB();if(j.version==='0.5.0'&&list.includes('LongerCombat')){if(list[25]!=='LongerCombat')throw Error('order');await c.removeModIndexDB('LongerCombat')}if(list.includes('AutoBackup2-backup-only'))await c.removeModIndexDB('AutoBackup2-backup-only');if(list.includes(j.name))await c.removeModIndexDB(j.name);await c.addModIndexDB(j.name,b);return (await c.listModIndexDB()).slice(26)})()"))
+    console.log(await ev("(async()=>{const c=modUtils.getModLoadController(),b=new Uint8Array(await(await fetch('/ab.zip')).arrayBuffer()),j=await c.checkModZipFileIndexDB(b);if(j.name!=="+JSON.stringify(name)+"||j.version!=="+JSON.stringify(version)+")throw Error('identity');const list=await c.listModIndexDB();if(list.includes('LongerCombat')){if(list[25]!=='LongerCombat')throw Error('order');await c.removeModIndexDB('LongerCombat')}if(list.includes('AutoBackup2-backup-only'))await c.removeModIndexDB('AutoBackup2-backup-only');if(list.includes(j.name))await c.removeModIndexDB(j.name);await c.addModIndexDB(j.name,b);return (await c.listModIndexDB()).slice(26)})()"))
   }else if(action!=='probe')await require('../tests/revision-device.cjs')({action,side,client,ev,pause,root,probe,profile,version})
  }finally{
   if(client){await client.send('Browser.close').catch(()=>{});client.close()}
