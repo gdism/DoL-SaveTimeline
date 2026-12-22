@@ -200,8 +200,8 @@ function installActions(api){
             button(p,'预览',async()=>preview(await item.read(),p,item.header));
         }
         for(const problem of data.problems){log('import','bad-item');el(results,'p','跳过损坏条目 '+(problem.path||problem.index)+' · '+problem.code)}
-        api.report?.(data,results);
-        button(results,'确认导入独立库',async signal=>{
+        const actions=el(results,'div');actions.className='ab2-actions';
+        button(actions,'一键导入全部存档',async signal=>{
             const rows=[],existing=new Map((await store.list()).map(h=>[h.backupId,h]));
             for(const item of selected){
                 signal.throwIfAborted();const header={...item.header},prior=existing.get(header.backupId);
@@ -213,9 +213,11 @@ function installActions(api){
             if(selected.size===data.items.length&&inherit?.checked&&data.meta?.full)await api.inherit?.(data.meta);
             say('已导入 '+rows.length+' 条，跳过 '+(data.problems.length+selected.size-rows.length)+' 条');
         },'ab2-import-commit');
+        showMods(api,data,results,actions);results.appendChild(actions);
         say('验包完成 · '+data.items.length+' 条可选');
     })};
     Object.assign(api,{refresh,run,el,check,button,prepare,say,log,pack,archive,release});
+    api.ask=message=>window.confirm(message);
     setupTransfer(api);
     diagnostics();
     window.addEventListener('error',()=>log('host','uncaught-error'));

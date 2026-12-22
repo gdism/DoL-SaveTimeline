@@ -92,7 +92,7 @@ function createArchive(host,budget){
             const f=files.get(e.path);
             if(!f||f.sha256!==e.sha256)throw Error('条目缺失或校验失败');
             files.delete(e.path);
-            if(e.kind==='mod'){mods.push(f);continue}
+            if(e.kind==='mod'){mods.push({...f,name:e.name});continue}
             if(!['save','ab2-idb-copy-v1'].includes(e.kind))throw Error('未知存档格式');
             const h=e.header;
             const header={title:String(h.title).slice(0,256),library:h.library==='implicit'?'implicit':'loaded',external:true,

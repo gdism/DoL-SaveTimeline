@@ -96,13 +96,6 @@ function setupTransfer(api){
         if(include(6)){meta.first=(await read())?.firstExport?.answer||null;meta.settings=api.settings?.()}
         if(include(7))meta.logs=await api.logs?.();
     };
-    api.report=(data,box)=>{
-        for(const m of data.meta?.mods||[]){
-            const now=window.modUtils?.getModAndFromInfo(m.name)?.mod?.version;
-            if(names[m.order]!==m.name||now!==m.version||m.missing)el(box,'p',m.name+' · '+(m.missing?'仅清单，无独立安装包 ':'')+(now!==m.version?'版本不同或未安装 ':'')+(names[m.order]!==m.name?'顺序不同':''));
-        }
-        for(const f of data.mods)button(box,'提取 '+f.path,()=>prepare(f.bytes,f.path.split('/').pop()));
-    };
     api.inherit=async meta=>{
         if(meta.settings)api.applySettings?.(meta.settings);
         await answer(['yes','no'].includes(meta.first)?meta.first:null);
