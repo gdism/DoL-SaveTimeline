@@ -38,7 +38,7 @@ function installActions(api){
     el(status,'button','关闭').onclick=()=>{status.hidden=true};
     function release(reason){
         if(!download)return;
-        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download-release',reason,{message:'释放下载链接 · '+reason});
+        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download-release',reason,{message:'释放下载链接 · '+({timeout:'请求发出 4 秒后清理',selection:'切换操作',cancel:'取消',exit:'退出',replace:'替换下载'})[reason]});
     }
     function prepare(bytes,name){
         release('replace');
@@ -55,7 +55,7 @@ function installActions(api){
     }
     async function run(stage,fn,target=stage){
         if(running){log('operation','busy');say('请等待当前操作完成或先取消');return}
-        release('selection');const start=performance.now();running=new AbortController();api.operationId=crypto.randomUUID();api.count=1;
+        release('selection');const start=performance.now();running=new AbortController();api.operationId=api.pendingId||crypto.randomUUID();api.pendingId=null;api.count=1;
         cancel.hidden=false;say('正在处理…');log(stage,'start',{target,message:'开始处理 '+target});
         try{
             const result=await fn(running.signal);if(result===false)say('已取消');
@@ -143,7 +143,7 @@ function installActions(api){
     button(s.backupUI,'复制选中槽位',async signal=>{
         const entries=[];
         for(const key of chosen)entries.push(row(await game.slot(key),'原生槽 '+key));
-        await store.commit(entries,signal);say('已复制 '+entries.length+' 个槽位');
+        await store.commit(entries,signal);api.count=entries.length;say('已复制 '+entries.length+' 个槽位');
     },'ab2-copy-slots');
     button(s.backupUI,'备份当前局',()=>saveCurrent('loaded'),'ab2-save-current');
     async function pack(signal,all=true,onlySaved=false){
@@ -203,9 +203,9 @@ function installActions(api){
             const rows=[],existing=new Map((await store.list()).map(h=>[h.backupId,h]));
             for(const item of selected){
                 signal.throwIfAborted();const header={...item.header},prior=existing.get(header.backupId);
-                if(prior&&prior.sha256===header.sha256)continue;
-                if(prior){delete header.backupId;header.title+='（保留副本）';log('import','conflict')}
-                rows.push({header,body:await item.read()});
+                if(prior&&prior.sha256===header.sha256){log('import-saves','duplicate',{target:header.backupId,message:'同 ID 同哈希，保留原记录'});continue;}
+                if(prior){delete header.backupId;header.title+='（保留副本）';log('import-saves','conflict',{target:item.header.backupId,message:'同 ID 内容不同，另存副本'})}
+                try{rows.push({header,body:await item.read()})}catch(e){e.target=header.title;throw e}
             }
             await store.commit(rows,signal);
             if(selected.size===data.items.length&&inherit?.checked&&data.meta?.full)await api.inherit?.(data.meta);
@@ -229,6 +229,7 @@ function installActions(api){
     for(const type of ['click','change'])document.addEventListener(type,event=>{
         const n=event.target.closest?.('button,summary,input,select');
         if(!n?.closest('[id^="ab2-"]'))return;
+        if(!running){api.pendingId=crypto.randomUUID();api.operationId=api.pendingId}
         const target=n.closest('[data-record]')?.dataset.record||n.dataset.target||n.id||n.dataset.label||n.tagName;
         const label=n.dataset.label||n.textContent||n.id||n.type;
         if(n.type==='file'&&type==='change'){

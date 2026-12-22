@@ -44,7 +44,7 @@ function setupManagement(api){
         select.value=config.active;display();activeLabel.textContent='当前生效 · '+config.active+'（重启后保留）';
     }
     api.validateSettings=validate;
-    api.applySettings=apply;select.onchange=display;
+    api.applySettings=apply;select.onchange=()=>{display();log('profile','selected',{profile:select.value,message:'查看参数档 '+select.value})};
     toggle.onchange=()=>apply({...config,logging:toggle.checked});
     try{apply(passiveJSON(localStorage.getItem(key))||config,false)}catch{apply(config,false);log('settings','invalid')}
     button(box,'另存为 / 修改',()=>{
@@ -56,7 +56,7 @@ function setupManagement(api){
         log('profile','saved',{profile:name,message:'自定义档保存 '+keys.map(k=>k+'='+profile[k]).join(' ')});
         select.value=name;display();say('已保存 · '+name+'，点击激活切换');
     });
-    button(box,'激活',()=>apply({...config,active:select.value}));
+    button(box,'激活',()=>{apply({...config,active:select.value});log('profile','activated',{profile:config.active,message:'已激活 '+config.active})});
     document.getElementById('ab2-export-log').onclick=()=>api.run('log-export',async()=>{
         const rows=await audit.list();
         prepare(rows.map(r=>wireJSON(r)+'\n').join(''),'AutoBackup.jsonl');
@@ -73,6 +73,7 @@ function setupManagement(api){
     el(document.head,'style',`
     #ab2-shell .ab2-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.35;margin:5px 0}
     #ab2-shell .ab2-table :is(td,th){padding:4px 3px;text-align:left;border-bottom:1px solid #555;vertical-align:middle}
+    #ab2-shell .ab2-table label{display:inline-flex;margin:0 3px;vertical-align:middle}
     #ab2-shell .ab2-table th{background:#303030;color:#ddd}
     #ab2-shell .ab2-table tr:hover{background:#222}
     #ab2-shell .ab2-table button,#ab2-shell .ab2-footer button{padding:3px 6px!important;margin:1px;font:inherit;line-height:1.35;background:#383838;border:1px solid #666;color:white;min-width:0}

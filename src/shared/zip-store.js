@@ -138,7 +138,8 @@ function createZipStore(host,budget={}) {
                 }
                 if(![0,8].includes(method)||(flags&~(method===8?2054:2048))){reject('ZIP_UNSUPPORTED');continue;}
                 if(size>b.maxEntryBytes||size>b.maxArchiveBytes-consumed){const e=size>b.maxEntryBytes?budgetError('maxEntryBytes',size,b.maxEntryBytes):budgetError('maxArchiveBytes',consumed+size,b.maxArchiveBytes);problems.push({path,...e,message:e.message});continue;}
-                const inputBody=bytes.subarray(start,start+packed);
+                // JML and IndexedDB consume the entire backing buffer, including out-of-view bytes.
+                const inputBody=bytes.slice(start,start+packed);
                 let body=inputBody;
                 if(method===8){
                     if(!host.Blob||!host.DecompressionStream){reject('ENGINE_UNSUPPORTED');continue;}

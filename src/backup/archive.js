@@ -13,7 +13,7 @@ function saveSummary(state={},details={},markers=false){
     const seconds=field('timeStamp'),base=field('startDate'),day=Number.isFinite(seconds)?Math.floor(seconds/86400)+1:field('days');
     let gameTime=Number.isFinite(day)?'第 '+day+' 天':'时间未记录';
     if(Number.isFinite(seconds)&&Number.isFinite(base)){
-        const d=new Date((base+seconds-62135596801)*1000);
+        const d=new Date((base+seconds-62135596800)*1000);
         if(Number.isFinite(d.getTime()))gameTime=d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+d.toISOString().slice(11,16)+' 星期'+'日一二三四五六'[d.getUTCDay()];
     }
     const m=details.metadata;
@@ -104,10 +104,10 @@ function createArchive(host,budget){
             items.push({header,read:async()=>{
                 if(e.kind==='save')return saveFile(f.bytes);
                 const data=await graphStream(f.bytes,true,budget.maxEntryBytes);
-                const body=reconstructOwnIDBGraph(passiveJSON(decode(data)));
+                const text=decode(data),body=reconstructOwnIDBGraph(passiveJSON(text));
                 const state=body?.saves?.data,frames=state?.delta||state?.history;
                 if(!Object.hasOwn(body,'saves')||!Object.hasOwn(body,'details')||!body?.details?.data||!Array.isArray(frames)||!Number.isInteger(state.index)||state.index<0||state.index>=frames.length)throw Error('存档结构不完整');
-                return body;
+                return {saves:body.saves,details:body.details,markers:text.includes('(revive:')};
             }});
         }
         return {items,mods,problems,meta:json.meta};

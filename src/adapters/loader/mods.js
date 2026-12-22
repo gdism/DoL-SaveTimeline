@@ -79,11 +79,12 @@ async function installOrdered(host,rows,signal,log,say,ask){
             say(msg);log('install-mods','refresh',{target:name,count:added,message:msg});return;
         }
         try{
-            const boot=pack?await u.parseModPack(file.bytes):await c.checkModZipFileIndexDB(file.bytes);
+            const bytes=file.bytes.byteOffset||file.bytes.byteLength!==file.bytes.buffer.byteLength?file.bytes.slice():file.bytes;
+            const boot=pack?await u.parseModPack(bytes):await c.checkModZipFileIndexDB(bytes);
             if(boot?.name!==name||pack&&!boot.fileMeta?.['boot.json'])throw Error('包身份核验失败');
             if(!same(current,await c.listModIndexDB()))throw Error('安装列表发生变化，请刷新');
             signal.throwIfAborted();
-            await c.addModIndexDB(name,file.bytes);
+            await c.addModIndexDB(name,bytes);
             current=await c.listModIndexDB();
             if(!current.includes(name))throw Error('未能在安装列表中回读');
             added++;
@@ -121,5 +122,5 @@ function showMods(api,data,box,actions){
         if(r.file)button(p,'提取 '+r.filename,()=>prepare(r.file.bytes,r.filename));
         else p.append(r.builtin?'内置，无独立包':'未取得安装包');
     }
-    button(actions,'一键按顺序加载全部 Mod',signal=>installOrdered(window,rows,signal,log,say,api.ask),'ab2-install-mods').disabled=!data.mods.length;
+    button(actions,'一键按顺序加载全部 Mod',signal=>{api.count=0;return installOrdered(window,rows,signal,(stage,code,d)=>{if(d?.count!=null)api.count=d.count;log(stage,code,d)},say,api.ask)},'ab2-install-mods').disabled=!data.mods.length;
 }
