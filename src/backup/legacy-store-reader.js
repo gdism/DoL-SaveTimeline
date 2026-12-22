@@ -8,14 +8,14 @@ function createDemo(host,store,archive,log,limits){
             if(!Number.isSafeInteger(x.id)||x.id<=0)throw Error('旧库记录编号无效');
             const bytes=size(x);
             if(rows.length>=limits.page||used+bytes.length>limits.bytes){
-                if(!rows.length)throw Error('单条旧档过大，请调高分页预算');
+                if(!rows.length)throw budgetError('bytes',bytes.length,limits.bytes,'DEMO_SIZE_EXCEEDED');
                 more=true;return false
             }
             used+=bytes.length;rows.push({x,bytes,source});return true;
         }
         if(source==='localStorage'){
             const raw=host.localStorage.getItem('dolAutoBackup.backups.v1')||'[]';
-            if(tools.bytes(raw).length>limits.document)throw Error('旧库文档过大，请调高整文档预算');
+            if(tools.bytes(raw).length>limits.document)throw budgetError('document',tools.bytes(raw).length,limits.document,'DEMO_SIZE_EXCEEDED');
             const data=passiveJSON(raw);
             const ids=new Set();
             for(const x of data.sort((a,b)=>a.id-b.id)){

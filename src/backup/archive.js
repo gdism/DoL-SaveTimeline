@@ -33,7 +33,7 @@ async function graphStream(bytes,unpack,limit){
     for(;;){
         const {value,done}=await reader.read();
         if(done)break;
-        if((n+=value.length)>limit){await reader.cancel();throw Error('单条存档超出预算')}
+        if((n+=value.length)>limit){await reader.cancel();throw budgetError('maxEntryBytes',n,limit)}
         parts.push(value);
     }
     return new Uint8Array(await new Blob(parts).arrayBuffer());
@@ -51,10 +51,11 @@ function createArchive(host,budget){
     }
     async function pack(rows,meta={},extras=[],options={}){
         const files=[],entries=[],started=Date.now();
-        function check(){options.signal?.throwIfAborted();options.check?.();if(Date.now()-started>budget.maxMs)throw Error('打包超时')}
+        function check(){options.signal?.throwIfAborted();options.check?.();if(Date.now()-started>budget.maxMs)throw budgetError('maxMs',Date.now()-started,budget.maxMs)}
         async function add(path,bytes,info){
             check();
-            if(bytes.length>budget.maxEntryBytes||files.length+2>budget.maxEntries)throw Error('超过单次处理预算');
+            if(bytes.length>budget.maxEntryBytes)throw budgetError('maxEntryBytes',bytes.length,budget.maxEntryBytes);
+            if(files.length+2>budget.maxEntries)throw budgetError('maxEntries',files.length+2,budget.maxEntries);
             files.push({path,bytes});
             entries.push({...info,path,sha256:await tools.sha256(bytes)});
             options.progress?.(path);await next();
@@ -81,11 +82,12 @@ function createArchive(host,budget){
                 try{
                     const body=saveFile(f.bytes);
                     items.push({header:{title:f.path,external:true,sha256:f.sha256},read:async()=>body});
-                }catch{problems.push({path:f.path,code:'INVALID_SAVE'})}
+                }catch(e){problems.push({path:f.path,code:e.code||'INVALID_SAVE',message:e.message})}
                 await next();
             }
             return {items,mods,problems,meta:null};
         }
+        const over=problems.find(p=>p.key);if(over)throw Object.assign(Error(over.message),over);
         if(!Array.isArray(json.entries)||json.entries.length!==files.size-1||problems.length)throw Error('备份包不完整');
         files.delete('manifest.json');
         for(const e of json.entries){

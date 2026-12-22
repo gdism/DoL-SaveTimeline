@@ -1,15 +1,25 @@
 
 function createAudit(host,enabled){
     const queue=[],enc=new TextEncoder();let bytes=0,gap=0,timer,writing;
-    const tag=x=>/^[a-z0-9-]{1,64}$/i.test(x)?x:'unknown';
+    const tag=x=>/^[a-z0-9_-]{1,64}$/i.test(x)?x:'unknown';
     function schedule(){
         if(!timer&&queue.length)timer=setTimeout(()=>{timer=null;flush().catch(()=>{})},5000);
     }
-    function log(stage,code,operationId=crypto.randomUUID()){
+    function clean(x){
+        return String(x??'').replace(/(?:[A-Z]:[\\/]|file:|https?:|\/(?:home|Users)\/)\S+/gi,'[路径]')
+            .replace(/(?:password|token|secret|authorization|bearer|cookie|api[_-]?key)\s*[:= ]\s*\S+/gi,'[已隐藏]')
+            .replace(/[A-Za-z0-9+/=]{80,}/g,'[数据]').replace(/[\r\n\t]/g,' ').slice(0,400);
+    }
+    let seq=0;
+    function log(stage,code,operationId=crypto.randomUUID(),detail={}){
         if(!enabled())return;
         const timestamp=new Date().toISOString();
-        const row={id:crypto.randomUUID(),scope:'backup|M1',createdAt:timestamp,
-            data:{timestamp,module:'backup',stage:tag(stage),code:tag(code),operationId,source:code==='external-confirmed'?'external':'local',path:tag(stage),message:tag(stage)+' / '+tag(code)}};
+        const data={timestamp,module:'backup',stage:tag(stage),code:tag(code),operationId,
+            source:detail.source||'local',path:clean(detail.path||'backup/'+stage),
+            message:clean(detail.message||stage+' · '+code)};
+        for(const k of ['target','key','profile'])if(detail[k]!=null)data[k]=clean(detail[k]);
+        for(const k of ['durationMs','count','actual','limit','bytes','skipped'])if(Number.isFinite(detail[k]))data[k]=Math.round(detail[k]);
+        const row={id:timestamp+'-'+String(seq++).padStart(9,'0')+'-'+crypto.randomUUID(),scope:'backup|M1',createdAt:timestamp,data};
         const size=enc.encode(wireJSON(row)).length;
         if(queue.length>=1000||bytes+size>8388608){gap++;return}
         bytes+=size;queue.push({size,row});schedule()
@@ -42,9 +52,10 @@ function createAudit(host,enabled){
         return writing;
     }
     async function list(){
-        await flush();
+        while(queue.length)await flush();
         const entries=(await access()).map(r=>r.data);
-        if(entries.length>20000||enc.encode(wireJSON(entries)).length>16777216)throw Error('日志超过单次导出额度，原记录均已保留');
+        if(entries.length>20000)throw budgetError('logEntries',entries.length,20000);
+        const size=enc.encode(wireJSON(entries)).length;if(size>16777216)throw budgetError('logBytes',size,16777216);
         return entries;
     }
     return {log,list,flush};

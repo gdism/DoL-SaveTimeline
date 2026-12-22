@@ -19,11 +19,12 @@ function setupManagement(api){
         return {profiles,active:data.active,logging:data.logging!==false}
     }
     const audit=createAudit(window,()=>config.logging);
-    api.audit=(stage,code)=>audit.log(stage,code,api.operationId);
+    api.audit=(stage,code,d)=>audit.log(stage,code,api.operationId,d);
+    api.flush=audit.flush;
     api.logs=audit.list;api.cloud=createCloud(log);
     api.settings=()=>structuredClone(config);
     const box=s.budgetFullExport,select=el(box,'select'),fields=keys.map((k,i)=>{
-        const label=el(box,'p',labels[i]+' '),field=el(label,'input');field.type='number';field.min=1;return field;
+        const label=el(box,'p',labels[i]+' '),field=el(label,'input');field.dataset.label=k;field.type='number';field.min=1;return field;
     });
     const toggle=check(s.budgetLog,'记录操作并每 5 秒刷写');
     const activeLabel=el(box,'p');
@@ -47,11 +48,12 @@ function setupManagement(api){
     toggle.onchange=()=>apply({...config,logging:toggle.checked});
     try{apply(passiveJSON(localStorage.getItem(key))||config,false)}catch{apply(config,false);log('settings','invalid')}
     button(box,'另存为 / 修改',()=>{
-        const name=prompt('输入档名，使用原名可修改自定义档',select.value==='medium'?'':select.value);
+        const name=api.prompt('输入档名，使用原名可修改自定义档',select.value==='medium'?'':select.value);
         if(!name)return;
-        if(Object.hasOwn(config.profiles,name)&&!confirm('覆盖此自定义档？'))return;
+        if(Object.hasOwn(config.profiles,name)&&!api.ask('覆盖此自定义档？'))return;
         const profile=Object.fromEntries(keys.map((k,i)=>[k,Number(fields[i].value)]));
         apply({...config,profiles:{...config.profiles,[name]:profile}});
+        log('profile','saved',{profile:name,message:'自定义档保存 '+keys.map(k=>k+'='+profile[k]).join(' ')});
         select.value=name;display();say('已保存 · '+name+'，点击激活切换');
     });
     button(box,'激活',()=>apply({...config,active:select.value}));
@@ -60,8 +62,8 @@ function setupManagement(api){
         prepare(rows.map(r=>wireJSON(r)+'\n').join(''),'AutoBackup.jsonl');
     });
     async function remove(rows,refresh){
-        if(!rows.length||!confirm('确认删除 '+rows.length+' 条独立记录？'))return log('delete','cancelled');
-        if(rows.some(h=>h.pin||h.protection)&&!confirm('包含星标或保护记录，删除后无法撤回。仍要删除？'))return log('delete','protected');
+        if(!rows.length||!api.ask('确认删除 '+rows.length+' 条独立记录？'))return log('delete','cancelled');
+        if(rows.some(h=>h.pin||h.protection)&&!api.ask('包含星标或保护记录，删除后无法撤回。仍要删除？'))return log('delete','protected');
         log('delete','confirmed');await store.commit(rows.map(header=>({header,expected:header.rev,remove:true})));await refresh();
     }
     api.page=(box,list,rows,render,refresh)=>{
@@ -98,7 +100,7 @@ function setupManagement(api){
             const note=prompt('备注',h.note||'');if(note!==null)return change({title,note});
         });
         if(h.library==='loaded')button(box,'覆盖',()=>{
-            if(confirm(h.pin?'这是星标档，仍要覆盖？':'用当前局覆盖此独立档？'))return change({external:false,sha256:null,createdAt:Date.now()},game.capture())
+            if(api.ask(h.pin?'这是星标档，仍要覆盖？':'用当前局覆盖此独立档？'))return change({external:false,sha256:null,createdAt:Date.now()},game.capture())
         });
         button(box,'删除',()=>remove([h],refresh));
     };

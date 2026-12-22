@@ -57,7 +57,7 @@ function decodeNativeBase64(input, maxChars) {
             if (code !== size) throw new Error('invalid LZ dictionary reference');
             entry = previous + previous[0];
         }
-        if (output.length + entry.length > maxChars) throw new Error('expanded save limit exceeded');
+        if (output.length + entry.length > maxChars) throw budgetError('expandedChars',output.length+entry.length,maxChars);
         output += entry;
         dictionary[size++] = previous + entry[0];
         previous = entry;

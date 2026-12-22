@@ -65,13 +65,13 @@ function setupTransfer(api){
         for(const r of result.rows)picked.push([check(area,'编号 '+r.x.id,false),r]);
         if(!picked.length)el(area,'p','未发现旧记录');
         else button(area,'迁入勾选项',async signal=>{
-            if(!confirm('只追加选中存档，不改变旧库或设置。确认迁入？'))return;
+            if(!api.ask('只追加选中存档，不改变旧库或设置。确认迁入？'))return;
             for(const [c,r] of picked)if(c.checked){
                 signal.throwIfAborted();
                 try{el(area,'p',r.x.id+' · '+await reader.migrate(r,signal))}
-                catch(e){log('demo','failed');el(area,'p',e.message)}
+                catch(e){log('legacy-migrate',e.code||e.name,{...e,target:r.x.id,message:e.message});el(area,'p',e.message)}
             }
-        });
+        },'legacy-migrate');
         if(result.more)button(area,'下一页',()=>page(source,result.after));
     }
     for(const source of ['idb','localStorage'])button(demo,'读取 '+source,()=>page(source,0));
