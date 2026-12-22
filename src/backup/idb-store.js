@@ -45,7 +45,7 @@ function createBackupStore(host){
             const backupId=row.header?.backupId||crypto.randomUUID();
             if(ids.has(backupId))throw Error('包含重复记录');
             ids.add(backupId);
-            return {...row,head:{createdAt:Date.now(),library:'loaded',...row.header,format:1,backupId,rev:crypto.randomUUID()}};
+            return {...row,head:{createdAt:Date.now(),library:'loaded',...row.header,...(row.body?describeSave(row.body):{}),format:1,backupId,rev:crypto.randomUUID()}};
         });
         signal?.throwIfAborted();
         await transaction(true,(b,p,abort,t)=>{

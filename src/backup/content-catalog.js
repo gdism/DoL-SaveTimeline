@@ -54,7 +54,7 @@ function setupTransfer(api){
     });
     all.onchange=()=>{const on=all.checked;for(const c of inputs){c.checked=on;c.onchange()}};
     sync();button(advanced,'准备自选 ZIP',signal=>pack(signal,false),'ab2-selected-export');
-    const demo=el(s.cloneImport,'details');el(demo,'summary','早期 Demo 测试版（旧 DolAutoBackup）');
+    const demo=el(s.budgetLog,'details');el(demo,'summary','迁移早期 Demo 测试版（旧 DolAutoBackup）');
     const limits=api.demoLimits={page:10,bytes:16777216,document:67108864};
     setupManagement(api);
     const reader=createDemo(window,store,api.archive,log,limits);

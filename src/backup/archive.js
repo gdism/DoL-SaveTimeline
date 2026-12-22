@@ -1,3 +1,30 @@
+// Read scalar delta patches only. Never revive game objects during inspection.
+function saveSummary(state={},details={},markers=false){
+    const frames=state.history||state.delta||[],end=state.index||0;
+    const scalar=x=>typeof x==='string'||Number.isFinite(x)?String(x).slice(0,180):'';
+    function field(key){
+        for(let i=end;i>=0;i--){
+            const f=frames[i],v=key==='title'?f:f?.variables;
+            if(!v||!Object.hasOwn(v,key))continue;
+            const x=v[key];
+            return state.delta&&i?(x?.[0]===2?x[1]:undefined):x;
+        }
+    }
+    const seconds=field('timeStamp'),base=field('startDate'),day=Number.isFinite(seconds)?Math.floor(seconds/86400)+1:field('days');
+    let gameTime=Number.isFinite(day)?'第 '+day+' 天':'时间未记录';
+    if(Number.isFinite(seconds)&&Number.isFinite(base)){
+        const d=new Date((base+seconds-62135596801)*1000);
+        if(Number.isFinite(d.getTime()))gameTime=d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+d.toISOString().slice(11,16)+' 星期'+'日一二三四五六'[d.getUTCDay()];
+    }
+    const m=details.metadata;
+    return {gameTime,day:Number.isFinite(day)?day:null,passage:scalar(field('title'))||scalar(details.title),
+        character:scalar(m?.saveName)||scalar(field('saveName')),saveId:scalar(m?.saveId)||scalar(field('saveId')),
+        savedAt:Number.isFinite(details.date)?details.date:null,
+        marker:markers?'(revive:*)':frames.some(f=>f?.baddies)?'state.delta[].baddies':''};
+}
+function describeSave(body){
+    return body.info||saveSummary(body.saves?.data,body.details?.data,body.markers);
+}
 
 async function graphStream(bytes,unpack,limit){
     const stream=unpack?new DecompressionStream('gzip'):new CompressionStream('gzip');
@@ -20,7 +47,7 @@ function createArchive(host,budget){
         const text=decode(bytes),raw=decodeNativeBase64(text.trim(),budget.maxEntryBytes);
         const x=passiveJSON(raw),frames=x?.state?.delta||x?.state?.history;
         if(!x?.id||!Array.isArray(frames)||!frames.length||!Number.isInteger(x.state.index)||x.state.index<0||x.state.index>=frames.length)throw Error('无法识别存档');
-        return {text,bytes,summary:frames[0]?.title||'加载后由游戏解析',markers:raw.includes('(revive:')};
+        return {text,bytes,info:saveSummary(x.state,x,raw.includes('(revive:')),summary:frames[0]?.title||'加载后由游戏解析',markers:raw.includes('(revive:')};
     }
     async function pack(rows,meta={},extras=[],options={}){
         const files=[],entries=[],started=Date.now();
@@ -70,6 +97,7 @@ function createArchive(host,budget){
             const h=e.header;
             const header={title:String(h.title).slice(0,256),library:h.library==='implicit'?'implicit':'loaded',external:true,
                 sha256:f.sha256,pin:h.pin===true,protection:h.protection===true,note:String(h.note||'').slice(0,512)};
+            if(Number.isFinite(h.createdAt))header.createdAt=h.createdAt;
             if(typeof h.backupId==='string'&&h.backupId.length<=128)header.backupId=h.backupId;
             items.push({header,read:async()=>{
                 if(e.kind==='save')return saveFile(f.bytes);

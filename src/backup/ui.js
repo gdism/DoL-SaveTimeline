@@ -10,7 +10,7 @@ function installActions(api){
     };
     hooks.isBusy=()=>!!running;
     const protect=api.protect=createProtection(game,store,log);
-    const budget=api.budget={maxEntries:4096,maxEntryBytes:134217728,maxArchiveBytes:134217728,maxMs:120000};
+    const budget=api.budget={maxEntries:4096,maxEntryBytes:268435456,maxArchiveBytes:536870912,maxMs:120000};
     const archive=()=>createArchive(window,budget);
     function el(parent,tag,text='',id){
         const n=document.createElement(tag);if(id)n.id=id;
@@ -92,7 +92,7 @@ function installActions(api){
             const item=el(list,'p');item.dataset.record=h.backupId;
             el(item,'strong',h.title+' · '+new Date(h.createdAt).toLocaleString()+' ');
             button(item,'加载',()=>load(h));
-            button(item,'预览',async()=>preview((await store.read(h.backupId)).body));
+            button(item,'预览',async()=>preview((await store.read(h.backupId)).body,item,h));
             button(item,'导出 .save',async()=>{
                 log('export','lossy-warning');
                 if(!confirm('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return log('export','cancelled');
@@ -103,11 +103,25 @@ function installActions(api){
         }
         if(api.page)api.page(box,list,rows,render,()=>refresh(library));else rows.forEach(render);
     }
-    function preview(body){
-        const f=body.saves?.data,head=f?.history?.[f.index]||f?.delta?.[0],v=head?.variables;
-        log('preview',body.markers?'native-markers':'partial');
-        say((body.summary||body.details?.data.title||head?.title||'存档')+' · 首帧天数 '+(v?.days??'未知')+' · 金钱 '+(v?.money??'未知')+' · 可能包含原生还原标记，其他字段加载后由游戏解析');
+    function preview(body,box,h){
+        const x=describeSave(body),stamp=x.savedAt||h.createdAt;
+        box.querySelector('.ab2-preview')?.remove();
+        const panel=el(box,'div');panel.className='ab2-preview';panel.role='status';
+        el(panel,'strong',h.title+' · ID '+(x.saveId||h.backupId||'未记录'));
+        el(panel,'div','段落 · '+(x.passage||'加载后由游戏解析'));
+        el(panel,'div','游戏 · '+x.gameTime);
+        el(panel,'div',(x.savedAt?'保存':'文件或入库')+' · '+(stamp?new Date(stamp).toLocaleString():'时间未记录'));
+        el(panel,'small',x.marker?'包含 '+x.marker+' 特殊字段，加载后由游戏解析':'未发现原生还原标记');
+        log('preview',x.marker?'deferred':'summary',{target:h.backupId||h.title,message:x.marker?x.marker+' 留待游戏加载时解析':'已提取静态表头',count:1});
+        panel.scrollIntoView({block:'nearest'});
     }
+    el(document.head,'style',`
+    #ab2-shell .ab2-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:6px;margin:8px 0}
+    #ab2-shell .ab2-cards>div{background:#202023;padding:6px;border:1px solid #555}
+    #ab2-shell .ab2-preview{font-size:14px;line-height:1.5;padding:6px;color:#ddd;background:#12161d;border-left:3px solid #578ad4;clear:both}
+    #ab2-shell .ab2-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    #ab2-shell .ab2-actions button{flex:1 1 210px;padding:10px!important;font-weight:bold;background:#2457a4}
+    `);
     const native=el(s.backupUI,'div','','ab2-native-list');
     const chosen=new Set();
     let revision=0;
@@ -170,7 +184,7 @@ function installActions(api){
         if(!file)return;
         if(file.size>budget.maxArchiveBytes)throw Error('文件超过限制，请在其他页调整');
         const bytes=new Uint8Array(await file.arrayBuffer());
-        const data=/\.save$/i.test(file.name)?{items:[{header:{title:file.name,external:true,sha256:await createByteTools(window).sha256(bytes)},read:()=>archive().saveFile(bytes)}],problems:[],mods:[]}:await archive().inspect(bytes,{signal});
+        const data=/\.save$/i.test(file.name)?{items:[{header:{title:file.name,createdAt:file.lastModified,external:true,sha256:await createByteTools(window).sha256(bytes)},read:()=>archive().saveFile(bytes)}],problems:[],mods:[]}:await archive().inspect(bytes,{signal});
         if(!data.meta&&/\.save$/i.test(file.name))await data.items[0].read();
         signal.throwIfAborted();
         const selected=new Set(data.items);
@@ -179,10 +193,11 @@ function installActions(api){
             if(inherit){inherit.disabled=true;inherit.checked=false}
             el(results,'p','设置不兼容，仍可导入存档');log('settings','rejected')
         }
+        const cards=el(results,'div');cards.className='ab2-cards';
         for(const item of data.items){
-            const p=el(results,'div'),c=check(p,item.header.title);
+            const p=el(cards,'div'),c=check(p,item.header.title);
             c.onchange=()=>c.checked?selected.add(item):selected.delete(item);
-            button(p,'预览',async()=>preview(await item.read()));
+            button(p,'预览',async()=>preview(await item.read(),p,item.header));
         }
         for(const problem of data.problems){log('import','bad-item');el(results,'p','跳过损坏条目 '+(problem.path||problem.index)+' · '+problem.code)}
         api.report?.(data,results);
