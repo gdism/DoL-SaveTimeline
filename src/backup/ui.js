@@ -38,29 +38,33 @@ function installActions(api){
     el(status,'button','关闭').onclick=()=>{status.hidden=true};
     function release(reason){
         if(!download)return;
-        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download-release',reason,{message:'释放下载链接 · '+({timeout:'请求发出 4 秒后清理',selection:'切换操作',cancel:'取消',exit:'退出',replace:'替换下载'})[reason]});
+        const {name,started}=download;
+        URL.revokeObjectURL(download.url);download.button.remove();download=null;log('download-release',reason,{count:1,target:name,durationMs:performance.now()-started,message:'释放下载链接 · '+({timeout:'请求发出 4 秒后清理',selection:'切换操作',cancel:'取消',exit:'退出',replace:'替换下载'})[reason]});
     }
     function prepare(bytes,name){
         release('replace');
+        const t=performance.now();log('download-prepare','start',{target:name,message:'准备下载文件 '+name});
         const url=URL.createObjectURL(new Blob([bytes])),b=el(status,'button','点击下载','ab2-download');
-        download={button:b,url};log('download-prepare','ready',{target:name,bytes:bytes.byteLength??new Blob([bytes]).size,message:'下载文件已准备'});
+        download={button:b,url,name,started:t};log('download-prepare','ready',{target:name,durationMs:performance.now()-t,count:1,bytes:bytes.byteLength??new Blob([bytes]).size,message:'下载文件已准备'});
         b.onclick=()=>{
-            if(!navigator.userActivation?.isActive&&navigator.userActivation){log('download','blocked');say('请直接点击下载按钮');return}
+            if(!navigator.userActivation?.isActive&&navigator.userActivation){log('download-request','blocked',{target:name,message:'缺少用户点击手势，未请求下载'});say('请直接点击下载按钮');return}
             const a=el(document.body,'a');a.href=url;a.download=name;
-            try{a.click();log('download-request','sent',{target:name,message:'浏览器下载请求已发出'});say('已发出下载请求');b.remove();setTimeout(()=>{if(download?.url===url)release('timeout')},4000)}
-            catch{log('download','error');say('浏览器拒绝下载，请重试')}
+            const clickTime=performance.now();log('download-request','start',{target:name,message:'用户点击下载 '+name});
+            try{a.click();log('download-request','sent',{target:name,count:1,durationMs:performance.now()-clickTime,message:'浏览器下载请求已发出'});say('已发出下载请求');b.remove();setTimeout(()=>{if(download?.url===url)release('timeout')},4000)}
+            catch(e){log('download-request','error',{target:name,message:e.message});say('浏览器拒绝下载，请重试')}
             finally{a.remove()}
         };
         say('已准备就绪 · '+name);
     }
     async function run(stage,fn,target=stage){
-        if(running){log('operation','busy');say('请等待当前操作完成或先取消');return}
+        if(running){log('operation','busy',{target,message:'上一步未完成，未启动新操作'});say('请等待当前操作完成或先取消');return}
+        const description=({inspect:'校验文件 '+target,'log-export':'汇总本机脱敏日志',load:'读取独立存档',replace:'覆盖独立档',delete:'删除独立档',preview:'只读预览 '+target,export:'导出 '+target})[stage]||target;
         release('selection');const start=performance.now();running=new AbortController();api.operationId=api.pendingId||crypto.randomUUID();api.pendingId=null;api.count=1;
-        cancel.hidden=false;say('正在处理…');log(stage,'start',{target,message:'开始处理 '+target});
+        cancel.hidden=false;say('正在处理…');log(stage,'start',{target,message:'开始处理 '+description});
         try{
             const result=await fn(running.signal);if(result===false)say('已取消');
             if(note.textContent.trim()==='正在处理…')say('处理完成');
-            note.append(' '+Math.round(performance.now()-start)+' ms ');log(stage,result===false?'cancelled':'done',{count:result===false?0:api.count,target,durationMs:performance.now()-start,message:result===false?'已取消 '+target:'处理完成 '+target});
+            note.append(' '+Math.round(performance.now()-start)+' ms ');log(stage,result===false?'cancelled':'done',{count:result===false?0:api.count,target,durationMs:performance.now()-start,message:result===false?'已取消 '+description:'处理完成 '+description});
         }catch(e){
             const profile=api.settings?.().active;
             const msg=(e.key?'当前档位 '+profile+' · ':'')+(e.target?e.target+' · ':'')+e.message;
@@ -151,7 +155,7 @@ function installActions(api){
         const include=k=>onlySaved?[2,3,8].includes(k):all||api.selection?.has(k);
         if(include(1)&&game.allowed()){
             const body=game.capture();rows.push({header:{title:'当前局 · '+SugarCube.State.passage},read:()=>body});
-        }else if(include(1)){meta.skipped=true;log('capture','skipped')}
+        }else if(include(1)){meta.skipped=true;log('capture','skipped',{message:'禁存页或标题页，仅采集已有存档'})}
         if(include(2))for(const key of all?await game.keys()||[]:chosen)rows.push({header:{title:'原生槽 '+key},read:async()=>{const body=await game.slot(key);dates.set(key,body.details.data.date);return body}});
         for(const h of await store.list())if(include(h.library==='implicit'?3:8))rows.push({header:h,read:async()=>{
             const x=await store.read(h.backupId);if(x.header.rev!==h.rev)throw Error('记录有变动，请重选');return x.body
@@ -176,24 +180,26 @@ function installActions(api){
     const results=el(s.cloneImport,'div');
     input.onchange=single.onchange=event=>{
         const element=event.currentTarget,file=element.files[0];element.value='';
-        if(running){log('inspect','busy');say('请先取消当前操作再换文件');return}
+        if(running){log('inspect','busy',{message:'上次操作尚未完成，未切换文件'});say('请先取消当前操作再换文件');return}
         release('selection');element.parentNode.appendChild(results);results.replaceChildren();run('inspect',async signal=>{
         if(!file)return;
         if(file.size>budget.maxArchiveBytes)throw budgetError('maxArchiveBytes',file.size,budget.maxArchiveBytes,'ARCHIVE_SIZE_EXCEEDED');
+        const isSave=/\.save$/i.test(file.name);
+        if(isSave&&file.size>budget.maxEntryBytes)throw budgetError('maxEntryBytes',file.size,budget.maxEntryBytes,'ENTRY_SIZE_EXCEEDED');
         const bytes=new Uint8Array(await file.arrayBuffer());
-        const data=/\.save$/i.test(file.name)?{items:[{header:{title:file.name,createdAt:file.lastModified,external:true,sha256:await createByteTools(window).sha256(bytes)},read:()=>archive().saveFile(bytes)}],problems:[],mods:[]}:await archive().inspect(bytes,{signal});
-        if(!data.meta&&/\.save$/i.test(file.name))await data.items[0].read();
+        const data=isSave?{items:[{header:{title:file.name,createdAt:file.lastModified,external:true,sha256:await createByteTools(window).sha256(bytes)},read:()=>archive().saveFile(bytes)}],problems:[],mods:[]}:await archive().inspect(bytes,{signal});
+        if(!data.meta&&isSave)await data.items[0].read();
         signal.throwIfAborted();
         api.count=data.items.length+data.mods.length;log('inspect','checked',{count:api.count,skipped:data.problems.length,message:'可选存档 '+data.items.length+'，模组包 '+data.mods.length+'，异常 '+data.problems.length});
         const selected=new Set(data.items);
         const inherit=data.meta?.full?check(results,'完整导入时继承设置与首载答复',true):null;
         if(data.meta?.settings)try{api.validateSettings(data.meta.settings)}catch{
             if(inherit){inherit.disabled=true;inherit.checked=false}
-            el(results,'p','设置不兼容，仍可导入存档');log('settings','rejected')
+            el(results,'p','设置不兼容，仍可导入存档');log('settings','rejected',{message:'参数结构不兼容，保留本机设置'})
         }
         const cards=el(results,'div');cards.className='ab2-cards';
-        for(const item of data.items){
-            const p=el(cards,'div'),c=check(p,item.header.title);
+        for(const item of [...data.items].sort((a,b)=>Number(/^原生槽 /.test(b.header.title)&&!b.header.backupId)-Number(/^原生槽 /.test(a.header.title)&&!a.header.backupId))){
+            const p=el(cards,'div'),c=check(p,(item.header.backupId?'库内 · ':'')+item.header.title);
             c.onchange=()=>c.checked?selected.add(item):selected.delete(item);
             button(p,'预览',async()=>preview(await item.read(),p,item.header)).dataset.target=item.header.title;
         }
@@ -214,7 +220,7 @@ function installActions(api){
         },'ab2-import-commit');
         showMods(api,data,results,actions);results.appendChild(actions);
         say('验包完成 · '+data.items.length+' 条可选');
-    })};
+    },file?.name)};
     Object.assign(api,{refresh,run,el,check,button,prepare,say,log,pack,archive,release});
     api.ask=message=>{
         const ok=window.confirm(message);
@@ -240,8 +246,14 @@ function installActions(api){
     },true);
     setupTransfer(api);
     diagnostics();
-    window.addEventListener('error',()=>log('host','uncaught-error'));
-    window.addEventListener('unhandledrejection',()=>log('host','rejected'));
+    function hostIssue(event){
+        const reason=event.error||event.reason,tag=reason?.target?.tagName;
+        const where=reason?.stack?.split('\n')[1]?.match(/at ([\w.]+)/)?.[1];
+        const message=tag?'页面资源加载失败 · '+tag:reason?.message||event.message||'宿主未提供异常消息 · '+typeof reason;
+        log('host',event.type,{path:'window/'+event.type+'/'+(where||tag||'event'),message,target:tag||reason?.name||'window'});
+    }
+    window.addEventListener('error',hostIssue);
+    window.addEventListener('unhandledrejection',hostIssue);
     window.addEventListener('pagehide',()=>{release('exit');api.flush?.().catch(()=>{})});
 }
 

@@ -21,7 +21,7 @@ async function collectPackages(host,extras,log,signal){
                     if(typeof bytes==='string')bytes=Uint8Array.from(atob(bytes),c=>c.charCodeAt(0));
                     if(bytes instanceof ArrayBuffer)bytes=new Uint8Array(bytes);
                     if(bytes instanceof Blob)bytes=new Uint8Array(await bytes.arrayBuffer());
-                }catch{log('mods','read-failed')}
+                }catch(e){log('mods','read-failed',{target:name,message:e.message})}
             }
             if(bytes instanceof Uint8Array){
                 const pack=new TextDecoder().decode(bytes.subarray(0,16))==='JeremieModLoader';

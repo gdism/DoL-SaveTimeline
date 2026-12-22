@@ -66,9 +66,10 @@ function setupTransfer(api){
         if(!picked.length)el(area,'p','未发现旧记录');
         else button(area,'迁入勾选项',async signal=>{
             if(!api.ask('只追加选中存档，不改变旧库或设置。确认迁入？'))return;
+            api.count=0;
             for(const [c,r] of picked)if(c.checked){
                 signal.throwIfAborted();
-                try{el(area,'p',r.x.id+' · '+await reader.migrate(r,signal))}
+                try{const result=await reader.migrate(r,signal);api.count++;log('legacy-migrate','record',{target:r.x.id,message:source+' · '+result});el(area,'p',r.x.id+' · '+result)}
                 catch(e){log('legacy-migrate',e.code||e.name,{...e,target:r.x.id,message:e.message});el(area,'p',e.message)}
             }
         },'legacy-migrate');

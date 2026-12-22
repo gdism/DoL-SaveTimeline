@@ -6,17 +6,24 @@ function createAudit(host,enabled){
         if(!timer&&queue.length)timer=setTimeout(()=>{timer=null;flush().catch(()=>{})},5000);
     }
     function clean(x){
-        return String(x??'').replace(/(?:[A-Z]:[\\/]|file:|https?:|\/(?:home|Users)\/)\S+/gi,'[路径]')
+        return String(x??'').replace(/(?:\{.*|\[\s*["{].*|\(revive:eval\).*)/g,'[正文已隐藏]').replace(/(?:[A-Z]:[\\/]|file:|https?:|\/(?:home|Users)\/)\S+/gi,'[路径]')
             .replace(/(?:password|token|secret|authorization|bearer|cookie|api[_-]?key)\s*[:= ]\s*\S+/gi,'[已隐藏]')
             .replace(/[A-Za-z0-9+/=]{80,}/g,'[数据]').replace(/[\r\n\t]/g,' ').slice(0,400);
     }
+    const reasons={
+        'first.read-error':'读取首次询问答复失败','install.conflict':'检测到重复安装或旧 Demo',
+        'prefs.failed':'无法解析自选内容，已使用默认值','settings.invalid':'本机设置无效，恢复默认值',
+        'mods.unavailable':'模组原件库不可用，仅记录可取得的包','mods.read-failed':'未能读取此模组原件',
+        'demo.duplicate':'同编号同哈希，跳过迁移','demo.conflict':'旧档编号冲突，保留原记录',
+        'cloud.success':'手动云请求完成','cloud.cancel':'已取消手动云请求','cloud.failed':'外部服务返回失败'
+    };
     let seq=0;
     function log(stage,code,operationId=crypto.randomUUID(),detail={}){
         if(!enabled())return;
         const timestamp=new Date().toISOString();
         const data={timestamp,module:'backup',stage:tag(stage),code:tag(code),operationId,
-            source:detail.source||'local',path:clean(detail.path||'backup/'+stage),
-            message:clean(detail.message||stage+' · '+code)};
+            source:detail.source==='external'?'external':'local',path:clean(detail.path||'backup/'+stage),
+            message:clean(detail.message||reasons[stage+'.'+code]||'模块 '+stage+' 事件 '+code)};
         for(const k of ['target','key','profile'])if(detail[k]!=null)data[k]=clean(detail[k]);
         for(const k of ['durationMs','count','actual','limit','bytes','skipped'])if(Number.isFinite(detail[k]))data[k]=Math.round(detail[k]);
         const row={id:timestamp+'-'+String(seq++).padStart(9,'0')+'-'+crypto.randomUUID(),scope:'backup|M1',createdAt:timestamp,data};
@@ -66,7 +73,7 @@ function createCloud(log){
         if(active||!providers.has(name)||!['upload','pull'].includes(method))throw Error('请检查服务或等待上次操作结束');
         active=new AbortController();const signal=active.signal;
         try{
-            log('cloud',method);
+            log('cloud',method,{message:'开始手动云操作 '+method});
             const result=await Promise.race([
                 providers.get(name)[method](data,signal),
                 new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))

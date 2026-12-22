@@ -18,16 +18,15 @@ function createProtection(game,store,log){
                 if(!undo)last=protection;
             }else {if(!undo)last=null;log('protection','skipped',{target,count:0,durationMs:performance.now()-t,message:'标题页无活跃进度'});}
             signal?.throwIfAborted();
-            if(!undo&&!await confirmLoad(h)){last=previous;log('load','cancel');return false}
+            if(!undo&&!await confirmLoad(h)){last=previous;log('load','cancel',{target,message:'玩家取消读取，未改变游戏'});return false}
             signal?.throwIfAborted();
             if(game.token()!==token||!game.start()&&!game.allowed())throw Error('游戏已推进或当前禁止加载');
-            log('load',h.external?'external-confirmed':'local-confirmed');
+            log('load',h.external?'external-confirmed':'local-confirmed',{target,source:h.external?'external':'local',message:undo?'读取本次恢复前保护档':h.external?'已信任外部档，交给游戏还原':'按本机确认设置进入原生读取'});
             changed=true;
             const start=performance.now();log('native-load','start',{target,message:body.text?'Save.deserialize':'deltaDecode → ekuNnuf → onLoad'});
             game.restore(body);
             log('native-load','done',{target,count:1,durationMs:performance.now()-start,message:'原生加载完成'});
             if(undo)last=null;
-            log(undo?'undo':'load','success');
             return true;
         }catch(e){
             log(changed?'native-load':'protection',e.name,{target,durationMs:performance.now()-t,message:e.message,path:changed?'game.restore':'protection.load'});

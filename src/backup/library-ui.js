@@ -135,11 +135,11 @@ function setupManagement(api){
         tool(bottom,'删除所选',()=>remove([...selected]),'ab2-red','ab2-'+library+'-delete').style.marginLeft='auto';
         tool(bottom,'全部删除（跳过固定项）',()=>remove(rows),'ab2-red');
         const pager=el(box,'div','页数：');pager.className='ab2-footer';
-        const prev=tool(pager,'<',()=>go(pages[library]-1),'ab2-blue');
+        const prev=tool(pager,'<',()=>go(pages[library]-1),'ab2-blue','ab2-'+library+'-prev');
         function number(label,value,max){
             const n=el(pager,'input');n.type='number';n.min=1;n.max=max;n.value=value;n.dataset.label=label;return n;
         }
-        const num=number('页码',1,1),next=tool(pager,'>',()=>go(pages[library]+1),'ab2-blue');
+        const num=number('页码',1,1),next=tool(pager,'>',()=>go(pages[library]+1),'ab2-blue','ab2-'+library+'-next');
         const total=el(pager,'span');pager.append(' 每页存档个数：');
         const size=number('每页存档个数',prefs.size,200);
         num.onchange=()=>go(+num.value);
@@ -153,6 +153,7 @@ function setupManagement(api){
             const filtered=rows.filter(h=>[h.title,h.note,h.day,h.passage,h.character,h.saveId,new Date(stamp(h)).toLocaleString()].join(' ').includes(query.value));
             const count=Math.max(1,Math.ceil(filtered.length/prefs.size));
             const page=pages[library]=Math.min(count,Math.max(1,Math.trunc(n)));
+            log('pagination','render',{count:filtered.length,target:library,message:'第 '+page+' / '+count+' 页，每页 '+prefs.size+' 条'});
             num.value=page;num.max=count;prev.disabled=page===1;next.disabled=page===count;
             total.textContent='共 '+count+' 页 · '+filtered.length+' 条';
             body.replaceChildren();
@@ -187,14 +188,14 @@ function setupManagement(api){
                     prepare(payload.bytes||game.exportSave(payload),'AutoBackup.save');
                 },'ab2-light');
                 tool(end,'删除',()=>remove([h]),'ab2-red').disabled=!!h.pin;
-                const text=[h.title,h.passage!==h.title?h.passage:''].filter(Boolean).join(' · ');
+                const text=[h.title,!h.title.endsWith(h.passage||'')?h.passage:''].filter(Boolean).join(' · ');
                 const title=el(desc,'span',text);title.title=text;title.className='ab2-clip';
                 const date=el(desc,'span',new Date(stamp(h)).toLocaleString());
                 if(h===latest)date.className='ab2-latest';
                 el(desc,'span',' ('+(h.gameTime||'旧档，请预览')+')').className='ab2-clock';
             }
         }
-        query.oninput=()=>{selected.clear();go(1)};
+        query.onchange=()=>{selected.clear();go(1)};
         go(pages[library]);
     };
 }
