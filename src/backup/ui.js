@@ -18,7 +18,7 @@ function installActions(api){
     }
     function button(parent,label,fn,id){
         const b=el(parent,'button',label,id);b.type='button';
-        const stages={'加载':'load','预览':'preview','导出 .save':'export','删除':'delete','覆盖':'replace','重命名 / 备注':'rename','☆ 固定':'pin','★ 取消固定':'unpin','迁入勾选项':'migrate','导出所选 ZIP':'selected','激活':'activate','另存为 / 修改':'profile'};
+        const stages={'读取':'load','保存':'replace','预览':'preview','导出 .save':'export','删除':'delete','覆盖':'replace','重命名 / 备注':'rename','☆ 固定':'pin','★ 取消固定':'unpin','迁入勾选项':'migrate','导出所选 ZIP':'selected','激活':'activate','另存为 / 修改':'profile'};
         const stagesById={'ab2-import-commit':'import-saves','ab2-install-mods':'install-mods','ab2-full-export-prepare':'export','ab2-selected-export':'export','ab2-undo':'undo'};
         b.onclick=()=>run(stagesById[id]||id||stages[label]||'action',fn,b.closest('[data-record]')?.dataset.record||b.dataset.target||label);return b;
     }
@@ -79,8 +79,17 @@ function installActions(api){
         if(document.querySelector('#ab2-tab-library.tab-selected'))await refresh(library);
     }
     async function load(h){
-        diagnostics();const ok=await protect.load(h,x=>api.ask(x.external?'此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？':'确认加载？将回到进入该页时的进度。'),false,running.signal);
+        diagnostics();
+        const needsTrust=h.external&&(!h.sha256||h.trustedHash!==h.sha256);
+        const ok=await protect.load(h,()=>needsTrust
+            ?api.ask('此存档可能包含游戏或模组原生还原标记，加载效果与游戏原版导入相同。确认来源可信并加载？')
+            :!api.prefs.load||api.ask('确认加载？将回到进入该页时的进度。'),false,running.signal);
+        if(ok&&needsTrust&&h.sha256){
+            try{await store.commit([{header:{...h,trustedHash:h.sha256},expected:h.rev}])}
+            catch(e){log('trust','not-saved',{message:e.message,target:h.backupId})}
+        }
         if(ok){shell.close();say('已加载 · '+h.title)}else say('已取消加载');
+        return ok;
     }
     const panels={loaded:s.loadedPanel,implicit:s.implicitHost};
     let generation=0;
@@ -88,23 +97,7 @@ function installActions(api){
         const request=++generation,rows=(await store.list()).filter(x=>x.library===library);
         if(request!==generation)return;
         const box=panels[library];box.replaceChildren();
-        button(box,'保存当前进度',()=>saveCurrent(library),library==='loaded'?'ab2-loaded-new':'ab2-library-save');
-        button(box,'刷新',()=>refresh(library),'ab2-'+library+'-refresh');
-        const list=el(box,'div');
-        function render(h){
-            const item=el(list,'p');item.dataset.record=h.backupId;
-            el(item,'strong',h.title+' · '+new Date(h.createdAt).toLocaleString()+' ');
-            button(item,'加载',()=>load(h));
-            button(item,'预览',async()=>preview((await store.read(h.backupId)).body,item,h));
-            button(item,'导出 .save',async()=>{
-                log('export','lossy-warning');
-                if(!api.ask('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return log('export','cancelled');
-                const {body,header}=await store.read(h.backupId);running.signal.throwIfAborted();if(header.rev!==h.rev)throw Error('记录已变化，请刷新');
-                prepare(body.bytes||game.exportSave(body),'AutoBackup.save');
-            });
-            api.manage?.(item,h,()=>refresh(library));
-        }
-        if(api.page)api.page(box,list,rows,render,()=>refresh(library));else rows.forEach(render);
+        api.table(box,rows,library,()=>refresh(library),()=>saveCurrent(library),load,preview);
     }
     function preview(body,box,h){
         const x=describeSave(body),stamp=x.savedAt||h.createdAt;

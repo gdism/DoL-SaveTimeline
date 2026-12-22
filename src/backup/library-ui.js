@@ -61,48 +61,139 @@ function setupManagement(api){
         const rows=await audit.list();
         prepare(rows.map(r=>wireJSON(r)+'\n').join(''),'AutoBackup.jsonl');
     });
-    async function remove(rows,refresh){
-        if(!rows.length||!api.ask('确认删除 '+rows.length+' 条独立记录？'))return log('delete','cancelled');
-        if(rows.some(h=>h.pin||h.protection)&&!api.ask('包含星标或保护记录，删除后无法撤回。仍要删除？'))return log('delete','protected');
-        log('delete','confirmed');await store.commit(rows.map(header=>({header,expected:header.rev,remove:true})));await refresh();
-    }
-    api.page=(box,list,rows,render,refresh)=>{
-        const tools=el(box,'div');box.insertBefore(tools,list);
-        const query=el(tools,'input');query.placeholder='标题、备注、天数、日期';
-        let page=0;const selected=new Set();
-        function draw(){
-            list.replaceChildren();selected.clear();
-            const results=rows.filter(h=>[h.title,h.note,h.day,new Date(h.createdAt).toLocaleString()].join(' ').includes(query.value));
-            for(const h of results.slice(page*10,page*10+10)){
-                const c=check(list,'选择',false);c.onchange=()=>c.checked?selected.add(h):selected.delete(h);
-                render(h)
+
+    const prefsKey='AutoBackup2.table';
+    const prefs=api.prefs={replace:false,load:false,remove:true,size:10};
+    try{
+        const p=passiveJSON(localStorage.getItem(prefsKey));
+        for(const k of ['replace','load','remove'])if(typeof p?.[k]==='boolean')prefs[k]=p[k];
+        if(Number.isInteger(p?.size)&&p.size>=1&&p.size<=200)prefs.size=p.size;
+    }catch(e){log('table','defaults',{message:e.message})}
+    const persist=()=>localStorage.setItem(prefsKey,wireJSON(prefs));
+    el(document.head,'style',`
+    #ab2-shell .ab2-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.35;margin:5px 0}
+    #ab2-shell .ab2-table :is(td,th){padding:4px 3px;text-align:left;border-bottom:1px solid #555;vertical-align:middle}
+    #ab2-shell .ab2-table th{background:#303030;color:#ddd}
+    #ab2-shell .ab2-table tr:hover{background:#222}
+    #ab2-shell .ab2-table button,#ab2-shell .ab2-footer button{padding:3px 6px!important;margin:1px;font:inherit;line-height:1.35;background:#383838;border:1px solid #666;color:white;min-width:0}
+    #ab2-shell button.ab2-blue{background:#235aae;border-color:#527dd3}
+    #ab2-shell button.ab2-red{background:#a0222b;border-color:#d15357}
+    #ab2-shell button.ab2-light{background:transparent;color:#b1cae9;border-color:transparent;padding:2px!important;font-size:13px}
+    #ab2-shell button.ab2-star{color:#ffcf57;background:transparent;border:0;padding:0!important}
+    #ab2-shell .ab2-table button:hover,#ab2-shell .ab2-footer button:hover{filter:brightness(1.4);text-decoration:underline}
+    #ab2-shell .ab2-table button:disabled,#ab2-shell .ab2-footer button:disabled{opacity:.45;cursor:default}
+    #ab2-shell .ab2-clip{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+    #ab2-shell .ab2-end{float:right;margin-left:4px}
+    #ab2-shell .ab2-footer{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:14px;margin:6px 0}
+    #ab2-shell .ab2-footer input[type=number]{width:4em;min-width:0;text-align:center}
+    #ab2-shell .ab2-table .ab2-latest{color:#67e883}
+    #ab2-shell .ab2-table .ab2-clock{color:#ffa0cf}
+    @media(max-width:1000px){#ab2-shell .ab2-table{min-width:710px}}
+    `);
+    const pages={loaded:1,implicit:1};
+    api.table=(box,rows,library,refresh,save,load,preview)=>{
+        const loaded=library==='loaded',can=game.allowed(),selected=new Set();
+        const tool=(parent,label,fn,cls='',id)=>{
+            const b=button(parent,label,fn,id);b.className=cls;return b;
+        };
+        if(!can)el(box,'div','当前页面不可新建或覆盖进度，已有独立槽仍可读取或导出。').style.color='#ff7070';
+        const bar=el(box,'div');bar.className='ab2-footer';
+        const query=el(bar,'input');query.placeholder='标题、备注、天数、日期';query.type='search';query.dataset.label='筛选';
+        button(bar,'刷新',refresh,'ab2-'+library+'-refresh');
+        const scroll=el(box,'div');scroll.style.overflowX='auto';
+        const table=el(scroll,'table');table.className='ab2-table';
+        const top=el(el(table,'thead'),'tr');
+        for(const [name,width] of [['#',78],['保存/加载',116],['ID/名称',119],['描述',0]]){
+            const th=el(top,'th',name);if(width)th.style.width=width+'px';
+        }
+        const body=el(table,'tbody'),stamp=h=>h.savedAt||h.createdAt;
+        const latest=rows.reduce((a,b)=>!a||stamp(b)>stamp(a)?b:a,null);
+        async function remove(items){
+            const pending=items.filter(h=>!h.pin);
+            if(!pending.length)throw Error('请先选择未固定的存档');
+            if((prefs.remove||pending.some(h=>h.protection))&&!api.ask('确认删除 '+pending.length+' 条独立记录？星标项会保留。'))return false;
+            await store.commit(pending.map(header=>({header,expected:header.rev,remove:true})));
+            log('delete','removed',{count:pending.length,skipped:items.length-pending.length,message:'已删除独立记录，跳过星标 '+(items.length-pending.length)+' 条'});
+            await refresh();
+        }
+        async function get(h){
+            const r=await store.read(h.backupId);
+            if(r.header?.rev!==h.rev)throw Error('记录已变化，请刷新');
+            return r.body;
+        }
+        const bottom=el(box,'div');bottom.className='ab2-footer';
+        tool(bottom,loaded?'新建独立存档':'保存当前进度',save,'',loaded?'ab2-loaded-new':'ab2-library-save').disabled=!can;
+        tool(bottom,'另存为…',async signal=>{
+            const chosen=[...selected].map(h=>({header:h,read:()=>get(h)}));
+            if(!chosen.length)throw Error('请先选择存档');
+            prepare((await api.archive().pack(chosen,{},[],{signal})).bytes,'AutoBackup-selected.zip');
+        },'','ab2-selected-save').title='导出所选无损 ZIP';
+        if(loaded)tool(bottom,'读取外部文件…',()=>{
+            shell.open('restore');document.getElementById('ab2-native-restore-file').click();
+        }).title='选择 .save 导入独立库';
+        tool(bottom,'删除所选',()=>remove([...selected]),'ab2-red','ab2-'+library+'-delete').style.marginLeft='auto';
+        tool(bottom,'全部删除（跳过固定项）',()=>remove(rows),'ab2-red');
+        const pager=el(box,'div','页数：');pager.className='ab2-footer';
+        const prev=tool(pager,'<',()=>go(pages[library]-1),'ab2-blue');
+        function number(label,value,max){
+            const n=el(pager,'input');n.type='number';n.min=1;n.max=max;n.value=value;n.dataset.label=label;return n;
+        }
+        const num=number('页码',1,1),next=tool(pager,'>',()=>go(pages[library]+1),'ab2-blue');
+        const total=el(pager,'span');pager.append(' 每页存档个数：');
+        const size=number('每页存档个数',prefs.size,200);
+        num.onchange=()=>go(+num.value);
+        size.onchange=()=>{prefs.size=Math.min(200,Math.max(1,Math.trunc(+size.value)));size.value=prefs.size;persist();go(1)};
+        const switches=el(box,'div','操作时需要确认：');switches.className='ab2-footer';
+        for(const [k,label] of [['replace','覆盖'],['load','读取'],['remove','删除']]){
+            const c=check(switches,label,prefs[k]);c.id='ab2-confirm-'+k;
+            c.onchange=()=>{prefs[k]=c.checked;persist()};
+        }
+        function go(n){
+            const filtered=rows.filter(h=>[h.title,h.note,h.day,h.passage,h.character,h.saveId,new Date(stamp(h)).toLocaleString()].join(' ').includes(query.value));
+            const count=Math.max(1,Math.ceil(filtered.length/prefs.size));
+            const page=pages[library]=Math.min(count,Math.max(1,Math.trunc(n)));
+            num.value=page;num.max=count;prev.disabled=page===1;next.disabled=page===count;
+            total.textContent='共 '+count+' 页 · '+filtered.length+' 条';
+            body.replaceChildren();
+            const first=(page-1)*prefs.size;
+            for(const h of filtered.slice(first,first+prefs.size)){
+                const tr=el(body,'tr');tr.dataset.record=h.backupId;
+                async function update(fields,payload){
+                    await store.commit([{header:{...h,...fields},expected:h.rev,body:payload}]);await refresh();
+                }
+                const slot=el(tr,'td',String(rows.indexOf(h)+1));
+                const pick=check(slot,'',selected.has(h));pick.dataset.label='选择独立档';
+                pick.onchange=()=>pick.checked?selected.add(h):selected.delete(h);
+                tool(slot,h.pin?'★':'☆',()=>update({pin:!h.pin}),'ab2-star').title=h.pin?'取消固定':'固定';
+                const pair=el(tr,'td');
+                if(loaded)tool(pair,'保存',()=>{
+                    if((prefs.replace||h.pin)&&!api.ask('用当前进度覆盖此独立槽？'))return false;
+                    return update({createdAt:Date.now(),external:false,sha256:null,trustedHash:null},game.capture());
+                }).disabled=!can;
+                tool(pair,'读取',()=>load(h),'ab2-blue');
+                const name=el(tr,'td');
+                const rename=tool(name,h.note||h.character||h.saveId||h.backupId.slice(0,8),()=>{
+                    const note=api.prompt('修改存档名称或备注',h.note||h.character||'');
+                    return note===null?false:update({note:note.slice(0,120)});
+                },'ab2-light ab2-clip');
+                rename.dataset.label='重命名';rename.title='点击重命名 · '+h.backupId;
+                el(name,'small',h.saveId||h.backupId.slice(0,8)).className='ab2-clip';
+                const desc=el(tr,'td'),end=el(desc,'span');end.className='ab2-end';
+                tool(end,'预览',async()=>preview(await get(h),desc,h),'ab2-light');
+                tool(end,'导出 .save',async signal=>{
+                    if(!api.ask('原版 .save 会压平复杂数组属性和共享引用。无损换机请使用 ZIP。继续？'))return false;
+                    const payload=await get(h);signal.throwIfAborted();
+                    prepare(payload.bytes||game.exportSave(payload),'AutoBackup.save');
+                },'ab2-light');
+                tool(end,'删除',()=>remove([h]),'ab2-red').disabled=!!h.pin;
+                const text=[h.title,h.passage!==h.title?h.passage:''].filter(Boolean).join(' · ');
+                const title=el(desc,'span',text);title.title=text;title.className='ab2-clip';
+                const date=el(desc,'span',new Date(stamp(h)).toLocaleString());
+                if(h===latest)date.className='ab2-latest';
+                el(desc,'span',' ('+(h.gameTime||'旧档，请预览')+')').className='ab2-clock';
             }
-            if(page)button(list,'上一页',()=>{page--;draw()});
-            if((page+1)*10<results.length)button(list,'下一页',()=>{page++;draw()});
         }
-        query.oninput=()=>{page=0;draw()};
-        button(tools,'删除所选',()=>remove([...selected],refresh),'ab2-'+(box===s.loadedPanel?'loaded':'implicit')+'-delete');
-        button(tools,'导出所选 ZIP',async signal=>{
-            const rows=[...selected].map(h=>({header:h,read:async()=>{const r=await store.read(h.backupId);if(r.header.rev!==h.rev)throw Error('选择已变化');return r.body}}));
-            if(!rows.length)throw Error('请先选择存档');
-            prepare((await api.archive().pack(rows,{},[],{signal})).bytes,'AutoBackup-selected.zip');
-        });
-        draw();
-    };
-    api.manage=(box,h,refresh)=>{
-        async function change(fields,body){
-            await store.commit([{header:{...h,...fields},expected:h.rev,body}]);await refresh()
-        }
-        if(h.note)el(box,'span',h.note);
-        button(box,h.pin?'★ 取消固定':'☆ 固定',()=>change({pin:!h.pin}));
-        button(box,'重命名 / 备注',()=>{
-            const title=prompt('存档名称',h.title);if(!title)return;
-            const note=prompt('备注',h.note||'');if(note!==null)return change({title,note});
-        });
-        if(h.library==='loaded')button(box,'覆盖',()=>{
-            if(api.ask(h.pin?'这是星标档，仍要覆盖？':'用当前局覆盖此独立档？'))return change({external:false,sha256:null,createdAt:Date.now()},game.capture())
-        });
-        button(box,'删除',()=>remove([h],refresh));
+        query.oninput=()=>{selected.clear();go(1)};
+        go(pages[library]);
     };
 }
-
