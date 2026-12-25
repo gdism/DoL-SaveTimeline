@@ -55,6 +55,6 @@ Degrees of Lewdity 存档管理与备份模组。支持独立存档管理、读�
 
 使用 Python 3 和 Node.js，在干净工作区运行 `python scripts/build.py` 构建安装包。反馈问题时请提供游戏、模组及 ModLoader 版本、运行环境和复现步骤。公开日志前请检查私人信息。
 
-本项目使用 OpenAI Codex、DeepSeek Harness 等工具辅助开发。公开版历史经过隐私清理和账号归属调整，保留原始提交时间。
+本项目在开发过程中使用了 AI 辅助开发工具。公开版历史经过隐私清理和账号归属调整，保留原始提交时间。
 
 第三方开发工具的来源及许可见 [第三方声明](THIRD_PARTY_NOTICES.md)。浏览器集成测试使用独立的游戏和存档样本，仓库不附带这些文件。测试环境说明见 [TESTING.md](TESTING.md)。
