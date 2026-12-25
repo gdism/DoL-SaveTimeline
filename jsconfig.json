@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "allowJs": true,
+    "skipLibCheck": true,
+    "noImplicitAny": false
+  },
+  "include": [
+    "src/shared/globals.d.ts",
+    "src/shared/constants.js",
+    "src/shared/bytes.js",
+    "src/shared/bounded-lz.js",
+    "src/shared/zip-store.js",
+    "src/backup/*.js",
+    "src/adapters/loader/mods.js",
+    "src/profiles/pending.js"
+  ]
+}

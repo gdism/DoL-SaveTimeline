@@ -1,10 +1,24 @@
-// DoL-vanilla standalone UI shell for AutoBackup (BBBA layout).
+// DoL-vanilla standalone UI shell for DoL-SaveTimeline (BBBA layout).
+/**
+ * Install the DoL-vanilla standalone overlay shell and optional native saves overlay tabs.
+ * @param {any} host
+ * @param {any} api
+ * @param {Record<string, any>} hooks
+ */
 function installAutoBackupShell(host, api, hooks) {
     const doc = host?.document;
     if (!doc?.createElement || !doc.body) return { open() {}, close() {}, afterBackupRender() {}, dispose() {} };
     const win = doc.defaultView || (typeof window !== 'undefined' ? window : host);
+    const brand = typeof AB2_CONSTANTS !== 'undefined' ? AB2_CONSTANTS.BRAND : null;
+    const brandTitle = brand?.displayTitle || 'DoL-SaveTimeline（存档与时间线）';
+    const timelineNotice = brand?.timelineNotice || '回溯模块待 1.0.0 启用。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。';
     const setTimer = (fn, ms) => (host.setTimeout || setTimeout)(fn, ms);
     const clearTimer = id => (host.clearTimeout || clearTimeout)(id);
+    const nowMs = () => (win?.performance?.now ? win.performance.now() : typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const emitAudit = (stage, code, detail) => {
+        if (typeof api?.audit?.log === 'function') api.audit.log(stage, code, detail);
+        else if (typeof api?.audit === 'function') api.audit(stage, code, detail);
+    };
     const SHELL_ID = 'ab2-shell';
     const TABS = [
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
@@ -17,7 +31,7 @@ function installAutoBackupShell(host, api, hooks) {
     ];
 
     const TIPS = {
-        'ab2-shell-launch': ['备份与恢复', '打开 AutoBackup 独立管理窗口。不会立刻写入或改动游戏存档。'],
+        'ab2-shell-launch': ['备份与恢复', '打开 ' + brandTitle + ' 独立管理窗口。不会立刻写入或改动游戏存档。'],
         'ab2-shell-close': ['关闭窗口', '隐藏管理窗口，不影响已保存的备份文件或游戏进度。'],
         'ab2-full-export-prepare': ['准备完整备份包', '固定打包全部 9 类数据（当前进度、全部存档位、自动备份、独立库、回溯、模组与配置），适合换机。不会改原生槽位。'],
         'ab2-full-export-download': ['下载完整备份包', '把已准备好的换机完整备份包下载到本地磁盘。'],
@@ -66,7 +80,7 @@ function installAutoBackupShell(host, api, hooks) {
         'ab2-library-prepare': ['准备导出 .save', '验证条目正文并准备单个 .save 文件下载。'],
         'ab2-library-download': ['下载 .save', '将准备好的单个 .save 文件下载到本地。'],
         'ab2-library-delete': ['删除此条', '展开两步确认以删除当前未保护的条目，无法撤回。'],
-        'ab2-export-log': ['导出运行日志 (.jsonl)', '把 AutoBackup 运行记录导出为 .jsonl 文件，便于排查问题。']
+        'ab2-export-log': ['导出运行日志 (.jsonl)', '把 ' + brandTitle + ' 运行记录导出为 .jsonl 文件，便于排查问题。']
     };
 
     // Plain-language replacements. NEVER add bare "全量 -> 完整".
@@ -218,7 +232,7 @@ function installAutoBackupShell(host, api, hooks) {
     let layout = normalizeLayout(), nativeKey = '', nativeHost, currentTabs;
     const pages = new Map(), anchors = new Map();
     function record(code, message, target, start) {
-        api.audit?.('layout', code, { message, target, durationMs: performance.now() - start });
+        emitAudit('layout', code, { message, target, durationMs: nowMs() - start });
     }
     function configure(data) {
         layout = normalizeLayout(data);
@@ -229,14 +243,19 @@ function installAutoBackupShell(host, api, hooks) {
         syncNative();
     }
     function update(patch, message) {
-        const start = performance.now();
+        const start = nowMs();
         try {
-            api.saveLayout(patch ? {...layout, ...patch} : normalizeLayout());
+            const nextLayout = patch ? { ...layout, ...patch } : normalizeLayout();
+            if (typeof api?.service?.saveLayout === 'function') {
+                api.service.saveLayout(nextLayout, normalizeLayout);
+            } else if (typeof api?.saveLayout === 'function') {
+                api.saveLayout(nextLayout);
+            }
             record('saved', message, Object.keys(patch || {})[0] || 'reset', start);
         } catch (error) {
             renderSettings();
             record('error', '保存界面设置失败 ' + error.message, 'RuntimeSettings', start);
-            api.say?.('无法保存界面设置，请检查浏览器存储空间');
+            (hooks?.say || api?.say)?.('无法保存界面设置，请检查浏览器存储空间');
         }
     }
     function renderSettings() {
@@ -308,9 +327,9 @@ function installAutoBackupShell(host, api, hooks) {
         reset.type = 'button';
         reset.onclick = () => update(null, '恢复默认界面设置');
     }
-    function releasePage() {
+    function releasePage(restoreOriginalSelection = true) {
         if (!nativeKey) return;
-        const start = performance.now(), key = nativeKey;
+        const start = nowMs(), key = nativeKey;
         hideTip();
         anchors.get(key).after(pages.get(key));
         nativeHost.parentElement?.classList.remove('ab2-embedded');
@@ -318,7 +337,7 @@ function installAutoBackupShell(host, api, hooks) {
         nativeKey = '';
         for (const b of currentTabs?.children || []) {
             if (b.dataset.ab2Selected) {
-                b.classList.add('tab-selected');
+                if (restoreOriginalSelection) b.classList.add('tab-selected');
                 delete b.dataset.ab2Selected;
             }
             if (b.dataset.ab2Page) b.classList.remove('tab-selected');
@@ -326,7 +345,7 @@ function installAutoBackupShell(host, api, hooks) {
         record('return', '页面归还独立窗口 · ' + label(key), key, start);
     }
     function embed(key) {
-        const start = performance.now();
+        const start = nowMs();
         releasePage();
         if (!layout.native.includes(key)) return;
         if (!shell.hidden) closeShell();
@@ -358,7 +377,7 @@ function installAutoBackupShell(host, api, hooks) {
     }
     function syncNative() {
         const bar = doc.querySelector?.('#customOverlay:not(.hidden)[data-overlay="saves"] #overlayTabs');
-        const start = performance.now();
+        const start = nowMs();
         const opening = bar && bar !== currentTabs;
         if (bar !== currentTabs) {
             releasePage();
@@ -401,7 +420,7 @@ function installAutoBackupShell(host, api, hooks) {
             launchBtn = el('button', '备份与恢复');
             launchBtn.id = 'ab2-shell-launch';
             launchBtn.type = 'button';
-            launchBtn.title = '打开 AutoBackup 备份与恢复窗口';
+            launchBtn.title = '打开 ' + brandTitle + ' 备份与恢复窗口';
             on(launchBtn, 'click', () => openShell(resolvePage(layout.home)));
         }
         const visible = win.SugarCube?.State?.passage === 'Start' || layout.sidebar;
@@ -420,7 +439,7 @@ function installAutoBackupShell(host, api, hooks) {
     function buildBackupPage(page) {
         const top = makeSection(page, '换机完整备份包 · 固定打包全部 9 类数据（一键换机首选）');
         slots.fullExport = el('div', undefined, top.box);
-        makeBudgetHint(top.box, '默认 128 MiB。大型整合包可在「其他」页另存并激活更大额度。', 'ab2-other-budget-full-export');
+        makeBudgetHint(top.box, '默认 512 MiB。大型整合包可在「其他」页另存并激活更大额度。', 'ab2-other-budget-full-export');
 
         const bottom = makeSection(page, '自选打包清单 · 勾什么打什么');
         slots.backupUI = el('div', undefined, bottom.box);
@@ -446,7 +465,7 @@ function installAutoBackupShell(host, api, hooks) {
     function buildRewindPage(page) {
         const sec = makeSection(page, '步进回溯与窗口恢复');
         slots.rewindUI = el('div', undefined, sec.box);
-        const absent = el('p', '回溯模块待 1.0.0 启用。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。', sec.box);
+        const absent = el('p', timelineNotice, sec.box);
         absent.id = 'ab2-rewind-absent-note';
         slots.rewindAbsent = absent;
     }
@@ -476,7 +495,7 @@ function installAutoBackupShell(host, api, hooks) {
 
     function buildOtherPage(page) {
         const logSec = makeSection(page, '运行日志与诊断');
-        el('p', '把 AutoBackup 运行记录导出为 .jsonl 文本文件，排查问题时可发给开发者核对。', logSec.box);
+        el('p', '把 ' + brandTitle + ' 运行记录导出为 .jsonl 文本文件，排查问题时可发给开发者核对。', logSec.box);
         const logBtn = el('button', '导出运行日志 (.jsonl)', logSec.box);
         logBtn.type = 'button'; logBtn.id = 'ab2-export-log';
 
@@ -576,7 +595,7 @@ function installAutoBackupShell(host, api, hooks) {
         shell.hidden = true;
         shell.setAttribute('role', 'dialog');
         shell.setAttribute('aria-modal', 'false');
-        shell.setAttribute('aria-label', 'AutoBackup 备份与恢复');
+        shell.setAttribute('aria-label', brandTitle + ' 备份与恢复');
 
         const style = el('style', CSS.replaceAll('#ab2-shell ', ':is(#ab2-shell,#ab2-native-overlay-host) ') + `
             #ab2-shell-launch[hidden]{display:none!important}
@@ -957,12 +976,13 @@ function installAutoBackupShell(host, api, hooks) {
         const originalTab = e => {
             const trigger = e.target.closest?.('#overlayButtons button, #customOverlayTitle .customOverlayClose');
             if (trigger && (/^(存档|Saves)$/.test(trigger.textContent.trim()) || (currentTabs && trigger.classList.contains('customOverlayClose')))) {
-                api.audit?.('user','click',{target:'saves',message:trigger.closest('#overlayButtons') ? '点击原生存档入口' : '点击关闭存档窗口'});
+                emitAudit('user', 'click', { target: 'saves', message: trigger.closest('#overlayButtons') ? '点击原生存档入口' : '点击关闭存档窗口' });
             }
             const button = e.target.closest?.('#overlayTabs button');
             if (button && currentTabs?.contains(button) && !button.dataset.ab2Page) {
-                const start = performance.now();
-                releasePage();
+                const start = nowMs();
+                // Do not restore prior tab-selected onto an unrelated tab when switching to vanilla or another mod's tab.
+                releasePage(false);
                 record('original', '切换游戏页签 · ' + button.textContent, 'original', start);
             }
         };

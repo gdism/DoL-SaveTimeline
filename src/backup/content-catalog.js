@@ -1,106 +1,188 @@
+// @ts-check
 
-function setupTransfer(api){
-    const {shell,el,button,check,pack,log,store,prepare,say}=api,s=shell.slots;
+/**
+ * Set up first-export banner, install conflict notice, 9-category selection UI,
+ * and legacy Demo migration panel. Uses enum IDs from AB2_CONSTANTS instead of 0..8 indices.
+ * @param {any} api
+ * @param {any} ctx
+ */
+function setupTransfer(api, ctx) {
+    const { shell, service, constants, audit } = api;
+    const { el, button, check, pack, say, ask, setCount, selectionChanged } = ctx;
+    const log = audit.log;
+    const s = shell.slots;
+    const C = constants.CATEGORIES;
 
-    const first=createFirstExportStore(window),gameId=SugarCube.Story.domId;
-    const read=()=>first.read(gameId);
-    async function answer(value){
-        const before=await read();
-        const row=value?{gameId,firstExport:{answer:value}}:null;
-        if(!before&&row)await first.insert(row);
-        else if(before)await first.replace(gameId,row,before);
+    /**
+     * @param {string} id
+     * @param {string} text
+     */
+    function banner(id, text) {
+        const box = el(document.body, 'div', text, id);
+        box.style.cssText =
+            'position:fixed;left:18%;top:8%;max-width:65vw;background:#171717;color:white;' +
+            'z-index:2147483600;padding:12px;border:1px solid #999';
+        return box;
+    }
+
+    /** @param {'yes' | 'no' | null} value */
+    async function answer(value) {
+        await service.writeFirstExportAnswer(value);
         document.getElementById('ab2-first-export-panel')?.remove();
     }
-    api.readFirstExportRecord=async()=>({ok:true,value:{record:await read()}});
-    function banner(id,text){
-        const box=el(document.body,'div',text,id);
-        box.style.cssText='position:fixed;left:18%;top:8%;max-width:65vw;background:#171717;color:white;z-index:2147483600;padding:12px;border:1px solid #999';
-        return box
-    }
-    async function ask(){
-        if(await read()||document.getElementById('ab2-first-export-panel'))return;
-        const box=banner('ab2-first-export-panel','是否先进行一次全量备份以保证存档安全？标题页只备份已有存档。');
-        button(box,'同意',async signal=>{await answer('yes');await pack(signal)});
-        button(box,'导入已有备份',()=>{
-            box.remove();document.querySelector('#ui-bar.stowed #ui-bar-toggle')?.click();shell.open('restore');document.getElementById('ab2-import-file').focus()
-        });
-        for(const label of ['暂不','关闭'])button(box,label,()=>answer('no'));
-    }
-    ask().catch(()=>log('first','read-error'));
-    const names=window.modUtils?.getModListNameNoAlias?.()||[];
-    if(window.DolAutoBackup||names.includes('DolAutoBackup')||names.filter(n=>/^AutoBackup2?-(combined|backup-only|rewind-only)$/.test(n)).length>1){
-        const box=banner('ab2-install-notices','检测到重复安装或早期 Demo 测试版（旧 DolAutoBackup），请检查安装列表。');
-        box.style.top='1%';button(box,'关闭',()=>box.remove());log('install','conflict');
-    }
-    const titles=['游戏与环境','当前进度','原生槽位','自动备份库','模组清单与本体','回溯库（空）','模组设置','操作日志','已载入存档'];
-    const prefs='AutoBackup2.selection';
-    let selected;
-    try{selected=passiveJSON(localStorage.getItem(prefs))}catch{log('prefs','failed')}
-    const selection=api.selection=new Set(selected||titles.keys());
-    const advanced=el(s.backupUI,'details');el(advanced,'summary','高级选择');
-    const all=check(advanced,'全选'),grid=el(advanced,'div');grid.className='settingsGrid';
-    function sync(){
-        all.checked=selection.size===titles.length;all.indeterminate=selection.size>0&&!all.checked;
-        api.selectionChanged();
-    }
-    const inputs=titles.map((t,i)=>{
-        const c=check(grid,t,selection.has(i));
-        c.onchange=()=>{
-            if(c.checked)selection.add(i);else selection.delete(i);
-            if(i===4&&c.checked){selection.add(0);inputs[0].checked=true;say('已同时勾选环境摘要')}
-            if(!i&&!c.checked){selection.delete(4);inputs[4].checked=false}
-            sync();localStorage.setItem(prefs,wireJSON([...selection]));
-        };return c;
-    });
-    all.onchange=()=>{const on=all.checked;for(const c of inputs){c.checked=on;c.onchange()}};
-    sync();button(advanced,'准备自选 ZIP',signal=>pack(signal,false),'ab2-selected-export');
-    const demo=el(s.budgetLog,'details');el(demo,'summary','迁移早期 Demo 测试版（旧 DolAutoBackup）');
-    const limits=api.demoLimits={page:10,bytes:16777216,document:67108864};
-    setupManagement(api);
-    const reader=createDemo(window,store,api.archive,log,limits);
-    const area=el(demo,'div');
-    async function page(source,after){
-        const result=await reader.page(source,after);area.replaceChildren();
-        const picked=[];
-        for(const r of result.rows)picked.push([check(area,'编号 '+r.x.id,false),r]);
-        if(!picked.length)el(area,'p','未发现旧记录');
-        else button(area,'迁入勾选项',async signal=>{
-            if(!api.ask('只追加选中存档，不改变旧库或设置。确认迁入？'))return;
-            api.count=0;
-            for(const [c,r] of picked)if(c.checked){
-                signal.throwIfAborted();
-                try{const result=await reader.migrate(r,signal);api.count++;log('legacy-migrate','record',{target:r.x.id,message:source+' · '+result});el(area,'p',r.x.id+' · '+result)}
-                catch(e){log('legacy-migrate',e.code||e.name,{...e,target:r.x.id,message:e.message});el(area,'p',e.message)}
-            }
-        },'legacy-migrate');
-        if(result.more)button(area,'下一页',()=>page(source,result.after));
-    }
-    for(const source of ['idb','localStorage'])button(demo,'读取 '+source,()=>page(source,0));
-    api.legacySlots=()=>{
-        const rows=[];
-        const raw=localStorage.getItem(gameId+'.saves');
-        if(!raw)return rows;
-        let x;
-        try{x=passiveJSON(raw)}catch{x=passiveJSON(LZString.decompressFromUTF16(raw))}
-        for(const [i,f] of [x.autosave,...x.slots].entries())if(f){
-            const text=LZString.compressToBase64(wireJSON(f));
-            rows.push({header:{title:'旧式槽 '+i},read:()=>({text:text+LZString.compressToBase64(wireJSON({[gameId]:text.length}))})});
-        }
-        return rows
-    };
-    api.enrich=async({include,meta,rows,extras,signal,all})=>{
-        meta.full=all;meta.categories=titles.filter((_,i)=>include(i));
-        if(include(0))meta.environment={game:window.StartConfig?.version,engine:String(SugarCube.version)};
-        if(include(2))rows.push(...api.legacySlots());
-        if(include(4))meta.mods=await collectPackages(window,extras,log,signal);
-        if(include(5))meta.timeline=null;
-        if(include(6)){meta.first=(await read())?.firstExport?.answer||null;meta.settings=api.settings?.()}
-        if(include(7))meta.logs=await api.logs?.();
-    };
-    api.inherit=async meta=>{
-        if(meta.settings)api.applySettings?.(meta.settings);
-        await answer(['yes','no'].includes(meta.first)?meta.first:null);
-        if(!meta.first)await ask();
-    };
-}
 
+    async function askFirstExport() {
+        const current = await service.readFirstExportRecord();
+        if (current.value?.record || document.getElementById('ab2-first-export-panel')) {
+            return;
+        }
+        const box = banner(
+            'ab2-first-export-panel',
+            '是否先进行一次全量备份以保证存档安全？标题页只备份已有存档。',
+        );
+        button(box, '同意', async (/** @type {AbortSignal} */ signal) => {
+            await answer('yes');
+            await pack(signal);
+        });
+        button(box, '导入已有备份', () => {
+            box.remove();
+            /** @type {HTMLElement | null} */ (document.querySelector('#ui-bar.stowed #ui-bar-toggle'))?.click();
+            shell.open('restore');
+            document.getElementById('ab2-import-file')?.focus();
+        });
+        for (const label of ['暂不', '关闭']) {
+            button(box, label, () => answer('no'));
+        }
+    }
+
+    ctx.askFirstExport = askFirstExport;
+    askFirstExport().catch(() => log('first', 'read-error'));
+
+    const conflict = service.detectInstallConflict();
+    if (conflict.conflict) {
+        const box = banner(
+            'ab2-install-notices',
+            '检测到重复安装或早期 Demo 测试版（旧 DolAutoBackup），请检查安装列表。',
+        );
+        box.style.top = '1%';
+        button(box, '关闭', () => box.remove());
+        log('install', 'conflict');
+    }
+
+    const selection = service.loadSelection();
+    ctx.selection = selection;
+
+    const advanced = el(s.backupUI, 'details');
+    el(advanced, 'summary', '高级选择');
+    const allCheckbox = check(advanced, '全选');
+    const grid = el(advanced, 'div');
+    grid.className = 'settingsGrid';
+
+    function syncTriState() {
+        allCheckbox.checked = selection.size === constants.CATEGORY_LIST.length;
+        allCheckbox.indeterminate = selection.size > 0 && !allCheckbox.checked;
+        selectionChanged();
+    }
+
+    /** @type {Map<string, HTMLInputElement>} */
+    const inputsById = new Map();
+    const inputs = constants.CATEGORY_LIST.map((/** @type {{ id: string, label: string }} */ category) => {
+        const checkbox = check(grid, category.label, selection.has(category.id));
+        inputsById.set(category.id, checkbox);
+        checkbox.onchange = () => {
+            if (checkbox.checked) {
+                selection.add(category.id);
+            } else {
+                selection.delete(category.id);
+            }
+            if (category.id === C.MODS && checkbox.checked) {
+                selection.add(C.ENVIRONMENT);
+                const envInput = inputsById.get(C.ENVIRONMENT);
+                if (envInput) envInput.checked = true;
+                say('已同时勾选环境摘要');
+            }
+            if (category.id === C.ENVIRONMENT && !checkbox.checked) {
+                selection.delete(C.MODS);
+                const modsInput = inputsById.get(C.MODS);
+                if (modsInput) modsInput.checked = false;
+            }
+            syncTriState();
+            service.saveSelection(selection);
+        };
+        return checkbox;
+    });
+
+    allCheckbox.onchange = () => {
+        const on = allCheckbox.checked;
+        for (const checkbox of inputs) {
+            checkbox.checked = on;
+            checkbox.onchange?.(new Event('change'));
+        }
+    };
+    syncTriState();
+    button(advanced, '准备自选 ZIP', (/** @type {AbortSignal} */ signal) => pack(signal, false), 'ab2-selected-export');
+
+    const demo = el(s.budgetLog, 'details');
+    el(demo, 'summary', '迁移早期 Demo 测试版（旧 DolAutoBackup）');
+    setupManagement(api, ctx);
+
+    const reader = service.createDemoReader();
+    const area = el(demo, 'div');
+
+    /**
+     * @param {'idb' | 'localStorage'} source
+     * @param {number} after
+     */
+    async function page(source, after) {
+        const result = await reader.page(source, after);
+        area.replaceChildren();
+        /** @type {Array<[HTMLInputElement, any]>} */
+        const picked = [];
+        for (const r of result.rows) {
+            picked.push([check(area, '编号 ' + r.x.id, false), r]);
+        }
+        if (!picked.length) {
+            el(area, 'p', '未发现旧记录');
+        } else {
+            button(
+                area,
+                '迁入勾选项',
+                async (/** @type {AbortSignal} */ signal) => {
+                    if (!ask('只追加选中存档，不改变旧库或设置。确认迁入？')) return;
+                    let migrated = 0;
+                    setCount(0);
+                    for (const [checkbox, row] of picked) {
+                        if (!checkbox.checked) continue;
+                        signal.throwIfAborted();
+                        try {
+                            const status = await reader.migrate(row, signal);
+                            migrated++;
+                            setCount(migrated);
+                            log('legacy-migrate', 'record', {
+                                target: row.x.id,
+                                message: source + ' · ' + status,
+                            });
+                            el(area, 'p', row.x.id + ' · ' + status);
+                        } catch (e) {
+                            const err = /** @type {any} */ (e);
+                            log('legacy-migrate', err.code || err.name, {
+                                ...err,
+                                target: row.x.id,
+                                message: err.message,
+                            });
+                            el(area, 'p', err.message);
+                        }
+                    }
+                },
+                'legacy-migrate',
+            );
+        }
+        if (result.more) {
+            button(area, '下一页', () => page(source, result.after));
+        }
+    }
+
+    for (const source of /** @type {const} */ (['idb', 'localStorage'])) {
+        button(demo, '读取 ' + source, () => page(source, 0));
+    }
+}

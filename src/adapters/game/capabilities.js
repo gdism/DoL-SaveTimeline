@@ -1,6 +1,13 @@
+// @ts-check
+
+/**
+ * Capability probe adapter for SugarCube / DoL save host interfaces.
+ * @param {any} host
+ */
 function createGameAdapter(host) {
     function probe() {
         const state = host.State;
+        /** @type {string[]} */
         const missing = [];
         if (!state || typeof state.marshalForSave !== 'function') missing.push('State.marshalForSave');
         if (!state || typeof state.deltaEncode !== 'function') missing.push('State.deltaEncode');
@@ -11,17 +18,23 @@ function createGameAdapter(host) {
         const slots = host.Save && host.Save.slots;
         return ok({
             compatible: missing.length === 0,
-            missing: missing,
-            gameVersion: host.StartConfig && host.StartConfig.version || null,
+            missing,
+            gameVersion: (host.StartConfig && host.StartConfig.version) || null,
             engineVersion: host.engineVersion || null,
             format: 'dol-native-save-v1',
             backend: idb && idb.active ? 'idb' : slots && typeof slots.get === 'function' ? 'legacy' : 'none',
-            ready: !!(state && Array.isArray(state.history) && state.history.length > 0)
+            ready: Boolean(state && Array.isArray(state.history) && state.history.length > 0),
         });
     }
+
     return Object.freeze({
-        probe: probe,
-        createSaveCodec: function () { return createNativeSaveCodec(host); },
-        createSlotReader: function (options) { return createSlotReader(host,options?.passiveLegacy===true,options?.readPair,options?.readKeys); }
+        probe,
+        createSaveCodec() {
+            return createNativeSaveCodec(host);
+        },
+        /** @param {any} options */
+        createSlotReader(options) {
+            return createSlotReader(host, options?.passiveLegacy === true, options?.readPair, options?.readKeys);
+        },
     });
 }

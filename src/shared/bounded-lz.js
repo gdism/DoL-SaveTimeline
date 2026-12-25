@@ -1,5 +1,12 @@
+// @ts-check
 // The target game's historical LZString Base64/UTF-16 wire format.
 // This local decoder enforces an expanded-character budget before appending.
+/**
+ * Decode a SugarCube Base64 LZString payload with an expanded character budget.
+ * @param {string} input
+ * @param {number} maxChars
+ * @returns {string}
+ */
 function decodeNativeBase64(input, maxChars) {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
     if (typeof input !== 'string' || !input.length || !/^[A-Za-z0-9+/=]+$/.test(input)) throw new Error('invalid Base64');
