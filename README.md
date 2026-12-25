@@ -11,7 +11,7 @@ Degrees of Lewdity 存档管理与备份模组。支持独立存档管理、读�
 
 ## 安装
 
-使用 ModLoader 安装 `AutoBackup-backup-only-0.5.1.mod.zip`，刷新游戏后在侧栏打开「备份与恢复」。安装包沿用 AutoBackup 名称，同一时间只安装一个版本。
+使用 ModLoader 安装 `AutoBackup-combined-0.5.1.mod.zip`，刷新游戏后在侧栏打开「备份与恢复」。安装包沿用 AutoBackup 名称，同一时间只安装一个版本。
 
 ## 功能
 
