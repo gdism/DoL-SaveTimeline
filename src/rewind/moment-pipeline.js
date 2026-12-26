@@ -61,9 +61,13 @@ function momentPipeline(host,store,params,log) {
         } finally { idb.baddies.splice(0,idb.baddies.length,...saved); }
     }
     async function persist(job) {
-        const {session,row,frame,interval} = job;
+        const {session,row,interval} = job;
+        let frame=job.frame;
         const {sessionId:id,seq:n} = row;
-        if (!job.nuked) { nuke(frame); job.nuked=true; }
+        if (!job.nuked) { nuke(frame);
+            // Native IDB strips user-defined prototypes before graph transport.
+            job.frame = frame = structuredClone(frame);
+            job.nuked=true; }
         let base = previous;
         if (n>1 && (base?.row.sessionId!==id || base.row.seq!==n-1))
             base = cache.get(key(id,n-1)) || await replay(id,n-1);

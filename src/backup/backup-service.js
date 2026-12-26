@@ -162,10 +162,18 @@ function createBackupService(deps) {
             });
             profiles[name] = clean;
         }
+        if (data.timeline) for (const [k,v] of Object.entries(data.timeline)) {
+            const limits=constants.BUDGETS.timelineLimits;
+            if (!Object.hasOwn(limits,k)||!Number.isSafeInteger(v)||v<1||v>limits[k]) throw Error(k+' 超出回溯参数范围');
+        }
+        if (data.maxStates!==undefined && (!Number.isInteger(data.maxStates)||data.maxStates<2||data.maxStates>100))
+            throw Error('原生步数超出范围');
         if (data.active !== 'medium' && !Object.hasOwn(profiles, data.active)) {
             throw Error('找不到所选参数档');
         }
         return {
+            ...(data.timeline ? {timeline: structuredClone(data.timeline)} : {}),
+            ...(data.maxStates ? {maxStates:data.maxStates} : {}),
             layout: normalizeLayoutValue(data.layout, normalizer),
             profiles,
             active: data.active,

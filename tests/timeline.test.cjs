@@ -1,5 +1,5 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs');
-const controller=new Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store',
+const controller=new Function(['shared/constants','shared/bytes','shared/graph-codec','backup/current','rewind/timeline-store',
     'rewind/moment-pipeline','rewind/timeline-controller'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
     ';return timelineController')();
 function fixture(){
@@ -48,4 +48,37 @@ test('quota retains FIFO, retry and both cache limits',async()=>{
     store.fail=false;api.configure({cacheFrames:1});await api.flush();
     assert.equal(rows.size,2);assert.equal(api.status().cached,1);
     api.configure({cacheBytes:1});assert.equal(api.status().cached,0);
+});
+test('virtual window stays bounded for long histories and covers both ends',()=>{
+    const slice=new Function(fs.readFileSync('src/rewind/rewind-ui.js','utf8')+';return timelineWindow')();
+    const rows=Array.from({length:10000},(_,i)=>i);
+    for(let i=0;i<10000;i+=97){
+        const view=slice(rows,i*142);assert.equal(view.length,44);assert(view.includes(i));
+    }
+});
+test('damaged delta cannot contaminate next anchor or other reads',async()=>{
+    const {api,rows,step}=fixture();
+    for(let i=1;i<=12;i++)step(i);
+    await api.flush();
+    const id=api.status().session.sessionId;
+    rows.get(6).gzBytes[3]^=1;
+    await assert.rejects(api.pipe.replay(id,8),/校验/);
+    assert.equal((await api.pipe.replay(id,10)).frame.variables.n,10);
+    for(const k of Object.keys(api.params))assert.throws(()=>api.configure({[k]:0}));
+});
+test('enginego synchronously refills without invoking the renderer or load hooks',async()=>{
+    const {api,S,step,events,host}=fixture();
+    for(let i=1;i<=15;i++)step(i);
+    await api.flush();
+    S.activeIndex=2;S.expired=Array(10).fill('past');S.qc=1;
+    S.unmarshalForSave=data=>{
+        assert.equal(data.seed,'seed');assert.equal(data.idx,1);
+        S.history=structuredClone(data.history);S.activeIndex=data.index;S.expired=data.expired;
+    };
+    const turns=S.activeIndex+S.expired.length+1;
+    events[':enginego.ab2tl']({offset:-1,succeded:true});
+    assert.equal(S.activeIndex,6);assert.equal(S.current.pull,13);
+    assert.equal(S.activeIndex+S.expired.length+1,turns);
+    assert.equal(api.status().session.activeSeq,13);
+    api.cancel();
 });

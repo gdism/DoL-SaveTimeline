@@ -166,6 +166,8 @@ test('backup-service runs saveCurrent, copyNativeSlots, packExport, import dedup
     assert.equal(savedOnlyPack.filename, 'AutoBackup.zip');
     assert.equal(savedOnlyPack.recordCount, 5); // 2 native slots + 3 stored records, no current session
 
+    const timeline={...AB2_CONSTANTS.BUDGETS.timeline,anchorInterval:11,lowWatermark:3,refillBatch:7};
+    service.applySettings({...service.getSettings(),timeline,maxStates:9});
     // 4. Full pack & passive inspect
     const fullPack = await service.packExport({ all: true, onlySaved: false });
     const inspected = await service.inspectFileBytes({
@@ -175,6 +177,12 @@ test('backup-service runs saveCurrent, copyNativeSlots, packExport, import dedup
     });
     assert.equal(inspected.isSave, false);
     assert.equal(inspected.meta.full, true);
+    assert.deepEqual(inspected.meta.settings.timeline,timeline);
+    service.applySettings({...service.getSettings(),timeline:AB2_CONSTANTS.BUDGETS.timeline});
+    service.applySettings(inspected.meta.settings);
+    assert.deepEqual(service.getSettings().timeline,timeline);
+    assert.equal(service.getSettings().maxStates,9);
+    assert.throws(()=>service.applySettings({...service.getSettings(),timeline:{anchorInterval:65}}));
     assert.ok(inspected.items.length >= 6);
 
     // 5. importRecords deduplication (same backupId & same sha256) and conflict copy (same backupId, different sha256)

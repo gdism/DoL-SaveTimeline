@@ -261,6 +261,7 @@ function installAutoBackupShell(host, api, hooks) {
     function renderSettings() {
         const page = pages.get('settings');
         page.replaceChildren();
+        if(api.timeline?.depthBox) page.appendChild(api.timeline.depthBox);
         const general = makeSection(page, '入口与默认页面').box;
         function check(parent, id, title, value, change) {
             const row = el('label', undefined, parent);
@@ -518,7 +519,7 @@ function installAutoBackupShell(host, api, hooks) {
         slots.budgetImport = budgetSlot('ab2-other-budget-import', '全量备份 ZIP 导入 · 校验与保护额度');
         slots.budgetLoaded = budgetSlot('ab2-other-budget-loaded', '已载入存档 · 独立库处理额度');
         slots.budgetContinuation = budgetSlot('ab2-other-budget-continuation', '导入核对与继续 · 执行及分项额度', true);
-        slots.budgetPreheat = budgetSlot('ab2-other-budget-preheat', '回溯 · 预热恢复窗口参数（7 项）', true);
+        slots.budgetPreheat = budgetSlot('ab2-other-budget-preheat', '回溯 · 预热恢复窗口参数（10 项）', true);
         slots.budgetPreheatEmpty = el('p', '当前未加载回溯模块，无预热窗口参数。', slots.budgetPreheat);
 
         const feSec = makeSection(page, '首次使用提示状态');
@@ -749,7 +750,7 @@ function installAutoBackupShell(host, api, hooks) {
             const heatBox = doc.getElementById('ab2-rewind-heat');
             if (heatBox && !heatBox.getAttribute?.('data-ab2-hint-added')) {
                 heatBox.setAttribute('data-ab2-hint-added', '1');
-                makeBudgetHint(heatBox, '7 项预热窗口数值参数已集中收进「其他」页填写。', 'ab2-other-budget-preheat');
+                makeBudgetHint(heatBox, '10 项回溯窗口数值参数已集中收进「其他」页填写。', 'ab2-other-budget-preheat');
             }
         } else {
             if (slots.rewindAbsent) slots.rewindAbsent.hidden = false;
@@ -812,6 +813,7 @@ function installAutoBackupShell(host, api, hooks) {
         }
         hideTip();
         if (!shell.hidden || nativeKey) {
+            if (activeTab === 'rewind') api.timeline?.refresh?.();
             if (activeTab === 'backup') runQuietRefresh();
             else if (activeTab === 'library') selectLibrarySubtab(activeLibSub);
             else if (activeTab === 'other') void refreshFirstExportStatus();

@@ -27,7 +27,7 @@ function timelineController(host, store=timelineStore(host)) {
         refs.set(moment,n);
         session.headSeq=session.activeSeq=n;
         const v=frame.variables, seconds=Number(v.timeStamp)||0;
-        const clock = new Date((Number(v.startDate)||0)+seconds*1000);
+        const clock = new Date(((Number(v.startDate)||62135596800)-62135596800+seconds)*1000);
         const expired = Array.from(S.expired||[]);
         const row = {sessionId:session.sessionId,seq:n,parentStepId:n===1?null:n-1,lane:0,
             linkedBackupId:null,badgeKind:null,mark:'',link:'',title:frame.title,pull:frame.pull,
@@ -35,7 +35,7 @@ function timelineController(host, store=timelineStore(host)) {
             day:Math.floor(seconds/86400)+1,gameTime:clock.toISOString().slice(11,16)};
         pipe.add({row,session,frame,cut,interval:params.anchorInterval});
     }
-    function reset() { generation++; refs=new WeakMap(); session=null; }
+    function reset() { if(restoring)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
     function capture() {
         const started = performance.now();
         if (!allowed()) { if (session) reset(); return; }
@@ -48,7 +48,7 @@ function timelineController(host, store=timelineStore(host)) {
         }
         generation++;
         const prev=refs.get(S.history[i-1]);
-        if (prev) add(current,prev+1,i);
+        if (prev) {hot.clear();add(current,prev+1,i);}
         else {
             reset();
             session={sessionId:host.crypto.randomUUID(),leaseOwnerId:owner,createdAt:Date.now(),
@@ -57,13 +57,169 @@ function timelineController(host, store=timelineStore(host)) {
             for (let j=0;j<=i;j++) add(S.history[j],j+1,j);
         }
         lastMs=performance.now()-started;
-        log('capture','queued',{seq:session.activeSeq,ms:lastMs});
+        log('capture','queued',{count:session.activeSeq,durationMs:lastMs});
+    }
+    const game = host.AutoBackup2Backup?.game || createCurrent(host);
+    const backup = host.AutoBackup2Backup;
+    let busy=false, last, heat=0, hot=new Map(), restoring=false;
+    function revive(item) {
+        const f=structuredClone(item.frame);
+        if (f.baddies) {
+            host.idb.ekuNnuf(f.variables,[...f.baddies]);
+            delete f.baddies;
+        }
+        return f;
+    }
+    function register(first) {
+        refs=new WeakMap();
+        S.history.forEach((m,i)=>refs.set(m,first+i));
+        session.activeSeq=first+S.activeIndex;
+        generation++;
+        hot.clear();
+    }
+    const budget=()=>({start:Date.now(),maxBytes:0,maxReads:0});
+    const earliest=()=>refs.get(S.history[0]);
+    async function preheat(immediate=false) {
+        const id=session?.sessionId, first=earliest(), gen=generation, token=++heat;
+        if (!allowed()||!id||!(first>1)) return;
+        const canceled=()=>gen!==generation||token!==heat;
+        const limits=budget();
+        log('preheat','start');
+        if (!immediate) await new Promise(ok=>setTimeout(ok,params.delayMs));
+        while (!canceled()&&!immediate&&(busy||host.navigator?.scheduling?.isInputPending?.()))
+            await new Promise(ok=>setTimeout(ok,params.blockedPollMs));
+        if(canceled()) return;
+        await pipe.flush();
+        const prepared=new Map();
+        for (let n=first-1;n>=Math.max(1,first-params.refillBatch);n--) {
+            if(canceled()) return;
+            const item=pipe.peek(id,n)||await pipe.replay(id,n,limits,canceled);
+            if(canceled())return;
+            prepared.set(n,item);
+        }
+        hot=prepared;
+        log('preheat','done',{count:hot.size});
+    }
+    function warm() { preheat().catch(e=>log('preheat','stopped',{message:e.message})); }
+    function refill() {
+        const first=earliest(), id=session?.sessionId;
+        if (!id||!allowed()||!(first>1)) return false;
+        const extra=[];
+        for(let n=first-1;n>=Math.max(1,first-params.refillBatch);n--){
+            const x=hot.get(n)||pipe.peek(id,n);
+            if (!x || x.row.sessionId!==id) break;
+            extra.push(x);
+        }
+        if (!extra.length) return false;
+        extra.reverse();
+        const history=extra.map(revive).concat(S.history);
+        const index=S.activeIndex+extra.length;
+        // Retain immediate forward navigation, with a bounded native window.
+        history.length=Math.min(history.length,Math.max(Config.history.maxStates,index+2));
+        const expired=[...S.expired].slice(0,Math.max(0,S.expired.length-extra.length));
+        const before=S.current;
+        const item=pipe.peek(id,refs.get(before));
+        const exact=item?.row.expired;
+        if (exact && exact.length>=extra.length && S.expired.length===100 && first===item.row.seq-item.row.depth+1)
+            expired.splice(0,expired.length,...exact.slice(0,-extra.length));
+        S.unmarshalForSave({history,index,expired,seed:session.seed,idx:S.qc});
+        register(first-extra.length);
+        log('refill','done',{count:extra.length});
+        warm();
+        return true;
+    }
+    function boundary() {
+        const button=host.document?.getElementById?.('history-backward');
+        if (button && allowed() && S.activeIndex===0 && earliest()>1) button.disabled=false;
+    }
+    host.jQuery(host.document).on(':enginego.ab2tl',e=>{
+        if (!e.succeded||e.offset>=0||!allowed()||busy) return;
+        try {
+            if(S.activeIndex<=params.lowWatermark) {
+                if(!refill()) queueMicrotask(warm);
+            }
+        } catch(err){ log('refill','failed',{message:err.message}); }
+    }).on(':historyupdate.ab2tl :passageend.ab2tl',()=>queueMicrotask(boundary));
+    host.document?.addEventListener('click',async e=>{
+        if(!e.target.closest?.('#history-backward')||S.activeIndex!==0||!(earliest()>1)||!allowed())return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        if(busy)return;
+        const gen=generation;
+        busy=true;
+        try {
+            await preheat(true);
+            if(gen===generation && refill()) host.SugarCube.Engine.backward();
+        } catch(err){ log('boundary','failed',{message:err.message}); }
+        finally { busy=false; boundary(); }
+    },true);
+    async function protect() {
+        if(game.start())return;
+        const body=game.capture();
+        const header={title:'恢复前 · '+S.passage,library:'implicit',protection:true};
+        if(backup) {
+            [last]=await backup.store.commit([{header,body}]);
+        } else {
+            const backupId=host.crypto.randomUUID();
+            await store.run(['attachments'],'readwrite',table=>table('attachments').add({backupId,body}));
+            if(!(await store.get('attachments',backupId))?.body)throw Error('保护档校验失败');
+            last={backupId};
+        }
+        log('protection','verified');
+    }
+    async function guarded(action) {
+        if (busy||S.variables?.ironmanmode||(!game.start()&&!allowed())) throw Error('当前状态无法恢复');
+        busy=true;
+        const current=S.current, gen=generation;
+        const check=()=>{
+            if(current!==S.current||gen!==generation||S.variables?.ironmanmode||(!game.start()&&!allowed()))
+                throw Error('游戏状态已变化，请重新选择');
+        };
+        try {
+            await pipe.flush();
+            await action(check);
+            log('restore','done');
+        } catch(e){log('restore','failed',{message:e.message});throw e}
+        finally{busy=false}
+    }
+    async function jump(id,n) {
+        return guarded(async check=>{
+            const target=await store.get('sessions',id);
+            if (!target||!Number.isInteger(n)||n<1||n>target.headSeq)throw Error('目标步不可用');
+            const limits=budget(), items=[];
+            const row=await store.get('steps',[id,n]);
+            const first=Math.max(1,n-Math.min(Config.history.maxStates,row.depth)+1);
+            for(let i=n;i>=first;i--)items.unshift(pipe.peek(id,i)||await pipe.replay(id,i,limits));
+            check();
+            await protect();
+            check();
+            const data={history:items.map(revive),index:n-first,expired:row.expired.slice(),seed:target.seed,idx:S.qc};
+            const full={id:host.SugarCube.Story.domId,state:data,title:row.title,date:row.capturedAt};
+            restoring=true;
+            try {
+                host.SugarCube.Save.onLoad.handlers.forEach(fn=>fn(full));
+                S.unmarshalForSave(data);
+                session={...target,activeSeq:n,persisted:target.headSeq};
+                register(first);
+                host.SugarCube.Engine.show();
+            } finally { restoring=false; }
+            warm();
+        });
+    }
+    async function undo() {
+        const target=last||backup?.service.protect.last;
+        if(!target)throw Error('当前没有可撤回的恢复');
+        return guarded(async check=>{
+            const record=backup?await backup.store.read(target.backupId):await store.get('attachments',target.backupId);
+            if(!record?.body)throw Error('找不到保护档');
+            check(); await protect(); check();
+            game.restore(record.body);
+        });
     }
     function safeCapture() {
         try { capture(); } catch(e) { reset(); log('capture','failed',{message:e.message}); }
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
     safeCapture();
-    return {store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }
