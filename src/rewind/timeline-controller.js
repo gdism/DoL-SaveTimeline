@@ -1,7 +1,12 @@
 function timelineController(host, store=timelineStore(host)) {
     const {State:S,Config} = host.SugarCube;
     const params = {...AB2_CONSTANTS.BUDGETS.timeline};
-    const log = (stage,code,detail={}) => host.AutoBackup2Backup?.audit?.log?.('timeline-'+stage,code,detail);
+    const standalone=!host.AutoBackup2Backup && typeof createAudit==='function' ? createAudit(host,()=>true):null;
+    const log = (stage,code,detail={}) => {
+        const name='timeline-'+stage;
+        if(standalone)standalone.log(name,code,undefined,detail);
+        else host.AutoBackup2Backup?.audit?.log(name,code,detail);
+    };
     const pipe = momentPipeline(host,store,params,log);
     const owner = host.crypto.randomUUID();
     let session=null, refs = new WeakMap(), generation=0, lastMs=0, depth;
@@ -21,8 +26,25 @@ function timelineController(host, store=timelineStore(host)) {
         Config.history.maxStates=n;
         if (S.variables?.options) S.variables.options.maxStates=n;
     }
+    // SugarCube history is already a detached entry frame. Match its enumerable
+    // key clone for ordinary records, including array holes and named properties.
+    // Custom classes, DOM objects and clone hooks retain the engine's semantics.
+    function copyEntry(value) {
+        if (value===null || typeof value!=='object') return value;
+        const proto=Object.getPrototypeOf(value);
+        if ((proto!==Object.prototype && proto!==Array.prototype) ||
+            typeof value.clone==='function' || (value.nodeType && typeof value.cloneNode==='function'))
+            return host.clone(value);
+        const copy=Array.isArray(value)?new Array(value.length):{};
+        for (const k of Object.keys(value)) {
+            const child=copyEntry(value[k]);
+            if (k==='__proto__') Object.defineProperty(copy,k,{value:child,enumerable:true,writable:true,configurable:true});
+            else copy[k]=child;
+        }
+        return copy;
+    }
     function add(moment,n,index) {
-        const frame = {...moment,variables:host.clone(moment.variables)};
+        const frame = {...moment,variables:copyEntry(moment.variables)};
         const cut = n<=session.headSeq;
         refs.set(moment,n);
         session.headSeq=session.activeSeq=n;
@@ -38,11 +60,17 @@ function timelineController(host, store=timelineStore(host)) {
     function reset() { if(restoring)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
     function capture() {
         const started = performance.now();
-        if (!allowed()) { if (session) reset(); return; }
+        if (!allowed()) {
+            if (session) {log('capture','paused',{message:'标题页、禁存或铁人模式'});reset()}
+            return;
+        }
         if (depth) setDepth(depth);
         const i=S.activeIndex, current=S.current;
         if (refs.has(current)) {
-            if (session.activeSeq!==refs.get(current)) generation++;
+            if (session.activeSeq!==refs.get(current)) {
+                generation++;
+                log('cursor','move',{count:refs.get(current)});
+            }
             session.activeSeq=refs.get(current);
             return;
         }
@@ -209,6 +237,7 @@ function timelineController(host, store=timelineStore(host)) {
     async function guarded(action) {
         if (busy||S.variables?.ironmanmode||(!game.start()&&!allowed())) throw Error('当前状态无法恢复');
         busy=true;
+        log('restore','start');
         const current=S.current, gen=generation;
         const check=()=>{
             if(current!==S.current||gen!==generation||S.variables?.ironmanmode||(!game.start()&&!allowed()))
@@ -233,7 +262,11 @@ function timelineController(host, store=timelineStore(host)) {
             const limits=budget(), items=[];
             const row=await store.get('steps',[id,n]);
             const first=Math.max(1,n-Math.min(Config.history.maxStates,row.depth)+1);
-            for(let i=n;i>=first;i--)items.unshift(pipe.peek(id,i)||await pipe.replay(id,i,limits));
+            for(let i=n;i>=first;i--) {
+                const item=pipe.peek(id,i)||await pipe.replay(id,i,limits);
+                items.unshift(item);
+            }
+            log('replay','verified',{count:items.length,bytes:limits.maxBytes,durationMs:Date.now()-limits.start});
             check();
             await protect();
             check();
@@ -253,6 +286,7 @@ function timelineController(host, store=timelineStore(host)) {
     async function undo() {
         const target=last||backup?.service.protect.last;
         if(!target)throw Error('当前没有可撤回的恢复');
+        log('undo','start');
         return guarded(async check=>{
             const record=backup?await backup.store.read(target.backupId):await store.get('attachments',target.backupId);
             if(!record?.body)throw Error('找不到保护档');
@@ -266,6 +300,6 @@ function timelineController(host, store=timelineStore(host)) {
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
     safeCapture();
-    return {bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }

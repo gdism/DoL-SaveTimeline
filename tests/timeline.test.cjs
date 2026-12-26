@@ -98,3 +98,55 @@ test('passive chain envelopes round-trip and reject corrupt payloads before inse
     packed[0]^=1;await assert.rejects(t.unpack(packed));
     rows.get(4).gzBytes[0]^=1;await assert.rejects(t.pack(api.status().session),/#4/);
 });
+
+test('entry clone isolates pending changes, preserves sparse properties and calls native custom hooks',async()=>{
+    const {api,S,host,rows}=fixture();
+    let calls=0;
+    class Special { clone(){calls++;return {value:17}} }
+    host.clone=x=>x.clone(true);
+    const a=new Array(8);a[4]=new Special();a.named={amount:3};
+    S.history=[{title:'A',variables:{a}}];S.activeIndex=0;api.capture();
+    a.named.amount=9;
+    await api.flush();
+    const {frame}=await api.pipe.replay(api.status().session.sessionId,1);
+    assert.equal(frame.variables.a.named.amount,3);
+    assert.equal(frame.variables.a[4].value,17);
+    assert.equal(0 in frame.variables.a,false);
+    assert.equal(calls,1);
+});
+test('10,000-step lane mounts bounded cards and search requires explicit confirmation',async()=>{
+    const [install,defaults]=new Function(['shared/constants','shared/graph-codec','rewind/rewind-ui']
+        .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
+        ';return [installTimelineUI,AB2_CONSTANTS.BUDGETS.timeline]')();
+    const elements=[];
+    const element=tag=>{
+        const x={tag,children:[],dataset:{},style:{},clientWidth:850,scrollLeft:0,
+            appendChild(child){this.children.push(child)},replaceChildren(){this.children=[]},
+            setAttribute(k,v){this[k]=v}};
+        elements.push(x);return x;
+    };
+    const doc={head:element('head'),body:element('body'),createElement:element};
+    const host={document:doc,SugarCube:{State:{variables:{}},Config:{history:{maxStates:5}}},
+        localStorage:{getItem:()=>null}};
+    const rows=Array.from({length:10000},(_,i)=>({seq:i+1,title:'Passage '+(i+1),kind:i%8?'delta':'anchor',
+        badgeKind:i===5000?'protection':'',day:i,gameTime:'10:00'}));
+    let jumps=0;
+    const session={sessionId:'one',activeSeq:5001,headSeq:10000};
+    const t={store:{list:async()=>[session],headers:async()=>rows},params:defaults,
+        status:()=>({session,generation:1}),flush:async()=>{},warm(){},configure(){},log(){},
+        jump:async(id,n)=>{assert.equal(n,9997);assert.equal(id,'one');jumps++}};
+    install(host,t);await t.refresh();
+    const id=k=>elements.find(e=>e.id==='ab2-'+k);
+    const lane=elements.find(e=>e.dataset.lane==='0');
+    assert.equal(lane.children.length,44);
+    const card=lane.children.find(c=>c.className.includes('current'));
+    assert.match(card.children[0].textContent,/◉.*⚓.*🛡/);
+    assert(lane.children.some(c=>c.className.includes('future')));
+    elements.find(e=>e.placeholder).value='#9997';
+    await id('rewind-search').onclick();
+    assert.equal(lane.children.length,44);
+    assert.equal(id('rewind-apply').disabled,true);
+    await id('rewind-prepare').onclick();
+    assert.equal(jumps,0);assert.equal(id('rewind-apply').disabled,false);
+    await id('rewind-apply').onclick();assert.equal(jumps,1);
+});

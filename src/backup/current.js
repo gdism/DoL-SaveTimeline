@@ -173,7 +173,7 @@ function createCurrent(host) {
         restore,
         exportSave,
         keys: () => readBackupSlotKeys(host),
-        token: () => [State.turns, State.passage, State.index].join('/'),
+        token: () => State.current || [State.turns, State.passage, State.index].join('/'),
         start: () => State.passage === 'Start',
     };
 }

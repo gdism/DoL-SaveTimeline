@@ -63,7 +63,12 @@ function installTimelineUI(host,t) {
             make(b,'span','D'+r.day+' '+r.gameTime).style.color='#ffafd4';
         }
     }
-    view.onscroll=render;
+    let scrollTimer;
+    view.onscroll=()=>{
+        render();
+        clearTimeout(scrollTimer);
+        scrollTimer=setTimeout(()=>t.log('scroll','settled',{count:Math.floor(view.scrollLeft/142)}),150);
+    };
     view.onwheel=e=>{if(view.scrollWidth>view.clientWidth&&e.deltaY){view.scrollLeft+=e.deltaY;e.preventDefault()}};
     function focus(n){
         prepared=null; apply.disabled=true;
@@ -75,6 +80,7 @@ function installTimelineUI(host,t) {
     }
     async function refresh(id) {
         const ticket=++request;
+        t.log('panel','refresh');
         const status=t.status();
         notice.textContent='已捕获 '+(status.session?.headSeq||0)+' · 待写 '+status.pending+' · 已校验 '+(status.session?.persisted||0);
         await t.flush();
@@ -167,6 +173,18 @@ function installTimelineUI(host,t) {
         const panel=make(doc.body,'dialog');
         panel.style.cssText='background:#181818;color:#eee;width:min(90vw,900px)';
         panel.appendChild(root);
+        let preparedURL;
+        const download=button(panel,'准备运行日志','rewind-log',async()=>{
+            if(preparedURL){
+                const a=make(panel,'a');
+                a.download='AutoBackup.jsonl';a.href=preparedURL;a.click();a.remove();
+                const url=preparedURL;preparedURL=null;setTimeout(()=>URL.revokeObjectURL(url),30000);
+                download.textContent='准备运行日志';return;
+            }
+            const data=(await t.standalone.list()).map(r=>wireJSON(r)+'\n');
+            preparedURL=URL.createObjectURL(new Blob(data,{type:'application/x-ndjson'}));
+            download.textContent='点击下载';
+        });
         button(panel,'关闭','rewind-close',()=>panel.close());
         const launch=button(doc.body,'时间线','rewind-launch',()=>{panel.showModal();return refresh()});
         launch.style.cssText='position:fixed;bottom:12px;right:12px;z-index:9999';

@@ -138,7 +138,210 @@ async function run(){
             const saved=await b.service.saveCurrent();
             return [s.headSeq,before,after,t.status().session.persisted,!!saved.backupId,slotAttempts];
         };
-        if(mode==='receive'){report('receive',await execute(receive));return}
+        const send=async()=>{
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
+            const z=await b.service.packExport({all:true});
+            const response=await fetch('send',{method:'POST',body:z.bytes});
+            if(!response.ok)throw Error('bundle write');
+            return [z.bytes.length,z.recordCount,z.modCount,(await t.store.list()).length,slotAttempts];
+        };
+        if(mode==='bench'){
+            await execute(sample);await ev('AutoBackup2Rewind.flush()');
+            report('bench',await execute(()=>{
+                const src=SugarCube.State.current.variables;
+                const fast=x=>{
+                    if(x===null||typeof x!=='object')return x;
+                    const array=Array.isArray(x);
+                    if((!array&&Object.getPrototypeOf(x)!==Object.prototype)||typeof x.clone==='function')return clone(x);
+                    const y=array?new Array(x.length):{};
+                    for(const k of Object.keys(x)) y[k]=fast(x[k]);
+                    return y;
+                };
+                const result=[];
+                for(const fn of [clone,fast,structuredClone]){
+                    const a=[];
+                    try{for(let i=0;i<18;i++){const t=performance.now();fn(src);a.push(performance.now()-t)}}catch(e){a.push(e.name)}
+                    result.push(a);
+                }
+                return result;
+            }));
+            return;
+        }
+        async function edges(){
+            const t=AutoBackup2Rewind,{State:S,Engine:E,Save}=SugarCube;
+            const s=(await t.store.list()).sort((a,b)=>b.headSeq-a.headSeq)[0];
+            await t.jump(s.sessionId,s.headSeq);
+            const initial=t.status().session.activeSeq;
+            t.configure({cacheFrames:1});t.cancel();
+            let draws=0,loads=0,boundary=0;
+            const events=[];
+            Save.onLoad.add(()=>loads++);
+            jQuery(document).on(':passagestart.edge',()=>draws++);
+            jQuery(document).on(':historyupdate.edge',()=>{
+                events.push({index:S.activeIndex,turns:S.turns,passages:S.passages.join('|'),
+                    pull:S.current.pull,seed:S.prng.seed,next:S.prng.isEnabled()?S.prng.peek(2):null});
+            });
+            const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+            for(let i=0;i<7;i++){
+                const n=t.status().session.activeSeq;
+                t.cancel();
+                const btn=document.getElementById('history-backward');
+                if(!S.activeIndex)boundary++;
+                btn.click();
+                for(let j=0;t.status().session.activeSeq===n&&j<500;j++)await sleep(20);
+                if(t.status().session.activeSeq!==n-1)throw Error('boundary failed '+i+' '+S.activeIndex);
+                await sleep(10);
+            }
+            const end=t.status().session.activeSeq;
+            let same=0,changed=0;
+            for(let i=1;i<events.length;i++){
+                const {index:a,...x}=events[i-1],{index:b,...y}=events[i];
+                if(b>a){if(JSON._real_stringify(x)===JSON._real_stringify(y))same++;else changed++}
+            }
+            let opt=null;
+            if(window.DolOptimization?.data){
+                const prev=DolOptimization.data.UiBarToggle;
+                try {
+                    DolOptimization.rv();
+                    S.variables.options.opt.UiBarToggle='back';
+                    DolOptimization.applySettings();
+                    await sleep(100);
+                    const button=document.querySelector('#ui-bar-toggle.opt');
+                    const n=t.status().session.activeSeq;
+                    button?.click();
+                    opt=[!!button,n,t.status().session.activeSeq,document.querySelectorAll('#ui-bar-toggle').length];
+                }finally{
+                    DolOptimization.rv();
+                    S.variables.options.opt.UiBarToggle=prev;
+                    DolOptimization.applySettings();
+                }
+            }
+            return {initial,end,boundary,same,changed,prng:S.prng.isEnabled(),draws,loads,opt};
+        }
+
+        async function fingerprint(){
+            const b=AutoBackup2Backup,keys=await b.game.keys()||[];
+            const slots=await Promise.all(keys.map(k=>b.game.slot(k)));
+            const old=localStorage.getItem(SugarCube.Story.domId+'.saves');
+            const bytes=new TextEncoder().encode(JSON._real_stringify([slots,old]));
+            return [keys.length,old!==null,Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join(''),slotAttempts];
+        }
+        const baseline=await execute(fingerprint);
+        report('before',baseline);
+        async function finish(){
+            const after=await execute(fingerprint);
+            report('after',after);
+            assert.deepEqual(after,baseline);
+            assert.equal(after[3],0);
+            const lines=await ev("AutoBackup2Backup.audit.list().then(rows=>rows.map(r=>JSON._real_stringify(r)).join('\\n'))");
+            const file=path.join(dir,'audit-'+Date.now()+'.jsonl');
+            assert(!/\bvariables\b|[a-z]:[\\\\/]|\(revive:eval\)|Bearer\s|password\s*[:=]|cookie\s*[:=]/i.test(lines),'privacy');
+            fs.writeFileSync(file,lines+'\n');
+            const stages={};
+            for(const s of lines.split('\n')){
+                const row=JSON.parse(s);
+                stages[row.stage]=(stages[row.stage]||0)+1;
+            }
+            report('audit',lines.split('\n').length,stages);
+        }
+        const advance=async()=>{
+            const t=AutoBackup2Rewind,{State:S,Engine:E}=SugarCube;
+            t.setDepth(5);
+            const title=S.passage, old=t.status().session,ms=[],turns=[];
+            for(let i=0;i<120;i++){
+                E.play(title);
+                const x=t.status();
+                if(x.session?.sessionId!==old.sessionId||x.session.activeSeq!==old.activeSeq+i+1)
+                    throw Error('step identity '+i+' '+x.session?.activeSeq);
+                ms.push(x.lastMs);turns.push(S.turns);
+                await new Promise(ok=>setTimeout(ok,12));
+            }
+            await t.flush();
+            const a=t.status();
+            const rows=await t.store.headers(a.session.sessionId);
+            const anchors=rows.filter(r=>r.kind==='anchor').map(r=>r.seq);
+            const snapshot=await AutoBackup2Backup.service.saveCurrent('implicit');
+            const attachment=await t.store.get('attachments',snapshot.backupId);
+            return {first:old.activeSeq,end:a.session.activeSeq,verified:a.session.persisted,pending:a.pending,
+                mean:ms.reduce((a,b)=>a+b,0)/ms.length,max:Math.max(...ms),ms,turns,anchors,
+                linked:attachment?.upToSeq,depth:S.history.length,expired:S.expired.length};
+        };
+        async function back(){
+            const t=AutoBackup2Rewind,{State:S,Engine:E,Save}=SugarCube;
+            let loads=0,draws=0;
+            Save.onLoad.add(()=>{loads++});
+            jQuery(document).on(':passagestart.count',()=>draws++);
+            const indexes=[],seq=[],pulls=[],buttons=[];
+            for(let i=0;i<24;i++){
+                const btn=document.getElementById('history-backward');
+                const n=t.status().session.activeSeq;
+                if(!btn||btn.disabled)throw Error('disabled back at '+i+' '+S.activeIndex);
+                btn.click();
+                for(let j=0;t.status().session.activeSeq===n&&j<300;j++)await new Promise(ok=>setTimeout(ok,15));
+                const a=t.status().session;
+                if(a.activeSeq!==n-1)throw Error('back skipped '+n+' to '+a.activeSeq);
+                const row=await t.store.get('steps',[a.sessionId,a.activeSeq]);
+                pulls.push(row.pull===S.current.pull);
+                indexes.push(S.activeIndex);seq.push(a.activeSeq);buttons.push(btn.id);
+            }
+            return {loads,draws,indexes,seq,pulls,buttons};
+        }
+        async function far(){
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind,S=SugarCube.State;
+            const list=await b.store.list(),snap=list.find(h=>h.library==='implicit'&&!h.protection);
+            const loaded=await b.service.loadRecord(snap,{confirmLocal:()=>true,confirmTrust:()=>true});
+            await t.flush();
+            const s=t.status().session, goal=s.activeSeq-100;
+            if(goal<1)throw Error('missing long history '+s.activeSeq);
+            b.shell.open('rewind');await t.refresh();
+            const el=id=>document.getElementById('ab2-'+id);
+            const root=el('rewind-ui'), view=el('timeline-scroll'), stats=[];
+            for(const x of [0,5000,view.scrollWidth]){
+                view.scrollLeft=x;
+                await new Promise(ok=>setTimeout(ok,100));
+                stats.push([view.scrollLeft,view.querySelectorAll('button').length]);
+            }
+            const query=root.querySelector('input[placeholder]');
+            query.value='#'+goal;el('rewind-search').click();
+            const hit=!!el('moment-'+goal)?.classList.contains('selected');
+            el('rewind-prepare').click();
+            const gate=!el('rewind-apply').disabled;
+            el('rewind-apply').click();
+            const until=async n=>{
+                for(let i=0;i<500;i++){
+                    if(t.status().session?.activeSeq===n&&!el('rewind-apply').matches(':focus')){
+                        await new Promise(ok=>setTimeout(ok,500));return;
+                    }
+                    await new Promise(ok=>setTimeout(ok,40));
+                }
+                throw Error('target '+n+' '+root.querySelector('p').textContent);
+            };
+            await until(goal);
+            const jumped=t.status().session.activeSeq;
+            await t.refresh();
+            const future=view.querySelectorAll('.future').length;
+            const marked=!!view.querySelector('.current');
+            el('rewind-undo').click();await until(s.activeSeq);
+            const undone=t.status().session.activeSeq;
+            b.shell.close();
+            SugarCube.Engine.play(S.passage);
+            await t.flush();
+            const saved=await b.service.saveCurrent();
+            return {loaded:loaded.ok,start:s.activeSeq,goal,stats,hit,gate,jumped,future,marked,undone,
+                resumed:t.status().session.activeSeq,saved:!!saved.backupId};
+        }
+        if(mode==='send'){report('send',await execute(send));await finish();return}
+        if(mode==='edges'){report('edges',await execute(edges));await finish();return}
+        if(mode==='far'){
+            report('far',await execute(far));
+            report('send',await execute(send));
+            await finish();return;
+        }
+        if(mode==='remote'){
+            report('remote',await execute(far));
+            report('back',await execute(back));await finish();return;
+        }
+        if(mode==='receive'){report('receive',await execute(receive));await finish();return}
         if(mode==='cold'){report('cold',await execute(cold));return}
         const transfer=async()=>{
             const b=AutoBackup2Backup,t=AutoBackup2Rewind;
@@ -164,16 +367,14 @@ async function run(){
             await t.flush();
             return [row.badgeKind,row.linkedBackupId===h.backupId,badge.badgeKind,!!badge.linkedBackupId,n,recovered,loaded.ok,slotAttempts];
         };
-        const send=async()=>{
-            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
-            const z=await b.service.packExport({all:true});
-            const response=await fetch('send',{method:'POST',body:z.bytes});
-            if(!response.ok)throw Error('bundle write');
-            return [z.bytes.length,z.recordCount,z.modCount,(await t.store.list()).length,slotAttempts];
-        };
         report('sample',await execute(sample));
         await wait(1400);
         report('capture',await ev(`(async()=>{const t=window.AutoBackup2Rewind;if(!t)return null;await t.flush();const a=t.status();return [a.session?.headSeq,a.pending,a.error,a.cached,slotAttempts]})()`));
+        if(mode==='long'){
+            report('advance',await execute(advance));
+            report('back',await execute(back));
+            await finish();return;
+        }
         report('ui',await execute(async()=>{
             const b=window.AutoBackup2Backup,t=AutoBackup2Rewind;
             if(b){

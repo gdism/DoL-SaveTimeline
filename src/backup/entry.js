@@ -95,7 +95,7 @@ function mountBackup() {
 
         /**
          * Fixed layered API contract. No module may attach ad-hoc properties via Object.assign(api, ...).
-         * `timeline` is explicitly reserved as null until Milestone 2 is unlocked.
+         * `timeline` is filled only by a separately bundled timeline controller.
          */
         const api = {
             constants,

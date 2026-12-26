@@ -11,7 +11,7 @@ VERSION = json.loads((ROOT/'package.json').read_text('utf8'))['version']
 COMMON = ["src/shared/constants.js","src/shared/bytes.js","src/shared/graph-codec.js"]
 BACKUP = ["src/shared/"+n+".js" for n in ("bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","operation-audit","backup-service","library-ui","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
 REWIND = ["src/rewind/"+n+".js" for n in ("timeline-store","moment-pipeline","timeline-transfer","timeline-controller","rewind-ui","entry")]
-PROFILES = {"backup-only": BACKUP, "rewind-only": ["src/backup/current.js"] + REWIND, "combined": BACKUP + REWIND}
+PROFILES = {"backup-only": BACKUP, "rewind-only": ["src/backup/current.js","src/backup/operation-audit.js"] + REWIND, "combined": BACKUP + REWIND}
 
 def sources(profile):
     return COMMON + PROFILES[profile]
