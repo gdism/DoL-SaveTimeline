@@ -321,3 +321,15 @@ test('layout defaults, independent orders and safe fallback for removed library 
 test('narrow shell uses full width even with open sidebar',()=>{
     assert.match(fs.readFileSync('src/backup/ui-shell.js','utf8'),/@media [(]max-width:780px[)]\{#ab2-shell.customOverlayContainer\{left:0!important/);
 });
+
+test('only migrate exact unmarked trailing rewind order',()=>{
+    const {shell}=createMockEnv(true);
+    const main='library,backup,restore,settings,other,help,rewind'.split(',');
+    const layout={main,home:'settings',sidebar:false,native:['other']};
+    const next=shell.normalizeLayout(layout);
+    assert.equal(next.main[1],'rewind');assert.equal(next.home,'settings');
+    assert.equal(next.sidebar,false);assert.equal(next.native.join(),'other');
+    assert.equal(shell.normalizeLayout({...layout,mainEdited:true}).main.join(),main.join());
+    [main[1],main[2]]=[main[2],main[1]];
+    assert.equal(shell.normalizeLayout(layout).main.join(),main.join());
+});

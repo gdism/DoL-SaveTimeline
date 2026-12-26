@@ -158,7 +158,7 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
 test('v1 missing index values remain addressable and v2 header excludes bytes',()=>{
     const header=new Function(fs.readFileSync('src/rewind/timeline-store.js','utf8')+';return stepHeader')();
     const row={sessionId:'s',seq:9,title:'Forest',mark:null,gzBytes:new Uint8Array(32)};
-    assert.equal(header(row).cnTitle,'Forest');
+    assert.equal(header(row).title,'Forest');assert.equal(header(row).cnTitle,'森林');
     assert.equal(header(row).seq,9);
     assert.equal('gzBytes' in header(row),false);
     assert.equal(header({...row,display:{bookmarkNote:'树',seq:42}}).bookmarkNote,'树');

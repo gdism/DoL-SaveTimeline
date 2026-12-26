@@ -307,15 +307,14 @@ function timelineController(host, store=timelineStore(host)) {
 
 function timelineMetadata(host,frame,date,inherited){
     const v=frame.variables;
-    let cnTitle=frame.title;
+    let cnTitle=frame.title,scene;
     try{
-        const name=(host.SugarCube.Story||host.Story)?.get(frame.title)?.description?.();
+        scene=(host.SugarCube.Story||host.Story)?.get(frame.title);
+        const name=scene?.description?.();
         if(typeof name==='string'&&name.trim())cnTitle=name.trim();
     }catch{}
     const text=x=>typeof x==='string'||Number.isFinite(x)?String(x):'';
-    const place=text(v.location)||text(v.bus);
-    const locations={orphanage:'孤儿院',home:'孤儿院',forest:'森林',school:'学校',town:'城镇街道',
-        street:'城镇街道',farm:'农场',moor:'荒原',temple:'神殿',beach:'海滩',bus:'公交车',lake:'湖泊',park:'公园'};
+    const place=timelineScenePlace(scene,text(v.location),text(v.bus),host.SugarCube.setup?.locations);
     const weather=text(v.weather?.name??v.weather);
     const sky={clear:'晴',sunny:'晴',rain:'雨',snow:'雪',cloudy:'多云',storm:'暴雨'};
     const stats=['pain','arousal','tiredness','stress','trauma','control'].map((k,i)=>{
@@ -323,7 +322,7 @@ function timelineMetadata(host,frame,date,inherited){
         const max=v[k+'max'];
         return ['痛','兴','疲','压','创','控'][i]+(max>0?Math.round(v[k]*100/max)+'%':Math.round(v[k]));
     }).filter(Boolean).join(' ');
-    return {cnTitle,cnLocation:locations[place.toLowerCase()]||place,inherited,
+    return {...timelineEnrich({title:frame.title,cnTitle,cnLocation:place},host),inherited,
         gameDate:date.toISOString().slice(0,10).replaceAll('-','/')+' 周'+'日一二三四五六'[date.getUTCDay()],
         combat:v.combat===1,money:Number.isFinite(v.money)?v.money:'',
         envWeather:(v.outside?'室外':'室内')+' '+(sky[weather]||weather),stats,

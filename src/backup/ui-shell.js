@@ -222,10 +222,13 @@ function installAutoBackupShell(host, api, hooks) {
     function normalizeLayout(value) {
         const data = value || {};
         const valid = list => [...new Set(Array.isArray(list) ? list.filter(k => keys.includes(k)) : [])];
-        const main = [...new Set([...valid(data.main), ...keys])];
+        const old = ['library','backup','restore','settings','other','help','rewind'];
+        const legacy = !data.mainEdited && Array.isArray(data.main) && data.main.length===old.length &&
+            old.every((k,i)=>data.main[i]===k);
+        const main = legacy ? keys.slice() : [...new Set([...valid(data.main), ...keys])];
         const native = Array.isArray(data.native) ? valid(data.native) : ['settings'];
         const allowed = (key, list) => list.includes(key === 'library-implicit' ? 'library' : key);
-        return { main, native, sidebar: data.sidebar !== false,
+        return { main, native, ...(data.mainEdited===true?{mainEdited:true}:{}), sidebar: data.sidebar !== false,
             home: allowed(data.home, main) ? data.home : 'library',
             first: allowed(data.first, native) ? data.first : 'original' };
     }
@@ -245,7 +248,7 @@ function installAutoBackupShell(host, api, hooks) {
     function update(patch, message) {
         const start = nowMs();
         try {
-            const nextLayout = patch ? { ...layout, ...patch } : normalizeLayout();
+            const nextLayout = patch ? { ...layout, ...patch, ...(patch.main?{mainEdited:true}:{}) } : normalizeLayout();
             if (typeof api?.service?.saveLayout === 'function') {
                 api.service.saveLayout(nextLayout, normalizeLayout);
             } else if (typeof api?.saveLayout === 'function') {

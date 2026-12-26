@@ -416,6 +416,62 @@ async function run(){
             await t.flush();
             return [row.badgeKind,row.linkedBackupId===h.backupId,badge.badgeKind,!!badge.linkedBackupId,n,recovered,loaded.ok,slotAttempts];
         };
+        if(mode==='ui111'){
+            const prior=fs.readFileSync(path.join(root,'1.1.0',label,'checks.jsonl'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
+            assert.deepEqual(baseline,prior.find(x=>x[1]==='before')[2]);
+            const [oldId,oldHashes]=prior.find(x=>x[1]==='old')[2];
+            const screen=async(width,height)=>{
+                await c.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await wait(400);
+            };
+            const snap=async label=>{
+                await wait(250);
+                const file=path.join(dir,label+'-'+Date.now()+'.png');
+                fs.writeFileSync(file,Buffer.from((await c.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                report('image',file);
+            };
+            await screen(1440,960);
+            const old=await ev(`(async()=>{
+                const t=AutoBackup2Rewind,id='${oldId}',heads=await t.store.headers(id);
+                const hashes=[];
+                for(const r of heads){
+                    const row=await t.store.get('steps',[id,r.seq]);
+                    const sha=await crypto.subtle.digest('SHA-256',row.gzBytes);
+                    hashes.push([...new Uint8Array(sha)].map(x=>x.toString(16).padStart(2,'0')).join(''));
+                }
+                return [heads.length,hashes,heads.some(h=>'gzBytes' in h),(await indexedDB.databases()).find(x=>x.name==='AutoBackup2.Timeline')?.version]
+            })()`);
+            assert.deepEqual(old[1],oldHashes);report('migration',old[0],old[2],old[3]);
+            if(label==='A53'&&process.env.AB_CONFIRM_ADULT==='yes'){
+                report('welcome',await ev(`(()=>{
+                    const box=[...document.querySelectorAll('label')].find(l=>/我确定我已年满|已满十八|年满十八|满18岁|18 years of age/.test(l.textContent))?.querySelector('input');
+                    const enter=[...document.querySelectorAll('button')].find(b=>/^(进入游戏|Enter)$/.test(b.textContent.trim()));
+                    if(box&&enter){if(!box.checked)box.click();enter.click();return true}
+                    return [...document.querySelectorAll('label')].filter(l=>l.textContent.includes('岁')).map(l=>l.textContent.slice(0,40));
+                })()`));await wait(700);
+            }
+            if(label==='A53'){
+                report('framework-info',await ev(`(()=>{
+                    const box=[...document.querySelectorAll('label')].find(l=>/已阅读并理解上述说明/.test(l.textContent))?.querySelector('input');
+                    const ok=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='我已知晓');
+                    if(box&&ok){if(!box.checked)box.click();ok.click();return true}
+                    return document.querySelector('#ui-dialog')?.innerText?.slice(0,60)
+                })()`));await wait(800);
+            }
+            await ev(`[...document.querySelectorAll('#ab2-first-export-panel button')].find(b=>b.textContent==='暂不')?.click()`);
+            await ev(`SugarCube.UIBar?.unstow?.()`);
+            await wait(350);
+            report('persisted',await ev("AutoBackup2Backup.settings().timelineView?.small"));
+            report('start',await ev("document.querySelector('#ab2-shell-launch')?.previousElementSibling?.textContent"));
+            await snap('start');
+            report('sample',await execute(sample));await wait(800);
+            await ev(`SugarCube.UIBar?.unstow?.();document.getElementById('ab2-shell-launch')?.scrollIntoView({block:'nearest'})`);
+            await wait(500);
+            await snap('loaded');
+            report('before-route',await ev(`[document.body.innerText.includes('Corrupted variables'),document.querySelector('#ab2-shell-launch')?.getBoundingClientRect().width]`));
+            try{await require('./verify-ui111.cjs')({ev,c,wait,report,screen,snap,dir,baseline})}
+            finally{await finish()}
+            return;
+        }
         if(mode==='ui110'){
             const prior=fs.readFileSync(path.join(dir,'checks.jsonl'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
             assert.deepEqual(baseline,prior.find(x=>x[1]==='before')[2]);
