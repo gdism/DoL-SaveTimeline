@@ -9,7 +9,7 @@ function loadBackupServiceModule() {
         'src/shared/bytes.js',
         'src/shared/bounded-lz.js',
         'src/shared/zip-store.js',
-        'src/backup/current.js',
+        'src/shared/graph-codec.js', 'src/backup/current.js',
         'src/backup/idb-record.js',
         'src/backup/clone-protection.js',
         'src/backup/archive.js',

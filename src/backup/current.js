@@ -178,20 +178,3 @@ function createCurrent(host) {
     };
 }
 
-/**
- * Passive JSON.parse avoiding SugarCube reviver overrides when present.
- * @param {any} text
- * @returns {any}
- */
-function passiveJSON(text) {
-    return (/** @type {any} */ (JSON)._real_parse || JSON.parse)(text);
-}
-
-/**
- * Passive JSON.stringify avoiding SugarCube serializer overrides when present.
- * @param {any} value
- * @returns {string}
- */
-function wireJSON(value) {
-    return (/** @type {any} */ (JSON)._real_stringify || JSON.stringify)(value);
-}

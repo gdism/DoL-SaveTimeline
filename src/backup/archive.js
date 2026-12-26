@@ -71,31 +71,6 @@ function describeSave(body) {
 }
 
 /**
- * Gzip-compress or decompress an encoded graph buffer with an output byte limit.
- * @param {Uint8Array} bytes
- * @param {boolean} unpack
- * @param {number} limit
- * @returns {Promise<Uint8Array>}
- */
-async function graphStream(bytes, unpack, limit) {
-    const stream = unpack ? new DecompressionStream('gzip') : new CompressionStream('gzip');
-    const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
-    let n = 0;
-    /** @type {Uint8Array[]} */
-    const parts = [];
-    for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if ((n += value.length) > limit) {
-            await reader.cancel();
-            throw budgetError('maxEntryBytes', n, limit);
-        }
-        parts.push(value);
-    }
-    return new Uint8Array(await new Blob(parts).arrayBuffer());
-}
-
-/**
  * Cross-device lossless archive packer and passive inspector (archiveFormat: 1).
  * @param {any} host
  * @param {{ maxEntries: number, maxEntryBytes: number, maxArchiveBytes: number, maxMs: number }} budget

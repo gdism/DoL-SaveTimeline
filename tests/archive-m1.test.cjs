@@ -1,6 +1,6 @@
 
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const [archive,zip]=new Function(['shared/bytes','shared/zip-store','shared/bounded-lz','backup/current','backup/idb-record','backup/archive'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+';return [createArchive,createZipStore]')();
+const [archive,zip]=new Function(['shared/bytes','shared/zip-store','shared/bounded-lz','shared/graph-codec','backup/current','backup/idb-record','backup/archive'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+';return [createArchive,createZipStore]')();
 const budget={maxEntries:4096,maxMs:120000,maxEntryBytes:134217728,maxArchiveBytes:134217728};
 test('one compressed graph, sparse alias and passive load',async()=>{
  const a=archive(globalThis,budget),x=[];x[7]=['(revive:eval)','throw Error()'];x.custom=new Uint16Array([33]);

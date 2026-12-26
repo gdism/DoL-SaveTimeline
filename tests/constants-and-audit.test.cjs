@@ -73,7 +73,7 @@ test('build report puts constants.js in COMMON without any rewind code and src h
 
 test('operation-audit reads across historical backup|M1, current 0.5.2, and future M2 scopes in chronological order', async () => {
     const createAudit = new Function(
-        ['shared/constants', 'shared/zip-store', 'backup/current', 'backup/operation-audit']
+        ['shared/constants', 'shared/zip-store', 'shared/graph-codec','backup/current', 'backup/operation-audit']
             .map(n => fs.readFileSync('src/' + n + '.js', 'utf8'))
             .join('\n') + '; return createAudit;',
     )();
@@ -92,9 +92,9 @@ test('operation-audit reads across historical backup|M1, current 0.5.2, and futu
             data: { stage: 'legacy-m1', code: 'done', message: 'M1 entry' },
         },
         {
-            id: '2026-12-26T10:00:00.000Z-000000001-c',
+            id: '2099-12-26T10:00:00.000Z-000000001-c',
             scope: 'timeline|M2',
-            createdAt: '2026-12-26T10:00:00.000Z',
+            createdAt: '2099-12-26T10:00:00.000Z',
             data: { stage: 'rewind', code: 'done', message: 'Future M2 entry' },
         },
     ];

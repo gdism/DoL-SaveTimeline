@@ -1,7 +1,7 @@
 
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const JSZip=require('./jszip-fixture.cjs');
-const {game,protect,graph,decode,archive}=new Function(['shared/bytes','shared/bounded-lz','shared/zip-store','backup/current','backup/idb-record','backup/archive','backup/clone-protection'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+
+const {game,protect,graph,decode,archive}=new Function(['shared/bytes','shared/bounded-lz','shared/zip-store','shared/graph-codec','backup/current','backup/idb-record','backup/archive','backup/clone-protection'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+
  ';return {game:createCurrent,protect:createProtection,graph:encodeIDBRecordGraph,decode:reconstructOwnIDBGraph,archive:createArchive}')();
 const limits={maxEntries:4096,maxMs:120000,maxEntryBytes:134217728,maxArchiveBytes:134217728};
 test('a late cancelled confirmation cannot call the native engine',async()=>{

@@ -1,26 +1,6 @@
 // @ts-check
 
 /**
- * Construct a structured budget-exceeded error with human-readable actual vs. limit numbers.
- * @param {string} key
- * @param {number} actual
- * @param {number} limit
- * @param {string} [code]
- * @returns {Error & { code: string, key: string, actual: number, limit: number }}
- */
-function budgetError(key, actual, limit, code = 'ZIP_BUDGET_EXCEEDED') {
-    /** @param {number} n */
-    const display = n =>
-        /bytes/i.test(key)
-            ? n + ' 字节 (' + (n / 1048576).toFixed(2) + ' MiB)'
-            : n + (key === 'maxMs' ? ' 毫秒' : '');
-    return Object.assign(
-        Error(key + ' 实测 ' + display(actual) + '，超过上限 ' + display(limit) + '，超出 ' + display(actual - limit)),
-        { code, key, actual, limit },
-    );
-}
-
-/**
  * ZIP32 STORE writer and strict/partial ZIP reader (supporting STORE & DEFLATE on partial read).
  * @param {any} host
  * @param {Partial<{ maxEntries: number, maxArchiveBytes: number, maxEntryBytes: number, maxMs: number }>} [budget]

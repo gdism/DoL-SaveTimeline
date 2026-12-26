@@ -1,6 +1,6 @@
 
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const demo=new Function(['shared/bytes','backup/current','backup/legacy-store-reader'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+';return createDemo')();
+const demo=new Function(['shared/bytes','shared/graph-codec','backup/current','backup/legacy-store-reader'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n')+';return createDemo')();
 test('whole-document limit separate from page, exact reread, conflict',async()=>{
  const data=[{id:1,text:'abc'},{id:2,text:'def'}],m=new Map();
  const d=demo({TextEncoder,crypto,localStorage:{getItem:()=>JSON.stringify(data)}},{read:async id=>m.get(id)||{},commit:async([r])=>m.set(r.header.backupId,r)},()=>({saveFile:b=>({text:new TextDecoder().decode(b)})}),()=>{},{document:500,page:10,bytes:30});

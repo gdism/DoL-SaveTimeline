@@ -18,7 +18,7 @@ test('numeric packages, split counts, confirmation, framework restart and ordere
  mods[1].version='2';assert.deepEqual(compare(data,u).counts,[4,0,1,0]);
 });
 
-const [summary,budgetError,audit]=new Function(['backup/current','backup/archive','shared/zip-store','backup/operation-audit'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return [saveSummary,budgetError,createAudit]')();
+const [summary,budgetError,audit]=new Function(['shared/graph-codec','backup/current','backup/archive','shared/zip-store','backup/operation-audit'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return [saveSummary,budgetError,createAudit]')();
 test('summary follows current delta scalar updates and never revives markers',()=>{
  const h=summary({index:1,delta:[{title:'A',variables:{startDate:63790009201,timeStamp:0}},{title:[2,'B'],variables:{timeStamp:[2,3600]},baddies:['example']},{title:[2,'C']}]},{date:1234});
  assert.equal(h.gameTime,'2022/6/5 08:00 星期日');assert.equal(h.savedAt,1234);assert.equal(h.passage,'B');assert.match(h.marker,/baddies/);

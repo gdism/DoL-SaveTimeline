@@ -126,6 +126,10 @@ const AB2_CONSTANTS = freezeDeep({
     },
 
     BUDGETS: {
+        timeline: {anchorInterval:8, lowWatermark:2, refillBatch:4, cacheFrames:1000,
+            cacheBytes:134217728, maxReads:2000, maxBytes:67108864, maxMs:60000, delayMs:80, blockedPollMs:250},
+        timelineLimits: {anchorInterval:64, lowWatermark:20, refillBatch:32, cacheFrames:10000,
+            cacheBytes:1073741824, maxReads:20000, maxBytes:1073741824, maxMs:600000, delayMs:60000, blockedPollMs:60000},
         medium: {
             maxEntries: 4096,
             maxEntryBytes: 268435456,

@@ -8,10 +8,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT/'package.json').read_text('utf8'))['version']
-COMMON = ["src/shared/constants.js"]
-BACKUP = ["src/shared/"+n+".js" for n in ("bytes","bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","operation-audit","backup-service","library-ui","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
-STUB = ["src/profiles/pending.js"]
-PROFILES = {"backup-only": BACKUP, "rewind-only": STUB, "combined": BACKUP + STUB}
+COMMON = ["src/shared/constants.js","src/shared/bytes.js","src/shared/graph-codec.js"]
+BACKUP = ["src/shared/"+n+".js" for n in ("bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","operation-audit","backup-service","library-ui","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
+REWIND = ["src/rewind/"+n+".js" for n in ("timeline-store","moment-pipeline","timeline-controller","entry")]
+PROFILES = {"backup-only": BACKUP, "rewind-only": REWIND, "combined": BACKUP + REWIND}
 
 def sources(profile):
     return COMMON + PROFILES[profile]
@@ -72,7 +72,7 @@ def main():
             "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
             "sources": sources(profile),
             "scriptSha256": hashlib.sha256(entry.read_bytes()).hexdigest(),
-            "scope": "M1 backup; timeline disabled",
+            "scope": profile,
         })
     (out / "build-report.json").write_text(
         json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8"
