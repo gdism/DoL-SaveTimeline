@@ -128,7 +128,7 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     const doc={head:element('head'),body:element('body'),createElement:element};
     const host={document:doc,SugarCube:{State:{variables:{}},Config:{history:{maxStates:5}}},
         localStorage:{getItem:()=>null}};
-    const rows=Array.from({length:10000},(_,i)=>({seq:i+1,title:'Passage '+(i+1),kind:i%8?'delta':'anchor',
+    const rows=Array.from({length:10000},(_,i)=>({seq:i+1,title:'Passage '+(i+1),cnTitle:'用于验证卡片高度和缩略逻辑的超长中文场景描述',gameDate:'2023/11/27 周一',kind:i%8?'delta':'anchor',
         badgeKind:i===5000?'protection':'',day:i,gameTime:'10:00'}));
     let jumps=0;
     const session={sessionId:'one',activeSeq:5001,headSeq:10000};
@@ -145,8 +145,78 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     elements.find(e=>e.placeholder).value='#9997';
     await id('rewind-search').onclick();
     assert.equal(lane.children.length,44);
+    assert.equal(id('view-small-4').checked,false);
+    assert.equal(id('view-small-7').checked,true);
+    assert.equal(id('rewind-advanced').children[1],id('rewind-heat'));
+    assert.match(lane.children.find(c=>c.id==='ab2-moment-9997').style.border,/2dd4bf/);
     assert.equal(id('rewind-apply').disabled,true);
     await id('rewind-prepare').onclick();
     assert.equal(jumps,0);assert.equal(id('rewind-apply').disabled,false);
     await id('rewind-apply').onclick();assert.equal(jumps,1);
+});
+
+test('v1 missing index values remain addressable and v2 header excludes bytes',()=>{
+    const header=new Function(fs.readFileSync('src/rewind/timeline-store.js','utf8')+';return stepHeader')();
+    const row={sessionId:'s',seq:9,title:'Forest',mark:null,gzBytes:new Uint8Array(32)};
+    assert.equal(header(row).cnTitle,'Forest');
+    assert.equal(header(row).seq,9);
+    assert.equal('gzBytes' in header(row),false);
+    assert.equal(header({...row,display:{bookmarkNote:'树',seq:42}}).bookmarkNote,'树');
+});
+
+test('189 steps, inclusive mixed bounds, manual expansion, period gaps and 18 fields',()=>{
+    const [groups,lines,defaults]=new Function(fs.readFileSync('src/rewind/rewind-ui.js','utf8')+';return [timelineGroups,timelineLines,timelineDefaults]')();
+    const rows=Array.from({length:189},(_,i)=>({seq:i+1,cnLocation:'森林',day:450,capturedAt:1+i*1000}));
+    assert.deepEqual(defaults.small,[1,2,3,5,6,7]);
+    assert.equal(lines(rows[0],1).length,18);
+    assert.equal(lines(rows[0],1)[5],'第 450 天');
+    assert.equal(groups(rows,95,.74,'place').length,1);
+    for(const z of [.75,1,1.18])assert.equal(groups(rows,95,z,'place').length,13);
+    assert.equal(groups(rows,95,1.19,'place').length,189);
+    assert.equal(groups(rows,95,.5,'place',new Set([1])).length,189);
+    rows.at(-1).capturedAt+=1800001;
+    assert.equal(groups(rows,95,.5,'period').length,2);
+});
+
+test('groups preserve order and expose hidden badges',()=>{
+    const [groups,lines]=new Function(fs.readFileSync('src/rewind/rewind-ui.js','utf8')+';return [timelineGroups,groupLines]')();
+    const rows=['A','A','B','A'].map((cnLocation,i)=>({cnLocation,seq:i+1,star:i===1}));
+    const g=groups(rows,1,.4,'place');
+    assert.deepEqual(g.map(x=>x.first.seq),[1,3,4]);
+    assert.match(lines(g[0],1)[4],/◉.*⭐/);
+});
+
+test('full display metadata stays scalar and survives transfer with edited bookmark',async()=>{
+    const {host,api,rows,step,store}=fixture();
+    host.SugarCube.Story={get:()=>({description:()=> '树林'})};
+    step(1);await api.flush();
+    assert.equal(rows.get(1).display.cnTitle,'树林');
+    store.headers=async()=>[{cnTitle:'树林',bookmarkNote:'岔路',star:true}];
+    const create=new Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-transfer']
+        .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return timelineTransfer')();
+    const t=create(host,store,'test',()=>{});
+    const result=await t.unpack(await t.pack(api.status().session));
+    assert.equal(result.rows[0].display.bookmarkNote,'岔路');
+    assert.equal(result.rows[0].display.star,true);
+});
+test('upgrade backfills v1 rows directly without depending on secondary index',async()=>{
+    const create=new Function(fs.readFileSync('src/rewind/timeline-store.js','utf8')+';return timelineStore')();
+    const old=[{sessionId:'a',seq:1,day:1,link:null,title:'Forest',gzBytes:[9]},
+        {sessionId:'a',seq:2,title:'Home',badgeKind:'snapshot'}];
+    const headers=[],cursor={},q={result:{objectStoreNames:{contains:()=>true},
+        createObjectStore(name){assert.equal(name,'stepHeaders');return {add:h=>headers.push(h)}},
+        transaction(){const tx={objectStore:()=>({getAll:()=>{
+            const get={result:headers};queueMicrotask(()=>{get.onsuccess();tx.oncomplete()});return get;
+        }})};return tx}},
+        transaction:{objectStore:()=>({indexNames:{contains:()=>false},openCursor:()=>cursor})}};
+    const host={indexedDB:{open:(_name,v)=>{assert.equal(v,2);return q}},IDBKeyRange:{bound:()=>1}};
+    const init=new Function('AB2_CONSTANTS',fs.readFileSync('src/rewind/timeline-store.js','utf8')+';return timelineStore')({STORAGE:{databases:{timeline:'test'}}});
+    const pending=init(host).headers('a');
+    q.onupgradeneeded();
+    for(const value of old){cursor.result={value,continue(){}};cursor.onsuccess()}
+    cursor.result=null;cursor.onsuccess();q.onsuccess();
+    const result=await pending;
+    assert.deepEqual(result.map(h=>h.seq),[1,2]);
+    assert.equal(result[1].badgeKind,'snapshot');
+    assert.equal(old[0].gzBytes[0],9);
 });

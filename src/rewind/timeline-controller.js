@@ -55,6 +55,7 @@ function timelineController(host, store=timelineStore(host)) {
             linkedBackupId:null,badgeKind:null,mark:'',link:'',title:frame.title,pull:frame.pull,
             expiredAdded:expired.at(-1)??null,expired,depth:index+1,capturedAt:Date.now(),
             day:Math.floor(seconds/86400)+1,gameTime:clock.toISOString().slice(11,16)};
+        row.display=timelineMetadata(host,frame,clock,n===1 && S.history.length>1);
         pipe.add({row,session,frame,cut,interval:params.anchorInterval});
     }
     function reset() { if(restoring)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
@@ -302,4 +303,32 @@ function timelineController(host, store=timelineStore(host)) {
     safeCapture();
     return {standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
+}
+
+function timelineMetadata(host,frame,date,inherited){
+    const v=frame.variables;
+    let cnTitle=frame.title;
+    try{
+        const name=(host.SugarCube.Story||host.Story)?.get(frame.title)?.description?.();
+        if(typeof name==='string'&&name.trim())cnTitle=name.trim();
+    }catch{}
+    const text=x=>typeof x==='string'||Number.isFinite(x)?String(x):'';
+    const place=text(v.location)||text(v.bus);
+    const locations={orphanage:'孤儿院',home:'孤儿院',forest:'森林',school:'学校',town:'城镇街道',
+        street:'城镇街道',farm:'农场',moor:'荒原',temple:'神殿',beach:'海滩',bus:'公交车',lake:'湖泊',park:'公园'};
+    const weather=text(v.weather?.name??v.weather);
+    const sky={clear:'晴',sunny:'晴',rain:'雨',snow:'雪',cloudy:'多云',storm:'暴雨'};
+    const stats=['pain','arousal','tiredness','stress','trauma','control'].map((k,i)=>{
+        if(!Number.isFinite(v[k]))return '';
+        const max=v[k+'max'];
+        return ['痛','兴','疲','压','创','控'][i]+(max>0?Math.round(v[k]*100/max)+'%':Math.round(v[k]));
+    }).filter(Boolean).join(' ');
+    return {cnTitle,cnLocation:locations[place.toLowerCase()]||place,inherited,
+        gameDate:date.toISOString().slice(0,10).replaceAll('-','/')+' 周'+'日一二三四五六'[date.getUTCDay()],
+        combat:v.combat===1,money:Number.isFinite(v.money)?v.money:'',
+        envWeather:(v.outside?'室外':'室内')+' '+(sky[weather]||weather),stats,
+        clothesAlert:['upper','lower','under_upper','under_lower'].some(k=>{
+            const item=v.worn?.[k];
+            return item && (item.broken||item.integrity===0||item.name==='naked'||item.missing);
+        }),characterInfo:[text(v.saveName),text(v.saveId)&&'#'+text(v.saveId)].filter(Boolean).join(' ')};
 }

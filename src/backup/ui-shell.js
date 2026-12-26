@@ -21,10 +21,10 @@ function installAutoBackupShell(host, api, hooks) {
     };
     const SHELL_ID = 'ab2-shell';
     const TABS = [
+        { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
+        { key: 'rewind', label: '回溯', hint: '回溯功能暂未启用。' },
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
         { key: 'restore', label: '恢复与导入', hint: '导入全量备份 ZIP、导入单个 .save 存档，或核对/继续/撤回之前的导入操作。' },
-        { key: 'rewind', label: '回溯', hint: '回溯功能暂未启用。' },
-        { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
         { key: 'settings', label: '设置', hint: '调整入口、页签顺序和默认页面。' },
         { key: 'other', label: '其他', hint: '导出运行日志 (.jsonl)、集中管理全部性能与额度参数、查看首次使用提示状态。' },
         { key: 'help', label: '帮助', hint: '三步上手指南、常用按钮说明与常见疑问解答。' }
@@ -109,7 +109,7 @@ function installAutoBackupShell(host, api, hooks) {
     ];
 
     const CSS = [
-        '#ab2-shell-launch{display:block;width:100%;margin:.45em 0;padding:.4em .5em;font:inherit;cursor:pointer;text-align:center}',
+        '#ab2-shell-launch{display:block;width:100%;margin:0;padding:.4em .5em;font:inherit;cursor:pointer;text-align:center}',
         '#ab2-loaded-menu-item{display:none!important}',
         '#ab2-shell.customOverlayContainer{position:fixed;z-index:999;top:0;right:0;left:17.6em;width:auto;height:100%;pointer-events:all;backdrop-filter:blur(3px);text-align:left;box-sizing:border-box}',
         '#ab2-shell.customOverlayContainer.ab2-bar-stowed{left:0}',
@@ -166,12 +166,12 @@ function installAutoBackupShell(host, api, hooks) {
         '#ab2-tip{position:fixed;z-index:2147483600;max-width:min(360px,92vw);background:#1b1b1b;color:#eee;border:1px solid #68d;padding:8px 10px;font-size:12px;line-height:1.5;pointer-events:none}',
         '#ab2-tip[hidden]{display:none!important}',
         '#ab2-tip .ab2-tip-t{font-weight:bold;color:#8bf;margin-bottom:3px}',
-        '@media (max-width:780px){#ab2-shell .settingsGrid,#ab2-shell #ab2-backup-list{grid-template-columns:1fr}#ab2-loaded-panel[data-inpage] .saveGroup{grid-template-columns:1fr}}'
+        '@media (max-width:780px){#ab2-shell.customOverlayContainer{left:0!important}#ab2-shell .settingsGrid,#ab2-shell #ab2-backup-list{grid-template-columns:1fr}#ab2-loaded-panel[data-inpage] .saveGroup{grid-template-columns:1fr}}'
     ].join('\n');
 
     let shell = null, tip = null, launchBtn = null, badge = null, backupBar = null;
     let tipTimer = null, tipOwner = null;
-    let activeTab = 'backup', activeLibSub = 'loaded', disposed = false;
+    let activeTab = 'library', activeLibSub = 'loaded', disposed = false;
     const cleanup = [], slots = {};
 
     function el(tag, text, parent, cls) {
@@ -226,7 +226,7 @@ function installAutoBackupShell(host, api, hooks) {
         const native = Array.isArray(data.native) ? valid(data.native) : ['settings'];
         const allowed = (key, list) => list.includes(key === 'library-implicit' ? 'library' : key);
         return { main, native, sidebar: data.sidebar !== false,
-            home: allowed(data.home, main) ? data.home : 'backup',
+            home: allowed(data.home, main) ? data.home : 'library',
             first: allowed(data.first, native) ? data.first : 'original' };
     }
     let layout = normalizeLayout(), nativeKey = '', nativeHost, currentTabs;
@@ -261,6 +261,7 @@ function installAutoBackupShell(host, api, hooks) {
     function renderSettings() {
         const page = pages.get('settings');
         page.replaceChildren();
+        if(api.timeline?.optionsBox) page.appendChild(api.timeline.optionsBox);
         if(api.timeline?.depthBox) page.appendChild(api.timeline.depthBox);
         const general = makeSection(page, '入口与默认页面').box;
         function check(parent, id, title, value, change) {
@@ -416,7 +417,13 @@ function installAutoBackupShell(host, api, hooks) {
         if (disposed) return;
         const start = win.performance?.now() || 0;
         const menu = doc.getElementById('overlayButtons');
-        const sidebar = menu || doc.getElementById('story-caption') || doc.getElementById('ui-bar-body') || doc.body;
+        const startMenu = doc.getElementById('startCaption');
+        const parent = win.SugarCube?.State?.passage === 'Start' && startMenu || menu || startMenu;
+        const save = [...(parent?.querySelectorAll('button') || [])].find(b =>
+            b.id !== 'ab2-shell-launch' && (b.dataset?.overlay === 'saves' ||
+            /^(存档|存檔|保存|saves?|save game)$/i.test(b.textContent.trim())));
+        const anchor = save?.closest?.('.sidebarButtonSplit') || save;
+        const sidebar = anchor?.parentNode || parent || doc.getElementById('story-caption') || doc.getElementById('ui-bar-body') || doc.body;
         if (!launchBtn) {
             launchBtn = el('button', '备份与恢复');
             launchBtn.id = 'ab2-shell-launch';
@@ -425,16 +432,13 @@ function installAutoBackupShell(host, api, hooks) {
             on(launchBtn, 'click', () => openShell(resolvePage(layout.home)));
         }
         const visible = win.SugarCube?.State?.passage === 'Start' || layout.sidebar;
-        const changed = launchBtn.parentNode !== sidebar || launchBtn.hidden === visible;
+        const changed = (anchor && anchor.nextElementSibling !== launchBtn) || launchBtn.parentNode !== sidebar || launchBtn.hidden === visible;
         if (!changed) return;
         const stale = doc.getElementById(launchBtn.id);
         if (stale && stale !== launchBtn) stale.remove();
         launchBtn.hidden = !visible;
-        if (launchBtn.parentNode !== sidebar) {
-            const split = menu?.querySelector('.sidebarButtonSplit');
-            if (split) split.after(launchBtn);
-            else sidebar.appendChild(launchBtn);
-        }
+        if (anchor) anchor.after(launchBtn);
+        else if (launchBtn.parentNode !== sidebar) sidebar.appendChild(launchBtn);
         record('sidebar', '侧栏入口' + (visible ? '显示' : '隐藏') + ' · ' + sidebar.id, sidebar.id, start);
     }
     function buildBackupPage(page) {
@@ -600,12 +604,12 @@ function installAutoBackupShell(host, api, hooks) {
 
         const style = el('style', CSS.replaceAll('#ab2-shell ', ':is(#ab2-shell,#ab2-native-overlay-host) ') + `
             #ab2-shell-launch[hidden]{display:none!important}
-            #overlayButtons #ab2-shell-launch{grid-column:1/-1;margin:2px 0}
+            #overlayButtons #ab2-shell-launch{grid-column:1/-1;margin:0!important;width:100%!important}
             .ab2-order{display:flex;align-items:center;gap:4px;min-height:36px}
             .ab2-order>:first-child{flex:1}
             #customOverlayContent.ab2-embedded>:not(#ab2-native-overlay-host),
             #customOverlay:has(.ab2-embedded) .dgs-titlebar{display:none!important}
-            #customOverlay[data-overlay="saves"] #overlayTabs:has([data-ab2-page]){display:flex!important;flex-wrap:wrap;width:auto!important}
+            #customOverlay[data-overlay="saves"] #overlayTabs:has([data-ab2-page]){display:flex!important;flex-wrap:wrap;flex:1 1 100%;width:100%!important;min-width:0;box-sizing:border-box;padding-right:36px!important}
             #ab2-native-overlay-host{padding:8px;overflow:auto;color:var(--000,#fff)}
         `, shell);
         style.id = 'ab2-shell-style';
@@ -994,7 +998,7 @@ function installAutoBackupShell(host, api, hooks) {
 
     buildShell();
     relocate();
-    selectTab('backup');
+    selectTab(layout.home);
     selectLibrarySubtab('loaded');
     on(win, 'resize', () => { if (!disposed && !shell.hidden) syncSidebarPosition(); });
     on(doc.body, 'click', event => {

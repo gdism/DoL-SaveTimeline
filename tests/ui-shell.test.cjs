@@ -303,9 +303,9 @@ test('rewind-only build profile excludes ui-shell.js', () => {
 test('layout defaults, independent orders and safe fallback for removed library routes', () => {
     const {shell} = createMockEnv(true);
     const defaults = shell.normalizeLayout();
-    assert.equal(defaults.main.join(), 'backup,restore,rewind,library,settings,other,help');
+    assert.equal(defaults.main.join(), 'library,rewind,backup,restore,settings,other,help');
     assert.equal(defaults.native.join(), 'settings');
-    assert.equal(defaults.home, 'backup');
+    assert.equal(defaults.home, 'library');
     assert.equal(defaults.first, 'original');
     assert.equal(defaults.sidebar, true);
     const custom = shell.normalizeLayout({main:['settings','settings','unknown'],native:['library','settings','library'],first:'library-implicit',home:'library',sidebar:false});
@@ -316,4 +316,8 @@ test('layout defaults, independent orders and safe fallback for removed library 
     assert.equal(custom.sidebar, false);
     assert.equal(shell.normalizeLayout({...custom,native:[]}).first,'original');
     assert.equal(shell.normalizeLayout({...custom,native:[]}).home,'library');
+});
+
+test('narrow shell uses full width even with open sidebar',()=>{
+    assert.match(fs.readFileSync('src/backup/ui-shell.js','utf8'),/@media [(]max-width:780px[)]\{#ab2-shell.customOverlayContainer\{left:0!important/);
 });

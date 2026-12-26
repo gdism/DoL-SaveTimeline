@@ -10,7 +10,8 @@ fs.mkdirSync(dir,{recursive:true});
 const mods=process.env.AB_MODS;
 const files=fs.readdirSync(mods).filter(x=>/^\d\d_/.test(x)).sort().map(x=>path.join(mods,x));
 assert.equal(files.length,27);
-files.push(path.resolve('build',version,'AutoBackup-'+profile+'-'+version+'.mod.zip'));
+const pkg=mode==='seed'?'1.0.0':version;
+files.push(path.resolve('build',pkg,'AutoBackup-'+profile+'-'+pkg+'.mod.zip'));
 const port=37000+Number(label.slice(1)), origin='http://127.0.0.1:'+port;
 const token=require('crypto').randomUUID(), base='/'+token+'/';
 const bundle=path.join(root,version,'transfer.zip');
@@ -59,7 +60,12 @@ async function run(){
           for(const k of ['put','add','delete','clear']){
               const orig=IDBObjectStore.prototype[k];
               IDBObjectStore.prototype[k]=function(...args){
-                  if(['saves','details'].includes(this.name)){slotAttempts++;throw Error('native slot blocked')}
+                  if(['saves','details'].includes(this.name)){
+                      if(${mode==='seed'} && window.seedSlot){
+                          if(k==='delete' && args[0]===window.seedSlot)return;
+                          if(k==='add' && args[0]?.slot===window.seedSlot)return orig.apply(this,args);
+                      }
+                      slotAttempts++;throw Error('native slot blocked')}
                   return orig.apply(this,args);
               };
           }
@@ -79,12 +85,55 @@ async function run(){
             }
             throw Error('game startup');
         }
+        if(mode==='component'){
+            const source=['shared/constants','shared/graph-codec','rewind/rewind-ui'].map(f=>fs.readFileSync('src/'+f+'.js','utf8')).join('\n');
+            await c.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+            await ev(`(async()=>{
+                ${source}
+                const session={sessionId:'fixture',activeSeq:104,headSeq:200,updatedAt:Date.now()};
+                const rows=Array.from({length:200},(_,i)=>({seq:i+1,day:450,gameTime:'17:56',title:'Forest',cnTitle:'森林入口',
+                    cnLocation:['森林','学校','孤儿院'][Math.floor(i/10)%3],capturedAt:Date.now(),star:i===55}));
+                const t={store:{list:async()=>[session],headers:async()=>rows},params:AB2_CONSTANTS.BUDGETS.timeline,
+                    status:()=>({session,generation:1,pending:0}),flush:async()=>{},warm(){},configure(){},log(){}};
+                installTimelineUI({document,ResizeObserver,innerWidth:390,innerHeight:844,
+                    cancelAnimationFrame:window.cancelAnimationFrame.bind(window),requestAnimationFrame:window.requestAnimationFrame.bind(window),
+                    SugarCube:{State:{variables:{}},Config:{history:{maxStates:5}}},localStorage:{getItem:()=>null}},t);
+                document.querySelector('dialog').showModal();
+                await t.refresh();
+                window.m=document.querySelector('canvas');window.v=document.querySelector('#ab2-timeline-scroll');
+            })()`);
+            await wait(500);
+            const [x,y,h]=await ev("(()=>{m.scrollIntoView({block:'center'});const r=m.getBoundingClientRect();return [r.x+10,r.y,r.height]})()");
+            const mouse=(type,f)=>c.send('Input.dispatchMouseEvent',{type,x,y:y+h*f,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+            const scroll=async()=>{await wait(200);return ev('v.scrollTop')};
+            const start=await scroll();
+            await mouse('mousePressed',.15);await mouse('mouseReleased',.15);const jump=await scroll();
+            await mouse('mousePressed',.15);await mouse('mouseMoved',.7);await mouse('mouseReleased',.7);
+            const end=await scroll();
+            report('component',start,jump,end,await ev('[m.width,m.height,v.clientWidth,v.scrollWidth]'));
+            fs.writeFileSync(path.join(dir,'component.png'),Buffer.from((await c.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            assert(jump!==start&&end>jump+500);
+            return;
+        }
         await load();
         const inventory=()=>ev('modUtils.getModLoadController().listModIndexDB()');
         let installed=await inventory();
         const small=label.startsWith('B');
         const order=small?[27]:Array.from({length:28},(_,i)=>i).filter(i=>i!==25||!process.env.AB_BASELINE);
         for(const i of order.slice(installed.length)){
+            if(i===27 && mode==='seed'){
+                assert.equal(label,'A53');
+                fs.writeFileSync(path.join(dir,'seed.once'),'1',{flag:'wx'});
+                report('seed',await ev(`(async()=>{
+                    SugarCube.Save.deserialize((await (await fetch('sample')).text()).trim());
+                    const ok=[]; if((await idb.getSaveDetails()).length)throw Error('not empty');
+                    try{for(const n of [1,2,4]){
+                        window.seedSlot=n;
+                        ok.push(await idb.saveState(n));
+                    }}finally{delete window.seedSlot}
+                    return [ok,slotAttempts,(await idb.getSaveDetails()).map(r=>r.slot)]
+                })()`));
+            }
             const name=await ev(`(async()=>{
                 const ctrl=modUtils.getModLoadController(),bytes=new Uint8Array(await (await fetch('${i}')).arrayBuffer());
                 const info=await (${i>=22&&i<=24?'maplebirch.modUtils.parseModPack':'ctrl.checkModZipFileIndexDB'})(bytes);
@@ -367,9 +416,160 @@ async function run(){
             await t.flush();
             return [row.badgeKind,row.linkedBackupId===h.backupId,badge.badgeKind,!!badge.linkedBackupId,n,recovered,loaded.ok,slotAttempts];
         };
+        if(mode==='ui110'){
+            const prior=fs.readFileSync(path.join(dir,'checks.jsonl'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
+            assert.deepEqual(baseline,prior.find(x=>x[1]==='before')[2]);
+            const [oldId,oldHashes]=prior.find(x=>x[1]==='old')[2];
+            const screen=async(width,height)=>{
+                await c.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await wait(400);
+            };
+            const snap=async label=>{
+                await wait(250);
+                const file=path.join(dir,label+'-'+Date.now()+'.png');
+                fs.writeFileSync(file,Buffer.from((await c.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                report('image',file);
+            };
+            await screen(1440,960);
+            const old=await ev(`(async()=>{
+                const t=AutoBackup2Rewind,id='${oldId}',heads=await t.store.headers(id);
+                const hashes=[];
+                for(const r of heads){
+                    const row=await t.store.get('steps',[id,r.seq]);
+                    const sha=await crypto.subtle.digest('SHA-256',row.gzBytes);
+                    hashes.push([...new Uint8Array(sha)].map(x=>x.toString(16).padStart(2,'0')).join(''));
+                }
+                return [heads.length,hashes,heads.some(h=>'gzBytes' in h),(await indexedDB.databases()).find(x=>x.name==='AutoBackup2.Timeline')?.version]
+            })()`);
+            assert.deepEqual(old[1],oldHashes);report('migration',old[0],old[2],old[3]);
+            if(label==='A53'&&process.env.AB_CONFIRM_ADULT==='yes'){
+                report('welcome',await ev(`(()=>{
+                    const box=[...document.querySelectorAll('label')].find(l=>/我确定我已年满|已满十八|年满十八|满18岁|18 years of age/.test(l.textContent))?.querySelector('input');
+                    const enter=[...document.querySelectorAll('button')].find(b=>/^(进入游戏|Enter)$/.test(b.textContent.trim()));
+                    if(box&&enter){if(!box.checked)box.click();enter.click();return true}
+                    return [...document.querySelectorAll('label')].filter(l=>l.textContent.includes('岁')).map(l=>l.textContent.slice(0,40));
+                })()`));await wait(700);
+            }
+            if(label==='A53'){
+                report('framework-info',await ev(`(()=>{
+                    const box=[...document.querySelectorAll('label')].find(l=>/已阅读并理解上述说明/.test(l.textContent))?.querySelector('input');
+                    const ok=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='我已知晓');
+                    if(box&&ok){if(!box.checked)box.click();ok.click();return true}
+                    return document.querySelector('#ui-dialog')?.innerText?.slice(0,60)
+                })()`));await wait(800);
+            }
+            await ev(`[...document.querySelectorAll('#ab2-first-export-panel button')].find(b=>b.textContent==='暂不')?.click()`);
+            await ev(`SugarCube.UIBar?.unstow?.()`);
+            await wait(350);
+            report('persisted',await ev("AutoBackup2Backup.settings().timelineView?.small"));
+            report('start',await ev("document.querySelector('#ab2-shell-launch')?.previousElementSibling?.textContent"));
+            await snap('start');
+            report('sample',await execute(sample));await wait(800);
+            await ev(`SugarCube.UIBar?.unstow?.();document.getElementById('ab2-shell-launch')?.scrollIntoView({block:'nearest'})`);
+            await wait(500);
+            await snap('loaded');
+            report('before-route',await ev(`[document.body.innerText.includes('Corrupted variables'),document.querySelector('#ab2-shell-launch')?.getBoundingClientRect().width]`));
+            report('steps',await execute(async()=>{
+                const t=AutoBackup2Rewind,S=SugarCube.State;
+                await t.flush();
+                for(let i=0;i<40;i++){
+                    S.variables.location=i<16?'forest':i<26?'school':'orphanage';
+                    SugarCube.Engine.play(S.passage);await t.flush();
+                }
+                for(let i=0;i<6;i++)SugarCube.Engine.backward();
+                await t.flush();
+                const s=t.status().session,h=await t.store.headers(s.sessionId);
+                return [s.activeSeq,h.length,[...new Set(h.map(r=>r.cnLocation))],h.at(-1).gameDate,h.at(-1).cnTitle,slotAttempts]
+            }));
+            await wait(500);
+            await ev(`SugarCube.UIBar?.unstow?.();document.getElementById('ab2-shell-launch')?.scrollIntoView({block:'nearest'})`);
+            await wait(500);
+            report('sidebar',await ev("document.querySelector('#ab2-shell-launch')?.previousElementSibling?.textContent"));
+            await snap('sidebar');
+            report('adjacency',await ev(`(()=>{const b=document.getElementById('ab2-shell-launch'),a=b.previousElementSibling;
+                return [document.querySelectorAll('#ab2-shell-launch').length,b.offsetWidth,a.offsetWidth,b.getBoundingClientRect().top-a.getBoundingClientRect().bottom]})()`));
+            await ev(`(async()=>{
+                const b=AutoBackup2Backup;
+                b.shell.open();b.shell.selectTab('rewind');await AutoBackup2Rewind.refresh();
+                window.el=k=>document.getElementById('ab2-'+k);
+                window.statusUI=()=>{
+                    const l=document.querySelector('.ab2-tl-lane'),v=el('timeline-scroll'),m=el('timeline-map');
+                    const cards=[...l.querySelectorAll('button')];
+                    return [l.dataset.axis,l.dataset.count,cards.length,el('zoom-reset').textContent,
+                        v.clientWidth,v.clientHeight,v.scrollLeft,v.scrollTop,m.width,m.height,
+                        cards.filter(x=>x.classList.contains('group')).map(x=>x.dataset.end),
+                        [...new Set(cards.map(x=>x.style.borderColor))],el('rewind-advanced').open,
+                        cards.filter(x=>x.classList.contains('current')).map(x=>x.id),
+                        cards.filter(x=>x.offsetHeight>parseFloat(x.style.minHeight)+2).length];
+                }
+            })()`);
+            const state=async name=>{await wait(350);const s=await ev('statusUI()');report(name,s);return s};
+            await state('wide');await snap('wide');
+            report('shape',await ev(`[...document.querySelectorAll('.ab2-tl-lane button')].map(b=>[b.id,b.dataset.end,b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight])`));
+            report('bookmark',await execute(async()=>{
+                const t=AutoBackup2Rewind,s=t.status().session,id=s.sessionId,n=s.activeSeq;
+                const before=await t.store.get('steps',[id,n]);
+                await t.store.bookmark(id,n,true,'验证');
+                const head=(await t.store.headers(id))[n-1];
+                const after=await t.store.get('steps',[id,n]);
+                await t.store.bookmark(id,n,false,'');
+                return [head.star,head.bookmarkNote==='验证',before.sha256===after.sha256];
+            }));
+            report('group-open',await ev("document.querySelector('.ab2-tl-lane .group').click();statusUI()[1]"));
+            report('group-close',await ev("document.querySelector('.ab2-tl-lane button.selected').click();statusUI()[1]"));
+            await ev("el('rewind-home').click()");
+            await ev(`[...document.querySelectorAll('#ab2-rewind-ui details button')].filter(x=>/地点 (森林|学校)/.test(x.textContent)).forEach(x=>x.click())`);
+            await state('colors');await snap('colors');
+            const wheel=delta=>ev(`el('timeline-scroll').dispatchEvent(new WheelEvent('wheel',{deltaY:${delta},ctrlKey:true,clientX:720,clientY:340,cancelable:true}))`);
+            await wheel(200);await state('overview');await snap('overview');
+            await wheel(-350);await state('detail');
+            await ev(`(()=>{
+                const elv=el('timeline-scroll');
+                const fire=(type,id,x)=>elv.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',clientX:x,clientY:300,bubbles:true}));
+                fire('pointerdown',1,500);fire('pointerdown',2,900);fire('pointermove',2,650);fire('pointerup',2,650);fire('pointerup',1,500)
+            })()`);await state('pinch');
+            await ev("el('zoom-reset').click()");await screen(390,844);await state('narrow');await snap('narrow');
+            report('rects',await ev(`[...document.querySelectorAll('.ab2-tl-lane button')].map(b=>[b.offsetLeft,b.offsetTop,b.offsetWidth,b.offsetHeight])`));
+            const [x,y,h]=await ev("(()=>{const m=el('timeline-map');m.scrollIntoView({block:'center'});const r=m.getBoundingClientRect();return [r.x+10,r.y,r.height]})()");
+            const mouse=(type,f)=>c.send('Input.dispatchMouseEvent',{type,x,y:y+h*f,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+            report('hitTarget',await ev(`document.elementFromPoint(${x},${y+h*.16})?.outerHTML.slice(0,130)`));
+            await mouse('mousePressed',.16);await mouse('mouseReleased',.16);await state('clickMap');
+            await mouse('mousePressed',.16);await mouse('mouseMoved',.7);await mouse('mouseReleased',.7);await state('dragMap');await snap('dragged');
+            await ev(`el('rewind-advanced').open=true;el('rewind-advanced').scrollIntoView();el('view-small-4').click()`);
+            await state('advanced');await snap('advanced');
+            report('options',await ev(`[el('view-small-4').checked,AutoBackup2Backup.settings().timelineView?.small,el('rewind-advanced').contains(el('rewind-heat')),document.querySelectorAll('#ab2-preheat-params input').length]`));
+            await screen(1440,960);
+            await ev(`(()=>{const b=AutoBackup2Backup,cfg=b.settings();b.shell.close();b.applySettings({...cfg,layout:{...cfg.layout,native:['settings','library']}},true);[...document.querySelectorAll('#overlayButtons button')].find(b=>b.textContent.trim()==='存档')?.click()})()`);
+            await wait(500);
+            const bounds=()=>ev(`['overlayTabs','customOverlayContent','customOverlayTitle'].map(id=>{const r=document.getElementById(id)?.getBoundingClientRect();return [id,r?.left,r?.right]})`);
+            report('bounds',await bounds());await snap('native');
+            await screen(390,844);report('bounds-mobile',await bounds());await snap('native-mobile');
+            for(const width of [390,1440]){
+                await screen(width,width===390?844:960);
+                for(const n of [0,1,2,7]){
+                    await ev(`(()=>{const b=AutoBackup2Backup,cfg=b.settings();
+                        b.applySettings({...cfg,layout:{...cfg.layout,native:['settings','library','backup','restore','rewind','other','help'].slice(0,${n})}},true)})()`);
+                    await wait(160);
+                    report('mapping',width,n,await bounds(),await ev(`[document.querySelectorAll('#overlayTabs [data-ab2-page]').length,document.querySelector('#overlayTabs').scrollWidth-document.querySelector('#overlayTabs').clientWidth]`));
+                    if(n===7)await snap('all-'+width);
+                }
+            }
+            await finish();return;
+        }
         report('sample',await execute(sample));
         await wait(1400);
         report('capture',await ev(`(async()=>{const t=window.AutoBackup2Rewind;if(!t)return null;await t.flush();const a=t.status();return [a.session?.headSeq,a.pending,a.error,a.cached,slotAttempts]})()`));
+        if(mode==='v1'){
+            assert.equal(baseline[0],3);
+            report('old',await execute(async()=>{
+                const t=AutoBackup2Rewind;
+                for(let i=0;i<18;i++){SugarCube.Engine.play(SugarCube.State.passage);await t.flush()}
+                const s=t.status().session;
+                const hashes=[];
+                for(let i=1;i<=s.headSeq;i++)hashes.push((await t.store.get('steps',[s.sessionId,i])).sha256);
+                return [s.sessionId,hashes]
+            }));
+            await finish();return;
+        }
         if(mode==='long'){
             report('advance',await execute(advance));
             report('back',await execute(back));

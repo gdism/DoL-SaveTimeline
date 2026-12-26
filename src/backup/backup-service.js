@@ -173,6 +173,7 @@ function createBackupService(deps) {
             throw Error('找不到所选参数档');
         }
         return {
+            ...(data.timelineView ? {timelineView:structuredClone(data.timelineView)} : {}),
             ...(data.timeline ? {timeline: structuredClone(data.timeline)} : {}),
             ...(data.maxStates ? {maxStates:data.maxStates} : {}),
             layout: normalizeLayoutValue(data.layout, normalizer),

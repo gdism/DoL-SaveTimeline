@@ -5,11 +5,13 @@ function timelineTransfer(host,store,owner,log) {
     const type=AB2_CONSTANTS.STORAGE.protocol.timelineKind;
     async function pack(session,end=session.headSeq,badge=null) {
         const rows=[],parts=[];
+        const headers=await store.headers?.(session.sessionId);
         let size=0;
         for(let n=1;n<=end;n++) {
             const row=await store.get('steps',[session.sessionId,n]);
             if(!row||await tools.sha256(row.gzBytes)!==row.sha256)throw Error('时间线损坏 #'+n);
             const {gzBytes,...head}=row;
+            if(headers)head.display=headers[n-1];
             if(n===end&&badge) Object.assign(head,badge);
             rows.push(head);
             parts.push(gzBytes);
@@ -52,10 +54,14 @@ function timelineTransfer(host,store,owner,log) {
             updatedAt:Date.now(),persisted:s.headSeq}};
     }
     async function insert({rows,session}) {
-        await store.run(['sessions','steps'],'readwrite',table=>{
+        await store.run(['sessions','steps','stepHeaders'],'readwrite',table=>{
             table('sessions').add(session);
             const steps=table('steps');
-            for(const row of rows)steps.add(row);
+            for(const row of rows){
+                const {display,...body}=row;
+                steps.add(body);
+                table('stepHeaders').add(stepHeader(row));
+            }
         });
         return session;
     }
@@ -66,11 +72,13 @@ function timelineTransfer(host,store,owner,log) {
         const gzChainBytes=await pack(s,n,badge);
         const attachment={backupId,sessionId:s.sessionId,upToSeq:n,createdAt:Date.now(),
             byteLength:gzChainBytes.length,sha256:await tools.sha256(gzChainBytes),gzChainBytes};
-        await store.run(['attachments','steps'],'readwrite',(table,done,fail)=>{
+        await store.run(['attachments','steps','stepHeaders'],'readwrite',(table,done,fail)=>{
             const steps=table('steps'),q=steps.get([s.sessionId,n]);
             q.onsuccess=()=>{
                 if(!q.result)return fail(Error('保护点已变化'));
                 steps.put({...q.result,...badge});
+                const heads=table('stepHeaders'),h=heads.get([s.sessionId,n]);
+                h.onsuccess=()=>heads.put({...h.result,badgeKind:mark,linkedBackupId:backupId});
                 table('attachments').add(attachment);
             };
         });
