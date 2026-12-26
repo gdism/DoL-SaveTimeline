@@ -116,6 +116,61 @@ async function run(){
             const s=SugarCube.State;
             return [s.passage,s.history.length,s.activeIndex,s.turns,!!s.current,s.variables.ironmanmode,SugarCube.Config.history.maxStates,typeof window.clone];
         };
+        const receive=async()=>{
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
+            const bytes=new Uint8Array(await (await fetch('bundle')).arrayBuffer());
+            const data=await b.service.inspectFileBytes({name:'move.zip',bytes});
+            const result=await b.service.importRecords({items:data.items,totalItemsCount:data.items.length,
+                meta:data.meta,inheritSettings:true});
+            return [data.items.length,data.mods.length,data.problems.length,data.meta.timeline,result.timelineCount,
+                (await t.store.list()).map(s=>s.headSeq),result.inheritedSettings,slotAttempts];
+        };
+        const cold=async()=>{
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
+            const s=(await t.store.list()).sort((a,b)=>b.headSeq-a.headSeq)[0];
+            const n=Math.max(1,s.headSeq-6);
+            await t.jump(s.sessionId,n);
+            const before=t.status().session.activeSeq;
+            SugarCube.Engine.backward();
+            const after=t.status().session.activeSeq;
+            SugarCube.Engine.play(SugarCube.State.passage);
+            await t.flush();
+            const saved=await b.service.saveCurrent();
+            return [s.headSeq,before,after,t.status().session.persisted,!!saved.backupId,slotAttempts];
+        };
+        if(mode==='receive'){report('receive',await execute(receive));return}
+        if(mode==='cold'){report('cold',await execute(cold));return}
+        const transfer=async()=>{
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
+            await t.flush();
+            const s=t.status().session;
+            const h=await b.service.saveCurrent('implicit');
+            const attached=await t.store.get('attachments',h.backupId);
+            const row=await t.store.get('steps',[s.sessionId,s.activeSeq]);
+            if(!attached)throw Error('missing chain');
+            SugarCube.Engine.play(SugarCube.State.passage);
+            await t.flush();
+            const n=t.status().session.activeSeq;
+            await t.jump(s.sessionId,6);
+            const badge=await t.store.get('steps',[s.sessionId,n]);
+            SugarCube.Engine.play(SugarCube.State.passage);
+            await t.flush();await t.undo();await t.flush();
+            const recovered=t.status().session.activeSeq;
+            const damaged=await b.service.saveCurrent('implicit');
+            const a=await t.store.get('attachments',damaged.backupId);
+            a.gzChainBytes[0]^=1;
+            await t.store.run(['attachments'],'readwrite',tab=>tab('attachments').put(a));
+            const loaded=await b.service.loadRecord(damaged,{confirmLocal:()=>true,confirmTrust:()=>true});
+            await t.flush();
+            return [row.badgeKind,row.linkedBackupId===h.backupId,badge.badgeKind,!!badge.linkedBackupId,n,recovered,loaded.ok,slotAttempts];
+        };
+        const send=async()=>{
+            const b=AutoBackup2Backup,t=AutoBackup2Rewind;
+            const z=await b.service.packExport({all:true});
+            const response=await fetch('send',{method:'POST',body:z.bytes});
+            if(!response.ok)throw Error('bundle write');
+            return [z.bytes.length,z.recordCount,z.modCount,(await t.store.list()).length,slotAttempts];
+        };
         report('sample',await execute(sample));
         await wait(1400);
         report('capture',await ev(`(async()=>{const t=window.AutoBackup2Rewind;if(!t)return null;await t.flush();const a=t.status();return [a.session?.headSeq,a.pending,a.error,a.cached,slotAttempts]})()`));
@@ -157,6 +212,10 @@ async function run(){
             const after=t.status().session;
             return [id===after.sessionId,start,after.activeSeq,shows-before,loads,S.activeIndex,S.turns,slotAttempts];
         }));
+        if(mode==='transfer'){
+            report('link',await execute(transfer));
+            report('send',await execute(send));return;
+        }
         report('jump',await execute(async()=>{
             const t=AutoBackup2Rewind;
             const s=t.status().session;

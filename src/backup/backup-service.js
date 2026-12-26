@@ -53,7 +53,8 @@ function createBackupService(deps) {
     const BRAND = constants.BRAND;
     const LIMITS = constants.BUDGETS.limits;
 
-    const protect = deps.protect || createProtection(game, store, log);
+    const timeline=()=>host.AutoBackup2Backup?.timeline;
+    const protect = deps.protect || createProtection(game, store, log, timeline);
     const firstExportStore = deps.firstExportStore || createFirstExportStore(host);
 
     const budget = {
@@ -365,7 +366,9 @@ function createBackupService(deps) {
             throw Error('进度已变化，请重新保存');
         }
         const passage = host.SugarCube?.State?.passage || snapshot.details?.data?.title || '当前进度';
+        const point=timeline()?.point();
         const [header] = await store.commit([buildRecordRow(snapshot, passage, library)], signal);
+        if(library===LIB.IMPLICIT)await timeline()?.bind(header,point);
         return header;
     }
 
@@ -475,8 +478,10 @@ function createBackupService(deps) {
                 ? await deps.collectMods(extras, signal)
                 : await collectPackages(host, extras, log, signal);
         }
-        if (include(C.TIMELINE)) {
-            meta.timeline = null;
+        if (include(C.TIMELINE) || include(C.IMPLICIT_LIBRARY)) {
+            meta.timeline = await timeline()?.exportFiles(extras,
+                storedList.filter(h=>include(C.IMPLICIT_LIBRARY)&&h.library===LIB.IMPLICIT),
+                include(C.TIMELINE),signal) || null;
         }
         if (include(C.SETTINGS)) {
             meta.first = (await firstExportStore.read(getGameId()))?.firstExport?.answer || null;
@@ -506,17 +511,18 @@ function createBackupService(deps) {
             throw Error('进度或选择已变化，请重新准备');
         }
 
+        const modCount=extras.filter(x=>!x.kind).length;
         const totalCount = rows.length + extras.length;
         log('export', 'packed', {
             count: totalCount,
             bytes: result.bytes.length,
-            message: '封装存档 ' + rows.length + ' 条，模组 ' + extras.length + ' 个',
+            message: '封装存档 ' + rows.length + ' 条，模组 ' + modCount + ' 个',
         });
 
         return {
             bytes: result.bytes,
             recordCount: rows.length,
-            modCount: extras.length,
+            modCount,
             totalCount,
             skippedCurrent: Boolean(meta.skipped),
             filename: BRAND.files.archiveZip,
@@ -581,6 +587,7 @@ function createBackupService(deps) {
         /** @type {Array<{ header: any, body: any }>} */
         const rows = [];
         const existing = new Map((await store.list()).map((/** @type {any} */ h) => [h.backupId, h]));
+        const ids=new Map(),sourceIds=[];
         let duplicateCount = 0;
         let conflictCount = 0;
 
@@ -589,6 +596,7 @@ function createBackupService(deps) {
             const header = { ...item.header };
             const prior = header.backupId ? existing.get(header.backupId) : undefined;
             if (prior && prior.sha256 === header.sha256) {
+                ids.set(header.backupId,header.backupId);
                 duplicateCount++;
                 log('import-saves', 'duplicate', {
                     target: header.backupId,
@@ -606,6 +614,7 @@ function createBackupService(deps) {
                 });
             }
             try {
+                sourceIds.push(item.header.backupId);
                 rows.push({ header, body: await item.read() });
             } catch (e) {
                 const err = /** @type {any} */ (e);
@@ -616,6 +625,12 @@ function createBackupService(deps) {
 
         const headers = await store.commit(rows, signal);
 
+        let timelineCount=0;
+        if(items.length===totalItemsCount && meta?.chainFiles?.length && timeline()){
+            headers.forEach((h,i)=>{if(sourceIds[i])ids.set(sourceIds[i],h.backupId)});
+            const current=headers.find(h=>h.title.startsWith('当前局 · '));
+            timelineCount=await timeline().importFiles(meta.chainFiles,ids,current?.backupId);
+        }
         let inheritedSettings = false;
         let needsAskFirstExport = false;
         if (items.length === totalItemsCount && inheritSettings && meta?.full) {
@@ -641,6 +656,7 @@ function createBackupService(deps) {
         });
 
         return {
+            timelineCount,
             importedCount: rows.length,
             duplicateCount,
             conflictCount,

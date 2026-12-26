@@ -6,7 +6,7 @@
  * @param {any} store
  * @param {(stage: string, code: string, detail?: Record<string, any>) => void} log
  */
-function createProtection(game, store, log) {
+function createProtection(game, store, log, timeline=()=>null) {
     const implicitLibrary = typeof AB2_CONSTANTS !== 'undefined'
         ? AB2_CONSTANTS.LIBRARIES.IMPLICIT
         : 'implicit';
@@ -42,6 +42,7 @@ function createProtection(game, store, log) {
                 throw Error('选择已过期');
             }
             if (!game.start()) {
+                const point=timeline()?.point();
                 const snapshot = game.capture();
                 const [protection] = await store.commit(
                     [
@@ -56,6 +57,7 @@ function createProtection(game, store, log) {
                     ],
                     signal,
                 );
+                await timeline()?.bind(protection,point);
                 log('protection', 'saved', {
                     target,
                     count: 1,
@@ -102,6 +104,7 @@ function createProtection(game, store, log) {
                 message: body.text ? 'Save.deserialize' : 'deltaDecode → ekuNnuf → onLoad',
             });
             game.restore(body);
+            await timeline()?.resume(h);
             log('native-load', 'done', {
                 target,
                 count: 1,

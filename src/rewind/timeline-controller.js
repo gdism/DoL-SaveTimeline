@@ -152,12 +152,52 @@ function timelineController(host, store=timelineStore(host)) {
         } catch(err){ log('boundary','failed',{message:err.message}); }
         finally { busy=false; boundary(); }
     },true);
+    const transfer=timelineTransfer(host,store,owner,log);
+    const point=()=>session&&{...session};
+    async function bind(header,s=point()) {
+        if(header.protection)last=header;
+        if(!s||!backup)return;
+        try {
+            await pipe.flush();
+            await transfer.attach(s,header);
+        } catch(e){log('attachment','skipped',{message:e.message})}
+    }
+    async function resume(header) {
+        const current=S.current;
+        try {
+            const source=await transfer.linked(header.backupId);
+            if(!source||current!==S.current||!allowed())return;
+            const first=source.activeSeq-S.activeIndex;
+            if(first<1)return;
+            const row=await store.get('steps',[source.sessionId,source.activeSeq]);
+            if(row.title!==S.current.title||current!==S.current)return;
+            session=source;
+            register(first);
+            warm();
+        } catch(e){log('attachment','detached',{message:e.message})}
+    }
+    async function exportFiles(extras,headers,includeSessions,signal) {
+        const active=point(), gen=generation, start=extras.length;
+        try {
+            await pipe.flush();
+            const info=await transfer.exportFiles(extras,active,headers,includeSessions,signal);
+            if(gen!==generation)throw Error('打包时进度已变化');
+            return info;
+        } catch(e){
+            extras.splice(start);
+            signal?.throwIfAborted();
+            log('export','chain-skipped',{message:e.message});
+            return {count:0,skipped:true};
+        }
+    }
     async function protect() {
         if(game.start())return;
         const body=game.capture();
         const header={title:'恢复前 · '+S.passage,library:'implicit',protection:true};
         if(backup) {
+            const here=point();
             [last]=await backup.store.commit([{header,body}]);
+            await bind(last,here);
         } else {
             const backupId=host.crypto.randomUUID();
             await store.run(['attachments'],'readwrite',table=>table('attachments').add({backupId,body}));
@@ -183,8 +223,13 @@ function timelineController(host, store=timelineStore(host)) {
     }
     async function jump(id,n) {
         return guarded(async check=>{
-            const target=await store.get('sessions',id);
+            let target=await store.get('sessions',id);
             if (!target||!Number.isInteger(n)||n<1||n>target.headSeq)throw Error('目标步不可用');
+            if(target.leaseOwnerId!==owner) {
+                // Retain the read-only source when another tab may still be using it.
+                target=await transfer.insert(await transfer.unpack(await transfer.pack(target)));
+                id=target.sessionId;
+            }
             const limits=budget(), items=[];
             const row=await store.get('steps',[id,n]);
             const first=Math.max(1,n-Math.min(Config.history.maxStates,row.depth)+1);
@@ -213,6 +258,7 @@ function timelineController(host, store=timelineStore(host)) {
             if(!record?.body)throw Error('找不到保护档');
             check(); await protect(); check();
             game.restore(record.body);
+            if(backup)await resume(target);
         });
     }
     function safeCapture() {
@@ -220,6 +266,6 @@ function timelineController(host, store=timelineStore(host)) {
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
     safeCapture();
-    return {jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }

@@ -185,7 +185,7 @@ function createArchive(host, budget) {
         }
 
         for (const item of extras) {
-            await add(item.path, item.bytes, { kind: modKind, name: item.name });
+            await add(item.path, item.bytes, { kind: item.kind||modKind, name: item.name,backupId:item.backupId,live:item.live });
         }
 
         files.push({
@@ -248,9 +248,17 @@ function createArchive(host, budget) {
             throw Error('备份包不完整');
         }
 
+        const chainFiles=[];
+        if(json.meta)Object.defineProperty(json.meta,'chainFiles',{value:chainFiles});
         files.delete('manifest.json');
         for (const e of json.entries) {
             const f = files.get(e.path);
+            if (e.kind===(protocol?.timelineKind||'ab2-timeline-v1')) {
+                files.delete(e.path);
+                if(!f||f.sha256!==e.sha256) problems.push({path:e.path,code:'TIMELINE_HASH'});
+                else chainFiles.push({bytes:f.bytes,backupId:e.backupId,live:e.live===true});
+                continue;
+            }
             if (!f || f.sha256 !== e.sha256) {
                 throw Error('条目缺失或校验失败');
             }

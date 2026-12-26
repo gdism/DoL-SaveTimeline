@@ -36,7 +36,7 @@ const AB2_CATEGORY_LIST = freezeDeep([
     { id: AB2_CATEGORIES.NATIVE_SLOTS, index: 2, label: '原生槽位' },
     { id: AB2_CATEGORIES.IMPLICIT_LIBRARY, index: 3, label: '自动备份库' },
     { id: AB2_CATEGORIES.MODS, index: 4, label: '模组清单与本体' },
-    { id: AB2_CATEGORIES.TIMELINE, index: 5, label: '回溯库（空）' },
+    { id: AB2_CATEGORIES.TIMELINE, index: 5, label: '回溯库' },
     { id: AB2_CATEGORIES.SETTINGS, index: 6, label: '模组设置' },
     { id: AB2_CATEGORIES.LOGS, index: 7, label: '操作日志' },
     { id: AB2_CATEGORIES.LOADED_LIBRARY, index: 8, label: '已载入存档' },
@@ -52,8 +52,8 @@ const AB2_CONSTANTS = freezeDeep({
         name: 'DoL-SaveTimeline',
         cnName: '存档与时间线',
         displayTitle: 'DoL-SaveTimeline（存档与时间线）',
-        timelineStatus: '回溯模块待 1.0.0 启用',
-        timelineNotice: '回溯模块待 1.0.0 启用。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。',
+        timelineStatus: '未加载回溯模块，请使用组合包或回溯独立包',
+        timelineNotice: '未加载回溯模块，请使用组合包或回溯独立包。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。',
         files: {
             archiveZip: 'AutoBackup.zip',
             selectedZip: 'AutoBackup-selected.zip',
@@ -96,6 +96,7 @@ const AB2_CONSTANTS = freezeDeep({
         },
         protocol: {
             archiveFormat: 1,
+            timelineKind: 'ab2-timeline-v1',
             recordFormat: 1,
             idbCopyKind: 'ab2-idb-copy-v1',
             saveKind: 'save',
@@ -167,7 +168,7 @@ const AB2_CONSTANTS = freezeDeep({
 
     AUDIT: {
         module: 'backup',
-        writeScope: 'backup|0.5.2',
+        writeScope: 'backup|M2',
         legacyScopes: ['backup|M1'],
         scopePrefix: 'backup|',
     },

@@ -1,6 +1,6 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs');
 const controller=new Function(['shared/constants','shared/bytes','shared/graph-codec','backup/current','rewind/timeline-store',
-    'rewind/moment-pipeline','rewind/timeline-controller'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
+    'rewind/moment-pipeline','rewind/timeline-transfer','rewind/timeline-controller'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
     ';return timelineController')();
 function fixture(){
     const rows=new Map(), events={}, config={history:{maxStates:5},saves:{}};
@@ -81,4 +81,20 @@ test('enginego synchronously refills without invoking the renderer or load hooks
     assert.equal(S.activeIndex+S.expired.length+1,turns);
     assert.equal(api.status().session.activeSeq,13);
     api.cancel();
+});
+test('passive chain envelopes round-trip and reject corrupt payloads before insertion',async()=>{
+    const {api,rows,step,host,store}=fixture();
+    for(let n=1;n<=9;n++)step(n);
+    await api.flush();
+    const create=new Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-transfer']
+        .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return timelineTransfer')();
+    const t=create(host,store,'test',()=>{});
+    const packed=await t.pack(api.status().session);
+    const chain=await t.unpack(packed,true);
+    assert.equal(chain.session.external,true);
+    assert.notEqual(chain.session.sessionId,api.status().session.sessionId);
+    assert.equal(chain.rows[8].kind,'anchor');
+    assert.deepEqual(chain.rows[4].gzBytes,rows.get(5).gzBytes);
+    packed[0]^=1;await assert.rejects(t.unpack(packed));
+    rows.get(4).gzBytes[0]^=1;await assert.rejects(t.pack(api.status().session),/#4/);
 });
