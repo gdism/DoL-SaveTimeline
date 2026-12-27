@@ -1,3 +1,13 @@
+// Scroll coordinates include blank margins. Even a one-row chain can be panned vertically.
+function cameraPlane(geometry,z,w,h){
+    const x=geometry.width*z,y=geometry.height*z;
+    const width=w+Math.max(w,x),height=h+Math.max(h,y);
+    return {width,height,ox:(width-x)/2,oy:(height-y)/2};
+}
+function cameraProjection(plane,w,h,vw,vh,left,top){
+    const {x,y,scale}=birdTransform(w,h,plane.width,plane.height);
+    return {x,y,scale,box:[x+left*scale,y+top*scale,vw*scale,vh*scale]};
+}
 function localPoint(el,x,y){
     const rect=el.getBoundingClientRect();
     return [(x-rect.left)*el.clientWidth/rect.width,(y-rect.top)*el.clientHeight/rect.height];
@@ -7,15 +17,23 @@ function stepIdentity(r){
 }
 function timelinePreferences(saved){
     const p={...timelineDefaults,...saved};
+    for(const [k,v] of Object.entries(timelineDefaults))if(typeof v==='boolean'&&typeof p[k]!=='boolean')p[k]=v;
+    for(const [k,min,max] of [['birdWidth',140,650],['birdHeight',70,400],['opacity',0,90],['previewRows',1,8],['previewLimit',1,240]])
+        if(!Number.isInteger(p[k])||p[k]<min||p[k]>max)p[k]=timelineDefaults[k];
     if(!saved?.fold&&/^[1-4]$/.test(saved?.turn)){
         p.fold='s';p.count=Number(saved.turn)+1;
     }
     if(!saved?.navigation&&saved?.map===false)p.navigation='slider';
-    for(const [k,allowed] of Object.entries({fold:['line','s','w'],inner:['line','s','w'],navigation:['both','map','slider'],
+    for(const [k,allowed] of Object.entries({fold:['line','s','w','point'],inner:['line','s','w','point'],textMode:['smart','fixed','always'],navigation:['both','map','slider'],
         merge:['place','title','period','day','none'],axis:['auto','x','y']}))
         if(!allowed.includes(p[k]))p[k]=timelineDefaults[k];
     for(const k of ['count','innerCount'])p[k]=foldCount(+p[k]||timelineDefaults[k]);
     for(const k of ['autoTurn','autoMerge','overview'])p[k]=p[k]===true;
+    for(const k of ['showName','showSize'])if(typeof p[k]!=='boolean')p[k]=Array.isArray(p.big)&&p.big.includes(1);
+    if(!['near','all','open'].includes(saved?.scope))p.scope=p.overview?'all':'near';
+    for(const k of ['low','high','radius'])if(!Number.isInteger(p[k])||p[k]<(k==='radius'?0:35)||p[k]>(k==='radius'?100000:240))p[k]=timelineDefaults[k];
+    for(const k of ['pixels','levels'])if(!Array.isArray(p[k])||p[k].length!==3||!p[k].every((x,i,a)=>Number.isFinite(x)&&x>=(k==='pixels'?1:35)&&x<=(k==='pixels'?40:240)&&(!i||x>=a[i-1])))p[k]=timelineDefaults[k];
+    if(p.low>p.high){p.low=75;p.high=118}
     return p;
 }
 function colorBands(colors){
@@ -44,8 +62,16 @@ function birdColors(ctx,nodes,k,vertical,active,filtered){
         for(const color of colors){
             ctx.fillStyle=color;
             const start=Math.round(i*size),length=Math.round(++i*size)-start;
-            if(across)ctx.fillRect((x+start)/k,y/k,length/k,h/k);
-            else ctx.fillRect(x/k,(y+start)/k,w/k,length/k);
+            const a=(x+(across?start:0))/k,b=(y+(across?0:start))/k;
+            const u=(across?length:w)/k,v=(across?h:length)/k;
+            const m=ctx.getTransform?.();
+            if(!m)ctx.fillRect(a,b,u,v);
+            else{
+                const left=Math.round(m.e+m.a*a),top=Math.round(m.f+m.d*b);
+                ctx.save();ctx.resetTransform();
+                ctx.fillRect(left,top,Math.max(1,Math.round(m.e+m.a*(a+u))-left),Math.max(1,Math.round(m.f+m.d*(b+v))-top));
+                ctx.restore();
+            }
         }
     }
 }
@@ -61,6 +87,12 @@ function chainEdge(a,b,vertical){
         p[k]+=(vertical?a.h:a.w)/2;q[k]-=(vertical?b.h:b.w)/2;
         const m=(p[k]+q[k])/2;
         return [p,vertical?[p[0],m]:[m,p[1]],vertical?[q[0],m]:[m,q[1]],q];
+    }
+    if(dx&&dy&&a.diagonal&&b.diagonal){
+        // Connect the centres of facing sides across the clear space between rows.
+        const j=vertical?0:1,sign=Math.sign(q[j]-p[j]);
+        p[j]+=sign*a.si/2;q[j]-=sign*b.si/2;
+        return [p,q];
     }
     const cut=g=>.5/Math.max(Math.abs(dx)/g.w,Math.abs(dy)/g.h);
     return [[p[0]+dx*cut(a),p[1]+dy*cut(a)],[q[0]-dx*cut(b),q[1]-dy*cut(b)]];
@@ -105,7 +137,8 @@ function foldCount(n){
     return Math.min(100,Math.max(1,Math.trunc(Number(n))||4));
 }
 function timelineScale(pref,zoom,cross,pitch){
-    const n=pref.autoTurn?Math.max(1,Math.floor(cross/zoom/pitch)):foldCount(pref.count);
+    const shared=pref.fold==='w'||pref.fold==='point';
+    const n=pref.autoTurn?Math.max(1,Math.floor(cross/zoom/pitch)-(shared?1:0)):foldCount(pref.count);
     return {n:pref.fold==='line'?1:n,lod:pref.autoMerge?zoom:pref.overview?.5:1};
 }
 // Main and side are card centres. Keep the same pitch for all cells in a folded lane.
@@ -118,17 +151,23 @@ function foldedChain(groups,mode,count,vertical,width,height){
     let cursor=0;
     return groups.map((g,i)=>{
         const big=g.items.length>1,ma=big?A:a,si=big?B:b;
-        const run=mode==='w'&&n>1?n-1:n;
-        const pos=Math.floor(i/run)%2?n-1-i%run:i%run;
-        const side=(pos-(n-1)/2)*(B+38);
-        const main=n===1?cursor+ma/2:(mode==='w'?i:Math.floor(i/n))*(A+46)+A/2;
+        const diagonal=mode==='w'||mode==='point';
+        const run=diagonal?Math.min(n,Math.max(1,groups.length-1)):n;
+        const leg=Math.floor(i/run),step=i%run;
+        const levels=groups.length===1?0:diagonal?run:n-1;
+        const pos=leg%2?levels-step:step;
+        const side=(pos-levels/2)*(B+38);
+        // W advances half a pitch per step. Pointed S reserves a half-pitch apex
+        // between consecutive straight columns, sharing endpoints between legs.
+        const column=mode==='w'||(diagonal&&run===1)?i/2:mode==='point'?leg-(i>0&&step===0 ? 0.5 : 0):leg;
+        const main=!diagonal&&n===1?cursor+ma/2:column*(A+46)+A/2;
         cursor+=ma+46;
-        return {...g,main,side,ma,si};
+        return {...g,main,side,ma,si,diagonal};
     });
 }
-const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积'];
-const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积'];
-const timelineDefaults={small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false};
+const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积','正文首句'];
+const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积','首尾正文'];
+const timelineDefaults={small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',pixels:[7,9,12],levels:[40,48,80],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
 function realStamp(r,full=false){
     if(r.inherited)return '接管自原存档';
     if(!r.capturedAt)return '';
@@ -161,6 +200,52 @@ function timelineGroups(rows,active,zoom,mode,expanded=new Set()){
     }
     return groups.flatMap(g=>g.items.length>1&&expanded.has(g.first.seq)?
         g.items.map(r=>({first:r,end:r,items:[r],parent:g.first.seq})):g);
+}
+function textTier(p,z,ink){
+    if(p.textMode==='always')return 3;
+    const smart=p.textMode==='smart'&&ink>0;
+    const size=smart?z*ink:z*100;
+    return (smart?p.pixels:p.levels).filter(limit=>size>=limit).length;
+}
+function viewGroups(rows,active,p,z,manual){
+    const pct=Math.round(z*10000)/100;
+    const scope=p.autoMerge?(pct<p.low?'all':pct>p.high?'open':'near'):p.scope;
+    const groups=[],open=new Set();
+    for(const base of timelineGroups(rows,active,0,p.merge)){
+        let part,last;
+        for(const r of base.items){
+            const mark=manual.get(r.seq);
+            const override=mark===true&&p.keepOpen||mark===false&&p.keepClosed?mark:null;
+            const state=override===null?scope==='near'&&Math.abs(r.seq-active)<=p.radius?'single':scope==='open'?'auto':'group':String(override);
+            if(state!==last||state==='single'){
+                part={label:base.label,first:r,items:[],open:state==='true'||state==='auto'};
+                groups.push(part);last=state;
+            }
+            part.items.push(r);part.end=r;
+        }
+    }
+    for(const g of groups)if(g.open)open.add(g.first.seq+'-'+g.end.seq);
+    return {groups,open,scope};
+}
+const detailLabels=['步号','中文场景','地点','日期','游戏时刻','累计天数','现实日期时间','战斗','原始场景 ID','金钱','环境天气','六维状态','衣物异常','备注','角色与存档','覆盖未来提示','记录类型','压缩体积','首句','所属会话','组范围','星标','保护 / 快照','与当前步距离','所属锚点','距锚点','锚点体积','金钱变化','接管旧档','预览来源','星期','校验状态','姓名','存档标识','疼痛','兴奋','疲劳','压力','创伤','自控','状态','室内外','天气'];
+function stepDetails(r,active,g,rows,p){
+    const a=timelineLines(r,active,true),prev=rows[r.seq-2],anchor=r.anchorSeq||(r.kind==='anchor'?r.seq:null);
+    a[0]='#'+r.seq;a[3]=r.gameDate?.split(' ')[0];
+    const money=Number.isFinite(r.money)&&Number.isFinite(prev?.money)?'Δ £'+((r.money-prev.money)/100).toFixed(2):'';
+    const id=r.characterInfo?.split('#')||[];
+    return [...a,p.previewEnabled?(r.preview||'暂无可用预览'):'',r.sessionId,g?.items.length>1?'组 #'+g.first.seq+'～'+g.end.seq:g?.parent,
+        r.star?'⭐':'',r.badgeKind,r.seq===active?'◉ 当前步':(r.seq>active?'未来 +':'过去 ')+(r.seq-active),
+        anchor?'⚓ #'+anchor:'',anchor?'距锚点 '+(r.seq-anchor)+' 步':'',anchor&&rows[anchor-1]?.payloadBytes?'锚点 '+rows[anchor-1].payloadBytes+' B':'',
+        money,r.inherited?'接管旧档':'',r.previewSource,r.gameDate?.split(' ')[1],'校验请见检查报告',id[0],id[1],
+        ...Array.from('痛兴疲压创控',x=>r.stats?.split(' ').find(v=>v.startsWith(x))),r.clothesAlert?'衣物异常':'',
+        r.envWeather?.split(' ')[0],r.envWeather?.split(' ').slice(1).join(' ')];
+}
+function groupMarks(items,active,p,hits){
+    return [['◉',p.showCurrent,x=>x.seq===active],['🛡️',p.showShield,x=>x.badgeKind==='protection'],
+        ['📌',p.showSnapshot,x=>x.badgeKind==='snapshot'],['⭐',p.showStar,x=>x.star],['⚔️',p.showCombat,x=>x.combat],
+        ['⚠️',p.showAlert,x=>x.clothesAlert],['命中',p.showHit,x=>hits.has(x.seq)]].map(([k,on,f])=>{
+        const n=on&&items.filter(f).length;return n?k+'×'+n:'';
+    }).filter(Boolean).join(' ');
 }
 function groupLines(g,active){
     const {first:a,end:b,items}=g;
@@ -209,17 +294,18 @@ function installTimelineUI(host,t) {
         return el;
     }
     const merge=select(bar,modes);merge.id='ab2-merge';
-    const fold=select(bar,{line:'不折叠',s:'S 型直角',w:'W 型斜线'});
+    const fold=select(bar,{line:'不折叠',s:'S 型直角',w:'紧凑 W 型',point:'尖角 S 型'});
     fold.id='ab2-fold';
     function number(parent,id){
         const input=make(make(parent,'label','每折 '),'input',undefined,id);
         input.type='number';input.min=1;input.max=100;input.style.width='4.5em';
-        input.title='每折格数（W 型共用转角，1 格为直线）';return input;
+        input.title='直角 S 按每列格数计。紧凑 W 与尖角 S 按两拐点之间的步数计，1 格时都是交错双排。';return input;
     }
     const turns=number(bar,'fold-count');
     let pref={...timelineDefaults},zoom=1,vertical=false,nodes=[],extent=1,span=1;
-    let geometry,edges=[],vw=0,vh=0,ox=0,oy=0,projection,backdrop;
-    let rows=[],active=0,selected=0,prepared,request=0,hits=[],filters=new Map(),expanded=new Set();
+    let geometry,plane,edges=[],vw=0,vh=0,ox=0,oy=0,projection,backdrop;
+    let rows=[],active=0,selected=0,prepared,request=0,hits=[],hitSteps=new Set(),filters=new Map(),expanded=new Map(),identity='';
+    function override(g,value){for(const r of g.items)expanded.set(r.seq,value);layout();focus(g.first.seq)}
     const area=make(root,'div'),view=make(area,'div',undefined,'timeline-scroll');
     const world=make(view,'div'),links=make(world,'canvas'),boxes=make(world,'div'),lane=make(world,'div');
     world.style.cssText='position:relative;overflow:hidden';
@@ -230,11 +316,17 @@ function installTimelineUI(host,t) {
     const slider=make(area,'input',undefined,'timeline-slider');
     slider.type='range';slider.min=0;slider.setAttribute('aria-label','平移时间轴');
     slider.oninput=()=>pan(+slider.value);
-    const query=make(root,'input');
+    const info=make(root,'details',undefined,'step-info');
+    make(info,'summary','选中步骤详情');
+    const detail=make(info,'p'),reveal=button(info,'展开所在组','show-group',()=>{
+        const g=nodes[indexOf(selected)],n=selected;if(g?.items.length>1){override(g,true);focus(n)}
+    });
+    const choices=make(root,'details',undefined,'filters');
+    make(choices,'summary','搜索与筛选');
+    const query=make(choices,'input',undefined,'query');
     query.placeholder='场景、地点、第450天、#20 或备注';
-    const choices=make(root,'details'),summary=make(choices,'summary','地点、时间和特殊状态'),tags=make(choices,'div');
-    const chips=make(root,'div'),count=make(root,'span'),detail=make(root,'p');
-    const note=make(root,'input');note.maxLength=120;note.setAttribute('aria-label','书签备注');
+    const actions=make(choices,'span'),tags=make(choices,'div'),chips=make(choices,'div'),count=make(choices,'span');
+    const note=make(make(info,'label','本步备注 '),'input');note.placeholder='请输入此步备注…';note.maxLength=120;note.setAttribute('aria-label','书签备注');
     make(doc.head,'style',`
     #ab2-rewind-ui{min-width:0;overflow-wrap:anywhere}
     #ab2-timeline-scroll{position:relative;flex:1;min-width:0;min-height:0;overflow:auto;background:#10151d;touch-action:none;overscroll-behavior:contain;scrollbar-width:none}
@@ -266,29 +358,31 @@ function installTimelineUI(host,t) {
     @media(prefers-reduced-motion:no-preference){.ab2-subchain{animation:ab2-open .21s ease-out}@keyframes ab2-open{from{opacity:0;clip-path:inset(0 45%)}to{opacity:1;clip-path:inset(0)}}}
     #ab2-preheat-params label{display:flex;justify-content:space-between;gap:10px;margin:5px}
     #ab2-preheat-params input{width:10em}
-    #ab2-timeline-options label{display:inline-flex;align-items:center;gap:5px;padding:5px}
+    #ab2-rewind-settings summary{cursor:pointer;color:#93ddeb;padding:7px} #ab2-rewind-settings details{margin:5px 0;padding:5px;border:1px solid #44505d} #ab2-rewind-settings label{display:inline-flex;align-items:center;gap:5px;padding:5px}
     `);
     bar.className='ab2-tools';
     const offset=()=>vertical?view.scrollTop||0:view.scrollLeft||0;
     const indexOf=n=>nodes.findIndex(g=>g.first.seq<=n&&n<=g.end.seq);
     const sx=()=>view.scrollLeft||0,sy=()=>view.scrollTop||0;
     function move(x,y){
-        view.scrollLeft=Math.max(0,Math.min(x,geometry.width*zoom-vw));
-        view.scrollTop=Math.max(0,Math.min(y,geometry.height*zoom-vh));
+        view.scrollLeft=Math.max(0,Math.min(x,plane.width-vw));
+        view.scrollTop=Math.max(0,Math.min(y,plane.height-vh));
     }
     function pan(n){move(vertical?sx():n,vertical?n:sy())}
     function layout(){
         vertical=pref.axis==='y'||pref.axis==='auto'&&((host.innerWidth||1000)<640||host.innerHeight>host.innerWidth||area.clientWidth<580);
         const height=Math.max(300,Math.min(600,(host.innerHeight||800)*.56));
         area.style.cssText='position:relative;display:flex;margin:10px 0;gap:6px;flex-direction:'+(vertical?'row':'column')+';height:'+height+'px';
+        mini.style.width='min('+pref.birdWidth+'px,65%)';map.style.height=Math.min(height-70,pref.birdHeight)+'px';
+        if(pref.rememberMini&&Array.isArray(pref.position)&&pref.position.every(Number.isFinite))placeMini(...pref.position);
         mini.hidden=pref.navigation==='slider';slider.hidden=pref.navigation==='map';
         slider.style.cssText=vertical?'width:18px;height:100%;writing-mode:vertical-lr':'height:18px;width:100%';
         vw=view.clientWidth||800;vh=view.clientHeight||height;
         span=vertical?vh:vw;
-        const width=218,h=30+19*Math.max(1,pref.small.length,pref.big.length+1);
+        const width=218,h=30+19*Math.max(1,pref.small.length+(!pref.small.includes(1)&&pref.anchorIcon?1:0),pref.big.length+1+(pref.anchorStrip?1:0))+19*(pref.previewEnabled&&(pref.small.includes(19)||pref.big.includes(9))?pref.previewRows-1:0);
         const {lod,n}=timelineScale(pref,zoom,vertical?vw:vh,(vertical?width*1.35:h*1.22)+38);
-        const groups=timelineGroups(rows,active,lod,merge.value);
-        geometry=chainGeometry(groups,pref,n,vertical,width,h,expanded);
+        const {groups,open}=viewGroups(rows,active,pref,zoom,expanded);
+        geometry=chainGeometry(groups,pref,n,vertical,width,h,open);
         nodes=geometry.nodes;
         edges=[];
         nodes.forEach((g,i)=>{
@@ -296,17 +390,18 @@ function installTimelineUI(host,t) {
             g.colors=[...filters.values()].filter(f=>g.items.some(f.test)).map(f=>f.color);
             if(i)edges.push(chainEdge(nodes[i-1],g,vertical));
         });
-        extent=(vertical?geometry.height:geometry.width)*zoom;
-        ox=Math.max(0,(vw-geometry.width*zoom)/2);oy=Math.max(0,(vh-geometry.height*zoom)/2);
-        world.style.width=Math.max(vw,geometry.width*zoom)+'px';
-        world.style.height=Math.max(vh,geometry.height*zoom)+'px';
+        plane=cameraPlane(geometry,zoom,vw,vh);
+        ({ox,oy}=plane);
+        extent=vertical?plane.height:plane.width;
+        world.style.width=plane.width+'px';
+        world.style.height=plane.height+'px';
         lane.dataset.axis=vertical?'y':'x';lane.dataset.count=nodes.length;
         slider.max=Math.max(0,extent-span);slider.disabled=extent<=span;
         boxes.replaceChildren();collapse.hidden=!geometry.frames.length;
         for(const f of geometry.frames){
-            const box=make(boxes,'div');box.className='ab2-subchain';box.style.cssText=position(f);
+            const box=make(boxes,'div');box.className='ab2-subchain';box.style.cssText=position(f);if(!pref.animate)box.style.animation='none';if(!pref.frame)box.style.borderColor='transparent';
             button(box,'收起 ▴ '+f.group.items.length+' 步','collapse-'+f.group.first.seq,()=>{
-                expanded.delete(f.key);layout();focus(f.group.first.seq);
+                override(f.group,false);
             }).title=f.group.label;
         }
         backdrop=null;
@@ -342,22 +437,28 @@ function installTimelineUI(host,t) {
         slider.value=offset();
         if(mini.hidden||map.hidden||!map.getContext||!map.clientWidth)return;
         const w=map.clientWidth,h=map.clientHeight,c=canvasContext(map,w,h);
-        projection=birdTransform(w,h,geometry.width,geometry.height);
-        const {x,y,scale:k}=projection;
+        projection=cameraProjection(plane,w,h,vw,vh,sx(),sy());
+        const {x,y,scale,box}=projection,k=zoom*scale;
         if(!backdrop||backdrop.width!==map.width||backdrop.height!==map.height){
             backdrop=doc.createElement('canvas');
-            const ctx=canvasContext(backdrop,w,h);ctx.translate(x,y);ctx.scale(k,k);
+            const ctx=canvasContext(backdrop,w,h);ctx.translate(x+ox*scale,y+oy*scale);ctx.scale(k,k);
             drawEdges(ctx,k,true);
             ctx.strokeStyle='#63cbbb';ctx.lineWidth=1/k;
             for(const f of geometry.frames)ctx.strokeRect(f.x,f.y,f.w,f.h);
             birdColors(ctx,nodes,k,vertical,active,filters.size);
+            if(pref.anchorMap){
+                ctx.font=8/k+'px sans-serif';ctx.fillStyle='white';
+                for(const g of nodes)if(g.items.some(r=>r.kind==='anchor')){
+                    if(g.w*k>=10)ctx.fillText('⚓',g.x,g.y+g.h/2);
+                    else ctx.fillRect(g.x,g.y-2/k,1/k,1/k);
+                }
+            }
         }
         c.drawImage(backdrop,0,0,w,h);
-        const a=x+sx()*k/zoom,b=y+sy()*k/zoom;
-        const width=Math.min(vw/zoom,geometry.width)*k,height=Math.min(vh/zoom,geometry.height)*k;
-        c.fillStyle='#ffffff30';c.strokeStyle='white';c.lineWidth=1.7;
+        const [a,b,width,height]=box;
+        c.fillStyle='rgba(255,255,255,'+pref.opacity/100+')';c.strokeStyle='white';c.lineWidth=1.7;
         c.beginPath();c.roundRect(a,b,width,height,Math.min(5,width/2,height/2));c.fill();c.stroke();
-        projection.box=[a,b,width,height];
+
     }
     let drag,grab;
     function placeMini(x,y){
@@ -370,7 +471,7 @@ function installTimelineUI(host,t) {
         handle.setPointerCapture(e.pointerId);const [x,y]=localPoint(area,e.clientX,e.clientY);grab=[x-mini.offsetLeft,y-mini.offsetTop];
     };
     handle.onpointermove=e=>{if(grab){const [x,y]=localPoint(area,e.clientX,e.clientY);placeMini(x-grab[0],y-grab[1])}};
-    handle.onpointerup=handle.onpointercancel=()=>grab=null;
+    handle.onpointerup=handle.onpointercancel=()=>{grab=null;if(pref.rememberMini)save({timelineView:{...pref,position:[mini.offsetLeft,mini.offsetTop]}})};
     const mapXY=e=>{
         return localPoint(map,e.clientX,e.clientY);
     };
@@ -384,10 +485,24 @@ function installTimelineUI(host,t) {
     map.onpointermove=e=>{
         if(!drag)return;
         const [u,v]=mapXY(e),{x,y,scale}=projection;
-        move((u-x-drag[0])*zoom/scale,(v-y-drag[1])*zoom/scale);
+        move((u-x-drag[0])/scale,(v-y-drag[1])/scale);
     };
     map.onpointerup=map.onpointercancel=()=>{drag=null;t.log('minimap','pan')};
+    let ink=0,calibration;
+    function measure(){
+        const c=doc.createElement('canvas').getContext?.('2d');
+        if(!c?.measureText)return;
+        const sample=lane.children[0]||view,style=host.getComputedStyle?.(sample);
+        c.font='14px '+(style?.fontFamily||'sans-serif');
+        const m=c.measureText('森林Ag'),scale=view.getBoundingClientRect().width/view.offsetWidth;
+        ink=(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent)*scale*(host.visualViewport?.scale||1)||0;
+    }
+    doc.fonts?.ready.then(()=>{measure();if(geometry)render()});
+    host.visualViewport?.addEventListener('resize',()=>{measure();if(geometry)render()});
     function render(){
+        if(!ink)measure();
+        const tier=textTier(pref,zoom,ink);
+        if(calibration)calibration.textContent=(ink?'实测字高 '+(ink*zoom).toFixed(1)+' CSS px ≈ '+Math.round(ink*zoom*(host.devicePixelRatio||1))+' 设备像素，智能切换 '+pref.pixels.map(n=>Math.round(n*100/ink)+'%').join(' / '):'无法测量，采用固定比例')+' · '+['图形','步号','摘要','完整'][tier];
         if(links.getContext){
             links.style.left=sx()+'px';links.style.top=sy()+'px';
             links.style.width=vw+'px';links.style.height=vh+'px';
@@ -403,7 +518,7 @@ function installTimelineUI(host,t) {
             const r=g.first,big=g.items.length>1,cur=r.seq<=active&&active<=g.end.seq;
             const b=button(lane,undefined,'moment-'+r.seq,()=>{
                 if(performance.now()<blockUntil){previousClick=null;return;}
-                if(big){expanded.add(r.seq+'-'+g.end.seq);layout();focus(cur?active:r.seq)}
+                if(big){override(g,true)}
                 else selectSmall(r);
             });
             b.className=[cur?'current':r.seq>active?'future':'',selected>=r.seq&&selected<=g.end.seq?'selected':'',big?'group':''].join(' ');
@@ -417,19 +532,33 @@ function installTimelineUI(host,t) {
             }
             else if(filters.size)b.style.opacity='.4';
             const lines=big?groupLines(g,active):timelineLines(r,active,true);
+            const anchors=g.items.filter(x=>x.kind==='anchor');
+            const label=x=>pref.previewEnabled&&x.preview?previewSlice(x.preview,pref.previewLimit):'';
+            lines.push(big?[label(r),label(g.end)].filter(Boolean).join(' → '):label(r));
+            if(big){
+                lines[0]=[pref.showName?g.label:'',pref.showSize?g.items.length+' 步':''].filter(Boolean).join(' · ');
+                lines[4]=groupMarks(g.items,active,pref,hitSteps);
+            }else if(!pref.anchorIcon)lines[0]=lines[0].replace(' ⚓','');
             b.title=lines.filter(Boolean).join(' · ')+(g.parent?' · 组内步骤':'');
             if(!big)lines[6]=realStamp(r);
-            const keys=zoom<.48?[1]:big?pref.big:pref.small;
+            b.setAttribute('aria-label',b.title||'展开分组');
+            const keys=(big?pref.big:pref.small).filter(k=>tier===3||tier===2&&(big?[1,2]:[1,2,3,5]).includes(k)||tier===1&&k===1);
             const visible=keys.map(k=>lines[k-1]).filter(Boolean);
-            if(big)visible.unshift(keys.includes(1)?'▸ 展开分组':'▸ 展开 · '+g.items.length+' 步');
-            if(!visible.length)visible.push(lines[0]);
+            if(big)visible.unshift((tier>1&&keys.length?'▸ 展开分组':'▸')+(pref.anchorCount&&anchors.length&&(tier||pref.farIcons)?'  ⚓ × '+anchors.length:''));
+            if(!big&&tier&&!keys.includes(1)&&anchors.length&&pref.anchorIcon)visible.unshift('⚓');
+            if(big&&pref.anchorStrip&&anchors.length){
+                const strip=make(b,'span');strip.style.cssText='position:absolute;left:6%;width:88%;bottom:2px;height:17px';
+                strip.title=anchors.map(a=>'#'+a.seq).join(' ');
+                const bins=new Set();for(const a of anchors){const x=Math.round(12*(a.seq-r.seq)/(g.end.seq-r.seq));if(!bins.has(x))make(strip,'small','⚓').style.cssText='position:absolute;left:'+x*8+'%;font-size:10px';bins.add(x)}
+            }
             for(const line of visible){
                 const text=String(line),max=Math.max(6,Math.floor((g.w-20)/14));
                 const long=text.length>max && /[一-龥]/.test(text);
-                const summary=long && (text===lines[big?5:1]||text===r.bookmarkNote||text===r.characterInfo||zoom<.48);
-                make(b,'span',summary?Array.from(text).slice(0,max-1).join('')+'…':text);
+                const summary=long && (text===lines[big?5:1]||text===r.bookmarkNote||text===r.characterInfo||tier<2);
+                const span=make(b,'span',summary&&text!==lines.at(-1)?Array.from(text).slice(0,max-1).join('')+'…':text);
+                if(text===lines.at(-1))span.style.cssText='display:-webkit-box;-webkit-box-orient:vertical;white-space:normal;-webkit-line-clamp:'+pref.previewRows;
             }
-            const flags=big?lines[4]:lines[0].slice(('#'+r.seq).length);
+            const flags=!big&&!tier&&pref.farIcons?lines[0].slice(('#'+r.seq).length):'';
             if(g.colors.length||flags&&!keys.includes(big?5:1)){
                 const badges=make(b,'strong',keys.includes(big?5:1)?'':flags);
                 badges.style.cssText='position:absolute;right:0;top:-11px;background:#111b';
@@ -442,9 +571,11 @@ function installTimelineUI(host,t) {
         prepared=null;apply.disabled=true;
         selected=Math.max(1,Math.min(rows.length,n));
         const r=rows[selected-1],g=nodes[indexOf(selected)];
-        detail.textContent=r?[...timelineLines(r,active,true),r.originalTitle].filter(Boolean).join(' · '):'暂无已落盘步骤';
+        reveal.hidden=!g||g.items.length<2;
+        const values=r?stepDetails(r,active,g,rows,pref):[];
+        detail.textContent=r?pref.details.map(i=>values[i-1]).filter(Boolean).join(' · '):'暂无已落盘步骤';
         note.value=r?.bookmarkNote||'';
-        if(g&&centre)move((g.x+g.w/2)*zoom-vw/2,(g.y+g.h/2)*zoom-vh/2);
+        if(g&&centre)move(ox+(g.x+g.w/2)*zoom-vw/2,oy+(g.y+g.h/2)*zoom-vh/2);
         if(g&&!mini.style.left&&!mini.hidden){
             const right=ox+(g.x+g.w)*zoom-sx(),bottom=oy+(g.y+g.h)*zoom-sy();
             const conflicts=right>vw-mini.offsetWidth-16&&bottom>vh-mini.offsetHeight-16;
@@ -471,11 +602,11 @@ function installTimelineUI(host,t) {
     button(bar,'+','zoom-in',()=>zoomTo(zoom*1.15));
     const nav=select(bar,{both:'小窗和滑条',map:'仅鸟瞰小窗',slider:'仅纯色滑条'});nav.id='ab2-map-mode';
     const opts=make(root,'div');opts.className='ab2-tools';root.insertBefore?.(opts,area);
-    const inner=select(make(opts,'label','组内 '),{line:'不折叠',s:'S 型',w:'W 型'});
+    const inner=select(make(opts,'label','组内 '),{line:'不折叠',s:'S 型',w:'紧凑 W 型',point:'尖角 S 型'});
     inner.id='ab2-inner-fold';
     const innerN=number(opts,'inner-count');
-    const nearby=select(opts,{near:'当前附近展开',all:'全部合并'});nearby.id='ab2-scope';
-    const collapse=button(opts,'收起已展开组','collapse-all',()=>{expanded.clear();layout();focus(selected)});
+    const nearby=select(opts,{near:'当前附近展开',all:'全部合并',open:'逐组展开'});nearby.id='ab2-scope';
+    const collapse=button(opts,'收起已展开组','collapse-all',()=>{for(const f of geometry.frames)for(const r of f.group.items)expanded.set(r.seq,false);layout();focus(selected)});
     const flags={};
     for(const [k,label] of [['autoTurn','自动调整每折格数'],['autoMerge','自动合并与展开']]){
         const el=flags[k]=make(make(opts,'label',label),'input',undefined,k);
@@ -485,7 +616,7 @@ function installTimelineUI(host,t) {
     turns.onchange=()=>change('count',foldCount(turns.value));
     inner.onchange=()=>change('inner',inner.value);
     innerN.onchange=()=>change('innerCount',foldCount(innerN.value));
-    nearby.onchange=()=>change('overview',nearby.value==='all');
+    nearby.onchange=()=>change('scope',nearby.value);
     nav.onchange=()=>{map.hidden=false;change('navigation',nav.value)};
     button(handle,'×','bird-close',()=>change('navigation','slider'));
     button(handle,'⌄','bird-toggle',()=>{map.hidden=!map.hidden;drawMap()});
@@ -515,14 +646,23 @@ function installTimelineUI(host,t) {
         if(points.size===2){
             const [a,b]=points.values();
             zoomTo(zoom*distance([a,b])/Math.max(1,distance(old)),...localPoint(view,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2));
-        }else move(sx()+prior.clientX-e.clientX,sy()+prior.clientY-e.clientY);
+        }else{
+            const [x,y]=localPoint(view,e.clientX,e.clientY);
+            const [a,b]=localPoint(view,prior.clientX,prior.clientY);
+            move(sx()+a-x,sy()+b-y);
+        }
     };
     view.onpointerup=view.onpointercancel=e=>{if(points.get(e.pointerId)?.drag)blockUntil=performance.now()+350;points.delete(e.pointerId)};
     view.onpointerleave=e=>{if(!view.hasPointerCapture?.(e.pointerId))points.delete(e.pointerId)};
     let resize;
     if(host.ResizeObserver)new host.ResizeObserver(()=>{
         host.cancelAnimationFrame(resize);
-        resize=host.requestAnimationFrame(()=>{if(area.clientWidth){layout();focus(selected)}});
+        resize=host.requestAnimationFrame(()=>{if(area.clientWidth){
+            const oldAxis=vertical,cx=(sx()+vw/2-ox)/zoom,cy=(sy()+vh/2-oy)/zoom;
+            layout();
+            if(vertical!==oldAxis||!nodes.length)focus(selected);
+            else{move(ox+cx*zoom-vw/2,oy+cy*zoom-vh/2);render()}
+        }});
     }).observe(area);
     async function refresh(id) {
         previousClick=null;
@@ -542,7 +682,8 @@ function installTimelineUI(host,t) {
         if(s)sessions.value=s.sessionId;
         active=s&&s.sessionId===live?.sessionId?live.activeSeq:s?.activeSeq||0;
         rows=data;external=!!s?.external;previousClick=null;
-        expanded.clear();buildTags();
+        const token=[s?.sessionId,s?.generation,s?.headSeq,rows.at(-1)?.sha256].join('/');
+        if(identity!==token)expanded.clear();identity=token;buildTags();
         focus(active);
         notice.textContent='当前 #'+active+' · 已校验 '+rows.length+' 步 · 待写 '+t.status().pending+(s?.external?' · 外部来源，仅恢复可信内容':'');
         t.warm();
@@ -566,7 +707,7 @@ function installTimelineUI(host,t) {
             chip.style.color=f.color;chip.style.border='2px solid '+f.color;
         }
         hits=rows.filter(r=>[...filters.values()].some(f=>f.test(r)));
-        count.textContent='共命中 '+hits.length+' 步 ';
+        hitSteps=new Set(hits.map(r=>r.seq));count.textContent='共命中 '+hits.length+' 步 ';
         layout();render();
     }
     function buildTags(){
@@ -586,36 +727,37 @@ function installTimelineUI(host,t) {
         }
         add('🛡️ 保护 / 快照',r=>!!r.badgeKind);
         add('⭐ 书签备注',r=>r.star||r.bookmarkNote);
+        add('⚓ 完整锚点',r=>r.kind==='anchor');
         add('⚔️ 战斗',r=>r.combat);
         add('⚠️ 衣物异常',r=>r.clothesAlert);
         updateHits();
     }
     const clean=text=>text.toLowerCase().replaceAll(' ','');
-    const search=button(root,'搜索','rewind-search',()=>{
+    const search=button(actions,'搜索','rewind-search',()=>{
         const q=clean(query.value.trim());
         if(!q)return;
         const test=r=>/^#?\d+$/.test(q)?r.seq===Number(q.replace('#','')):
-            clean([r.title,r.cnTitle,r.cnLocation,r.bookmarkNote,'第'+r.day+'天'].join('|')).includes(q);
+            clean([pref.searchID?r.title:'',r.cnTitle,r.cnLocation,pref.searchNotes?r.bookmarkNote:'',pref.searchPreview&&pref.previewEnabled?r.preview:"",'第'+r.day+'天'].join('|')).includes(q);
         if(!filters.has('搜索 '+q))filter('搜索 '+q,test);
         const hit=rows.find(test);
         if(!hit)throw Error('没有找到该步');
         focus(hit.seq);
     });
     query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)search.click()};
-    button(root,'◀ 上一处','hit-prev',()=>{if(hits.length)focus((hits.findLast(r=>r.seq<selected)||hits.at(-1)).seq)});
-    button(root,'下一处 ▶','hit-next',()=>{if(hits.length)focus((hits.find(r=>r.seq>selected)||hits[0]).seq)});
-    button(root,'清空筛选','filter-clear',()=>{filters.clear();query.value='';updateHits()});
+    button(actions,'◀ 上一处','hit-prev',()=>{if(hits.length)focus((hits.findLast(r=>r.seq<selected)||hits.at(-1)).seq)});
+    button(actions,'下一处 ▶','hit-next',()=>{if(hits.length)focus((hits.find(r=>r.seq>selected)||hits[0]).seq)});
+    button(actions,'清空筛选','filter-clear',()=>{filters.clear();query.value='';updateHits()});
     async function editBookmark(toggle){
-        const r=rows[selected-1];if(!r)return;
+        const r=rows[selected-1];if(!r||r.seq!==selected||r.sessionId&&sessions.value!==r.sessionId)throw Error('请重新选择步骤');
         const star=toggle?!r.star:!!note.value||!!r.star,bookmarkNote=note.value.slice(0,120);
-        await t.store.bookmark(sessions.value,r.seq,star,bookmarkNote);
+        await t.store.bookmark(sessions.value,r.seq,star,bookmarkNote,r);
         Object.assign(r,{star,bookmarkNote});updateHits();focus(selected);
     }
-    button(root,'⭐ 标星 / 取消','star',()=>editBookmark(true));
-    button(root,'保存备注','note',()=>editBookmark(false));
-    button(root,'◉ 当前步','rewind-home',()=>focus(active));
-    button(root,'前一步','rewind-previous-step',()=>focus(selected-1));
-    button(root,'后一步','rewind-next-step',()=>focus(selected+1));
+    button(info,'⭐ 标星 / 取消','star',()=>editBookmark(true));
+    button(info,'保存备注','note',()=>editBookmark(false));
+    button(info,'◉ 当前步','rewind-home',()=>focus(active));
+    button(info,'前一步','rewind-previous-step',()=>focus(selected-1));
+    button(info,'后一步','rewind-next-step',()=>focus(selected+1));
     let previousClick,busy=false,external=false;
     const dialog=make(root,'dialog',undefined,'rewind-confirm');
     dialog.style.cssText='background:#182330;color:#edf6ff;max-width:min(90vw,34em);border:1px solid #7397b8;border-radius:12px;padding:20px';
@@ -633,7 +775,7 @@ function installTimelineUI(host,t) {
         const twice=previousClick?.id===id&&previousClick.n===r.seq&&now-previousClick.time<420;
         previousClick=twice?null:{id,n:r.seq,time:now};
         focus(r.seq,false);
-        if(twice)prepare(true);
+        if(twice&&pref.doubleClick)prepare(true);
     }
     function prepare(modal){
         const r=rows[selected-1],status=t.status(),live=status.session;
@@ -666,8 +808,8 @@ function installTimelineUI(host,t) {
             notice.scrollIntoView?.({block:'nearest'});
         }finally{cancel();busy=ok.disabled=false}
     }
-    button(root,'准备恢复','rewind-prepare',()=>prepare(false));
-    const apply=button(root,'确认恢复到此步','rewind-apply',commitJump);
+    button(info,'准备恢复','rewind-prepare',()=>prepare(false));
+    const apply=button(info,'确认恢复到此步','rewind-apply',commitJump);
     apply.disabled=true;
     const advanced=make(root,'details',undefined,'rewind-advanced');
     make(advanced,'summary','⚙️ 高级选项');
@@ -690,45 +832,185 @@ function installTimelineUI(host,t) {
     depth.type='number';depth.min=2;depth.max=100;
     const key=AB2_CONSTANTS.STORAGE.localKeys.settings;
     const settings=()=>backup?backup.settings():passiveJSON(host.localStorage.getItem(key)||'{}');
-    const options=t.optionsBox=make(root,'details',undefined,'timeline-options');
-    make(options,'summary','时间轴布局与显示');
+    const settingsPanel=make(root,'details',undefined,'rewind-settings');
+    root.insertBefore?.(settingsPanel,notice.nextSibling||null);
+    make(settingsPanel,'summary','⚙ 回溯设置');
+    const controls=[],sections=[];
+    const defaults=timelinePreferences({});
+    function saveView(next){
+        try{save({timelineView:next});layout();focus(selected,false)}
+        catch(e){notice.textContent='保存失败 '+e.message;for(const fn of controls)fn()}
+    }
     function change(k,value){
         const next={...pref,[k]:value};
-        save({timelineView:next});
-        t.log('timeline-view','saved',{message:k});
-        layout();focus(selected);
+        if(k==='autoMerge'&&!value)next.scope=viewGroups(rows,active,pref,zoom,expanded).scope;
+        if(k==='scope'||k==='merge')expanded.clear();
+        if(k==='low'&&value>pref.high||k==='high'&&value<pref.low){
+            host.alert('合并阈值不能高于全部展开阈值');for(const fn of controls)fn();return;
+        }
+        saveView(next);
     }
-    const controls=[];
-    for(const [key,label,values] of [['axis','主轴',{auto:'自动',x:'横轴',y:'竖轴'}],
-        ['merge','默认合并',modes]]){
-        const el=select(make(options,'label',label),values);
-        el.onchange=()=>change(key,el.value);
-        controls.push(()=>el.value=pref[key]);
+    let part;
+    function section(title,help){
+        const parent=make(settingsPanel,'details',undefined,'pref-panel-'+(sections.length+1));
+        make(parent,'summary',title);
+        if(help)make(parent,'p',help);
+        const keys=new Set();part={parent,keys};sections.push(part);
+        if(sections.length<18)button(parent,'恢复本区默认','reset-'+sections.length,()=>{
+            if(!host.confirm('恢复 '+title+' 中的 '+[...keys].join('、')+'？'))return;
+            if(keys.has('timeline')){const timeline={...t.params};for(const k in timeline)if((k==='anchorInterval')===title.startsWith('14'))timeline[k]=AB2_CONSTANTS.BUDGETS.timeline[k];save({timeline})}
+            saveView({...pref,...Object.fromEntries([...keys].filter(k=>k!=='timeline').map(k=>[k,defaults[k]]))});
+        });
+        return parent;
     }
-    for(const [key,labels] of [['small',timelineFields],['big',groupFields]]){
-        make(options,'p',key==='small'?'小格子':key==='big'?'大格子':'导航');
-        labels.forEach((label,i)=>{
-            const el=make(make(options,'label',label),'input',undefined,'view-'+key+'-'+(i+1));
-            el.type='checkbox';
-            controls.push(()=>el.checked=key==='map'?pref.map:pref[key].includes(i+1));
-            el.onchange=()=>change(key,key==='map'?el.checked:labels.map((_,n)=>n+1)
-                .filter(n=>n===i+1?el.checked:pref[key].includes(n)));
+    function field(k,label,options,index){
+        const parent=make(part.parent,'label',label+' ');
+        const range=Array.isArray(options);
+        const input=options&&!range?select(parent,options):make(parent,'input');
+        input.id='ab2-pref-'+k+(index==null?'':'-'+index);
+        part.keys.add(k);
+        if(range){input.type='number';[input.min,input.max]=options;input.style.width='6em'}
+        if(!options)input.type='checkbox';
+        const slide=range&&options[0]===35?make(parent,'input'):null;
+        if(slide){slide.type='range';slide.min=35;slide.max=240;slide.oninput=()=>input.value=slide.value;slide.onchange=()=>input.onchange()}
+        const update=()=>{
+            const value=index==null?pref[k]:pref[k][index];
+            if(options)input.value=value;else input.checked=value;
+            if(slide)slide.value=value;
+            if(k==='innerCount'||k==='count')input.disabled=k==='count'?pref.fold==='line'||pref.autoTurn:pref.inner==='line';
+        };
+        controls.push(update);
+        input.onchange=()=>{
+            let value=!options?input.checked:range?+input.value:input.value;
+            if(range&&(!Number.isInteger(value)||!input.value||value<options[0]||value>options[1])){
+                host.alert(label+' 范围 '+options.join('～'));update();return;
+            }
+            if(index!=null){
+                const a=pref[k].slice();a[index]=value;
+                if(a[0]>a[1]||a[1]>a[2]){host.alert('请按从小到大填写');update();return}
+                value=a;
+            }
+            change(k,value);
+        };
+    }
+    function fields(k,names,title){
+        section(title);part.keys.add(k);
+        names.forEach((text,i)=>{
+            const input=make(make(part.parent,'label',text),'input',undefined,'view-'+k+'-'+(i+1));
+            input.type='checkbox';
+            controls.push(()=>input.checked=pref[k].includes(i+1));
+            input.onchange=()=>change(k,names.map((_,j)=>j+1).filter(j=>j===i+1?input.checked:pref[k].includes(j)));
         });
     }
+    const folds={line:'不折叠',s:'直角 S',w:'紧凑 W',point:'尖角 S'};
+    section('01 基础与页面');
+    field('axis','主轴',{auto:'自动',x:'横轴',y:'竖轴'});field('rememberPanels','记住详情和筛选开合');
+    section('02 主链排布','直角 S 按每列格数。W 与尖角 S 按两拐点之间的步数，1 步时同为交错双排。');
+    field('fold','主链',folds);field('count','每折',[1,100]);field('autoTurn','自动调整主链每折格数');
+    section('03 合并规则');
+    field('merge','合并依据',modes);field('scope','关闭自动时',{near:'附近展开',all:'全部合并',open:'逐组展开'});field('radius','当前前后各几步',[0,100000]);
+    section('04 组内展开');field('inner','组内',folds);field('innerCount','每折',[1,100]);field('frame','组框');field('animate','展开动画');
+    section('05 缩放与分组','低于下限合并，高于上限逐组展开，含端点按附近范围。');
+    field('autoMerge','自动合并与展开');field('low','下限 %',[35,240]);field('high','上限 %',[35,240]);
+    field('keepOpen','优先手动展开');field('keepClosed','优先手动收起');
+    button(part.parent,'清除手动覆盖','clear-overrides',()=>{expanded.clear();layout();focus(selected)});
+    section('06 文字可读性','估算值受字体、观看距离和屏幕影响。按样字调整临界值。');
+    field('textMode','策略',{smart:'智能识别',fixed:'固定比例',always:'始终显示'});
+    calibration=make(part.parent,'p');
+    for(const k of ['levels','pixels'])['步号','摘要','完整'].forEach((name,i)=>{
+        field(k,name+(k==='levels'?' %':' px'),k==='levels'?[35,240]:[1,40],i);
+        if(k==='pixels'){const demo=make(part.parent,'span','森林 #25');controls.push(()=>demo.style.fontSize=pref.pixels[i]+'px')}
+    });
+    field('farIcons','极远保留标记');
+    section('07 鸟瞰与导航');field('navigation','导航',{both:'小窗和滑条',map:'仅小窗',slider:'仅滑条'});
+    field('birdWidth','宽度 px',[140,650]);field('birdHeight','高度 px',[70,400]);field('opacity','白框填充 %',[0,90]);field('rememberMini','记住小窗位置');
+    button(part.parent,'复位位置','reset-map',()=>{mini.style.left=mini.style.top='';mini.style.right='12px';change('position',null)});
+    fields('small',timelineFields,'08 小格显示内容');
+    fields('big',groupFields,'09 折叠大格显示内容');
+    field('showName','名称');field('showSize','步数');
+    fields('details',detailLabels,'10 选中步骤详情');field('detailOpen','默认展开详情');
+    section('11 正文预览','新步从当时可见正文取首句，旧步无可信记录时留空。');
+    field('previewEnabled','采集和显示');field('previewLimit','卡片字数',[1,240]);field('previewRows','卡片行数',[1,8]);field('searchPreview','参与搜索');
+    section('12 搜索与筛选','多选按并集去重，上一处和下一处循环定位。');
+    field('filterOpen','默认展开筛选');field('searchNotes','搜索备注');field('searchID','搜索原场景 ID');
+    for(const color of palette)make(part.parent,'span',' ● ').style.color=color;
+    section('13 折叠组特殊标记','需勾选第 09 区特殊标记计数。');
+    for(const [k,name] of Object.entries({showStar:'星标',showShield:'保护',showSnapshot:'快照',showCombat:'战斗',showHit:'命中',showAlert:'衣物异常',showCurrent:'当前步'}))field(k,name);
+    section('14 锚点','间隔越小，通常占用越大，重建路径越短。只影响后续采集。');
+    for(const [k,name] of Object.entries({anchorIcon:'小格 ⚓',anchorCount:'大格 ⚓ 数量',anchorStrip:'大格位置线',anchorMap:'鸟瞰图 ⚓'}))field(k,name);
+    const intervalHint=make(part.parent,'p');
+    section('15 回溯操作','单击选中，双击需确认。前后一步只定位，恢复前自动保护，可在顶部撤回。');
+    field('doubleClick','鼠标或触屏双击恢复');
+    const checkPanel=section('16 差分链检查与重建','检查只读。副本保留原链，需手动选择。摘要一致无法证明来源可信或保证跨版本加载。');
+    const performancePanel=section('17 高级性能','与「其他」页同步，按现有上限校验。');
+    for(const k in inputs){
+        const sectionIndex=k==='anchorInterval'?13:16;
+        const target=sections[sectionIndex];target.keys.add('timeline');
+        const el=make(make(target.parent,'label',labels[Object.keys(inputs).indexOf(k)]+' (1～'+inputs[k].max+') '),'input',undefined,'param-'+k);
+        el.type='number';el.min=1;el.max=inputs[k].max;el.style.width='8em';
+        controls.push(()=>el.value=t.params[k]);
+        el.onchange=()=>{
+            const timeline={...t.params,[k]:+el.value};
+            try{if(!Number.isInteger(+el.value)||+el.value<1||+el.value>+el.max)throw Error('参数越界');save({timeline})}
+            catch(e){host.alert(e.message);el.value=t.params[k]}
+        };
+    }
+    section('18 恢复默认','重置回溯显示、手势与十项性能参数。保留历史、书签和原生历史步数。');
+    button(part.parent,'恢复回溯默认值','reset-preferences',()=>{
+        if(host.confirm('重置全部回溯偏好及性能参数？')){
+            expanded.clear();save({timelineView:defaults,timeline:AB2_CONSTANTS.BUDGETS.timeline});layout();focus(selected)
+        }
+    });
+    const shortcut=button(root,'🔧 差分链检查与重建','inspect',()=>{settingsPanel.open=checkPanel.open=true;checkPanel.scrollIntoView?.({block:'nearest'})});
+    root.insertBefore?.(shortcut,settingsPanel);
+    const scope=select(checkPanel,{selected:'所选会话',current:'当前会话',all:'全部会话'});
+    const limits=['起始步','终止步'].map(label=>{
+        const input=make(make(checkPanel,'label',label+'（可空）'),'input');input.type='number';input.min=1;input.style.width='6em';return input;
+    });
+    const report=make(checkPanel,'pre',undefined,'audit-report');report.style.cssText='white-space:pre-wrap;max-height:45vh;overflow:auto';
+    let checking;
+    async function audit(full,copy){
+        if(checking)return;
+        const job=checking=new AbortController();
+        let text='';
+        try{
+            const ids=scope.value==='all'?(await t.store.list()).map(x=>x.sessionId):[scope.value==='current'?t.status().session?.sessionId:sessions.value];
+            if(copy&&(ids.length!==1||limits.some(el=>el.value)))throw Error('请选一个会话，清空范围后重建完整副本');
+            for(const id of ids){
+                const result=await inspectTimeline(host,t,id,{full,copy,signal:job.signal,from:+limits[0].value,to:+limits[1].value,
+                    progress:(n,to)=>report.textContent=text+'核验 '+n+' / '+to,
+                    confirm:r=>host.confirm('确认生成独立副本？不会切换当前进度。预计额外占用至少 '+r.字节+' B，补齐 '+r.可补字段+' 项。空间不足将回滚。\n'+JSON.stringify(r))});
+                text+=JSON.stringify(result,null,2)+'\n';report.textContent=text;
+                if(result.副本)make(sessions,'option','核验副本 · '+result.总步+' 步').value=result.副本;
+            }
+        }catch(e){report.textContent=text+e.message}
+        finally{checking=null}
+    }
+    button(checkPanel,'快速检查','audit-quick',()=>audit(false,false));
+    button(checkPanel,'完整校验','audit-full',()=>audit(true,false));
+    button(checkPanel,'预览并重建副本','audit-copy',()=>audit(true,true));
+    button(checkPanel,'取消','audit-stop',()=>checking?.abort());
+    choices.ontoggle=()=>{if(pref.rememberPanels&&choices.open!==pref.filterOpen)change('filterOpen',choices.open)};
+    info.ontoggle=()=>{if(pref.rememberPanels&&info.open!==pref.detailOpen)change('detailOpen',info.open)};
     function sync(cfg){
-        pref=timelinePreferences(cfg.timelineView);
+        const old=pref;pref=timelinePreferences(cfg.timelineView);
+        pref.details=Array.isArray(pref.details)?[...new Set(pref.details.filter(i=>Number.isInteger(i)&&i>0&&i<=detailLabels.length))]:timelineDefaults.details;
+        if(!choices.dataset.ready||pref.filterOpen!==old.filterOpen)choices.open=pref.filterOpen;
+        if(!choices.dataset.ready||pref.detailOpen!==old.detailOpen)info.open=pref.detailOpen;
+        choices.dataset.ready='1';
         for(const k of ['small','big']){
-            pref[k]=Array.isArray(pref[k])?[...new Set(pref[k].filter(n=>Number.isInteger(n)&&n>0&&n<=(k==='small'?18:8)))]:timelineDefaults[k];
+            pref[k]=Array.isArray(pref[k])?[...new Set(pref[k].filter(n=>Number.isInteger(n)&&n>0&&n<=(k==='small'?19:9)))]:timelineDefaults[k];
         }
         if(!['straight','auto','1','2','3','4'].includes(pref.turn))pref.turn='auto';
         fold.value=pref.fold;turns.value=pref.count;inner.value=pref.inner;innerN.value=pref.innerCount;innerN.disabled=pref.inner==='line';
-        nav.value=pref.navigation;nearby.value=pref.overview?'all':'near';
+        nav.value=pref.navigation;nearby.value=pref.scope;
         for(const k in flags)flags[k].checked=!!pref[k];
         flags.autoTurn.disabled=pref.fold==='line';turns.disabled=pref.fold==='line'||pref.autoTurn;
         nearby.disabled=pref.autoMerge||pref.merge==='none';
         merge.value=pref.merge;
-        for(const fn of controls)fn();
         t.configure({...AB2_CONSTANTS.BUDGETS.timeline,...cfg.timeline});
+        intervalHint.textContent='每 '+t.params.anchorInterval+' 步一个 ⚓，通常相隔 '+(t.params.anchorInterval-1)+' 个差分';
+        for(const fn of controls)fn();
         for(const k in inputs)inputs[k].value=t.params[k];
         if(cfg.maxStates&&!host.SugarCube.State.variables?.ironmanmode)t.setDepth(cfg.maxStates);
         depth.value=host.SugarCube.Config.history.maxStates;

@@ -104,10 +104,10 @@ function timelineStore(host) {
         }
         return result;
     }
-    const bookmark=(id,n,star,note)=>run(['stepHeaders'],'readwrite',(table,done,fail)=>{
+    const bookmark=(id,n,star,note,expected)=>run(['stepHeaders'],'readwrite',(table,done,fail)=>{
         const heads=table('stepHeaders'),q=heads.get([id,n]);
         q.onsuccess=()=>{
-            if(!q.result)return fail(Error('步骤已变化'));
+            if(!q.result||typeof expected!=='undefined'&&['capturedAt','title','payloadBytes','kind'].some(k=>q.result[k]!==expected[k]))return fail(Error('步骤已变化'));
             heads.put({...q.result,star:!!star,bookmarkNote:String(note).slice(0,120)});
         };
     });
@@ -125,19 +125,19 @@ function timelineStore(host) {
 function stepHeader(r){
     const h={};
     for(const k of ['cnTitle','cnLocation','gameDate','combat','money','envWeather','stats','clothesAlert',
-        'bookmarkNote','star','characterInfo','inherited']){
+        'bookmarkNote','star','characterInfo','inherited','preview','previewSource']){
         const v=r.display?.[k];
         h[k]=typeof v==='string'?v.slice(0,512):typeof v==='boolean'||Number.isFinite(v)?v:'';
     }
     h.cnTitle ||= r.title;
     return timelinePlace({...h,sessionId:r.sessionId,seq:r.seq,title:r.title,day:r.day,gameTime:r.gameTime,
-        kind:r.kind,badgeKind:r.badgeKind||r.mark||'',linkedBackupId:r.linkedBackupId||r.link||'',
+        anchorSeq:r.anchorSeq,kind:r.kind,badgeKind:r.badgeKind||r.mark||'',linkedBackupId:r.linkedBackupId||r.link||'',
         capturedAt:r.capturedAt,payloadBytes:r.payloadBytes});
 }
 
 // Repair scalar headers only. The compressed steps stay byte-for-byte intact.
 const timelineForest=new Map(Object.entries({
-    Forest:'森林','Forest Cutter':'伐木者','Forest Cutter Chat':'与伐木者交谈',
+    Forest:'森林','Forest Nest Climb':'爬向鸟巢','Forest Nest Search Eggs':'寻找鸟蛋','Forest Nest Bury':'埋藏鸟蛋','Forest Cutter':'伐木者','Forest Cutter Chat':'与伐木者交谈',
     'Forest Mushrooms':'蘑菇丛','Forest Mushrooms2':'寻找蘑菇','Forest Mushrooms Pick':'采蘑菇',
     'Forest Lemon Pick':'摘柠檬','Forest Clearing':'林间空地','Forest Brook':'林间小溪',
     'Forest Swim':'林中游泳','Forest Box':'森林中的箱子','Forest Deer':'林中遇鹿'
@@ -187,4 +187,107 @@ function timelineEnrich(h,host){
     if(h.cnLocation&&out.cnLocation!==h.cnLocation)out.originalLocation=h.cnLocation;
     if(h.cnTitle&&out.cnTitle!==h.cnTitle&&h.cnTitle!==h.title)out.originalTitle=h.cnTitle;
     return out;
+}
+
+// Diagnostic reads deliberately bypass headers(), which can persist enrichment.
+function checkRow(r,n,anchor){
+    if(!r||r.seq!==n||r.parentStepId!==(n===1?null:n-1)||r.lane!==0)throw Error('缺步或前序错误');
+    if(!anchor||r.anchorSeq!==anchor||n-anchor>=64||r.kind!==(n===anchor?'anchor':'delta'))throw Error('锚点引用错误');
+    if(!r.payloadBytes||r.payloadBytes!==r.gzBytes?.byteLength||!Array.isArray(r.expired)||!Number.isInteger(r.depth)||r.depth<1)throw Error('长度或帧目录异常');
+}
+async function inspectTimeline(host,t,id,opts={}){
+    const {store,params}=t,tools=createByteTools(host),start=Date.now(),session=await store.get('sessions',id);
+    if(!Number.isSafeInteger(session?.headSeq)||session.headSeq<1)throw Error('无效会话');
+    const end=session.headSeq,from=opts.from||1,to=opts.to||end,full=!!opts.full;
+    if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||from>to||to>end)throw Error('步号范围无效');
+    const first=await store.get('steps',[id,from]),base=first?.anchorSeq;
+    const begin=Number.isInteger(base)&&base>0&&base<=from&&from-base<64?base:from;
+    const report={会话:id,时间:new Date().toLocaleString(),模式:full?'完整':'快速',总步:end,当前:session.activeSeq,选区:[from,to],依赖起点:begin,
+        已检:0,锚点:0,差分:0,摘要一致:0,重建:0,可补步骤:0,可补字段:0,无正文:0,字节:0,问题:[],游戏加载:'未执行'};
+    const errors=report.问题,rows=[],heads=[],old=[],copy=opts.copy&&full&&from===1&&to===end;
+    const check=()=>{if(opts.signal?.aborted)throw Error('已取消')};
+    if(!(session.activeSeq>=1&&session.activeSeq<=end))errors.push('当前步越界');
+    if(t.status?.().session?.sessionId===id&&t.status().pending)errors.push('尚有待写步骤');
+    const counts=await store.run(['steps','stepHeaders'],'readonly',(table,done)=>{
+        const a=table('steps').count(store.range(id)),b=table('stepHeaders').count(store.range(id));
+        b.onsuccess=()=>done([a.result,b.result]);
+    });
+    report.表头数=counts[1];
+    if(counts[0]!==end||counts[1]>end)errors.push('目录数量不符');
+    let anchor=0,frame,segment=0,broken=false;
+    for(let n=begin;n<=to;n++){
+        check();
+        if(Date.now()-start>params.maxMs||n-begin>=params.maxReads){errors.push('达到时间或步数上限');break}
+        const [r,h]=await Promise.all(['steps','stepHeaders'].map(k=>store.get(k,[id,n])));
+        if(r?.kind==='anchor'){anchor=n;segment=0;broken=false;report.锚点++}else if(r?.kind==='delta')report.差分++;
+        report.字节+=r?.gzBytes?.byteLength||0;
+        if(report.字节>params.maxBytes){errors.push('达到字节上限');break}
+        report.已检++;
+        try{
+            checkRow(r,n,anchor);
+            if(h&&['seq','sessionId','capturedAt','title','kind','payloadBytes'].some(k=>h[k]!==r[k]))throw Error('表头身份冲突');
+            if(h&&((h.star!==undefined&&h.star!==''&&typeof h.star!=='boolean')||h.bookmarkNote&&typeof h.bookmarkNote!=='string'))throw Error('书签格式异常');
+            const link=r.linkedBackupId||h?.linkedBackupId;
+            if(link){
+                const a=await store.get('attachments',link);
+                if(!a||a.gzChainBytes&&full&&await tools.sha256(a.gzChainBytes)!==a.sha256)throw Error('附件缺失或损坏');
+            }
+            if(full){
+                if(await tools.sha256(r.gzBytes)!==r.sha256)throw Error('摘要不符');
+                report.摘要一致++;
+                if(broken)throw Error('依赖损坏');
+                const raw=await graphStream(r.gzBytes,true,params.maxBytes-segment);segment+=raw.length;
+                if(segment>params.maxBytes)throw Error('解压上限');
+                const data=reconstructOwnIDBGraph(passiveJSON(new TextDecoder().decode(raw)));
+                frame=n===anchor?data:host.SugarCube.State.deltaDecode([frame,data])[1];
+                if(frame?.title!==r.title||!frame.variables)throw Error('重建帧异常');
+                report.重建++;
+            }
+            const next={...stepHeader(r),...h,anchorSeq:anchor};
+            if(full){
+                const vars=frame.variables;
+                const date=new Date(((Number(vars.startDate)||62135596800)-62135596800+(Number(vars.timeStamp)||0))*1000);
+                const fields=timelineMetadata(host,frame,date,false,true);
+                for(const k of ['cnLocation','gameDate','combat','money','envWeather','stats','clothesAlert','characterInfo'])
+                    if((next[k]==null||next[k]==='')&&fields[k]!==''&&fields[k]!=null)next[k]=fields[k];
+            }
+            const fixed=timelineEnrich(next,host);
+            const count=Object.keys(fixed).filter(k=>fixed[k]!==h?.[k]).length;
+            if(count||!h){report.可补步骤++;report.可补字段+=count}
+            if(!fixed.preview)report.无正文++;
+            if(copy){rows.push(r);heads.push(fixed);old.push(JSON.stringify(h))}
+        }catch(e){broken=true;if(errors.length<30)errors.push('#'+n+' '+e.message.slice(0,80))}
+        opts.progress?.(n,to);
+        if(n%16===0)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    check();
+    if(JSON.stringify(session)!==JSON.stringify(await store.get('sessions',id)))errors.push('会话变化，结果过期');
+    report.未检=to-begin+1-report.已检;report.耗时毫秒=Date.now()-start;
+    if(copy&&!errors.length){
+        const target=host.crypto.randomUUID();
+        const clone={...session,sessionId:target,sourceSessionId:id,character:'核验副本 · '+(session.character||'进度'),updatedAt:Date.now(),leaseOwnerId:host.crypto.randomUUID()};
+        for(let i=0;i<rows.length;i++){
+            check();
+            if(await tools.sha256(rows[i].gzBytes)!==rows[i].sha256||heads[i].seq!==i+1)throw Error('副本复核失败');
+        }
+        if(!opts.confirm?.(report))return report;
+        await store.run(['sessions','steps','stepHeaders'],'readwrite',(table,done,fail)=>{
+            const sessions=table('sessions'),steps=table('steps'),headers=table('stepHeaders'),q=sessions.get(id);
+            q.onsuccess=()=>{
+                if(JSON.stringify(q.result)!==JSON.stringify(session))return fail(Error('会话已变化'));
+                sessions.add(clone);
+                function write(i){
+                    if(i===rows.length)return;
+                    const a=headers.get([id,i+1]),b=steps.get([id,i+1]);
+                    b.onsuccess=()=>{
+                        if(opts.signal?.aborted||JSON.stringify(a.result)!==old[i]||b.result?.sha256!==rows[i].sha256)return fail(Error('取消或源记录已变'));
+                        steps.add({...rows[i],sessionId:target});headers.add({...heads[i],sessionId:target});write(i+1);
+                    };
+                }
+                write(0);
+            };
+        });
+        report.副本=target;
+    }
+    return report;
 }

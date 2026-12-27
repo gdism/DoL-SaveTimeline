@@ -220,3 +220,41 @@ test('upgrade backfills v1 rows directly without depending on secondary index',a
     assert.equal(result[1].badgeKind,'snapshot');
     assert.equal(old[0].gzBytes[0],9);
 });
+test('inspection is passive, validates dependencies, stops on quota, corruption, concurrency and cancel',async()=>{
+ const [inspect,header]=Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store','rewind/timeline-controller'].map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return [inspectTimeline,stepHeader]')();
+ const {api,host,step,rows}=fixture();
+ for(let i=1;i<=12;i++)step(i);
+ await api.flush();
+ const session=api.status().session,id=session.sessionId;
+ let fault='',writes=0;
+ const store={range:()=>0,run:async(names,mode,read)=>{
+    if(mode!=='readonly'){writes++;throw Error('quota')}
+    let value;read(()=>({count(){const q={result:12};queueMicrotask(()=>q.onsuccess?.());return q}}),x=>value=x);
+    await Promise.resolve();return value;
+ },get:async(k,key)=>{
+    if(k==='sessions')return {...session};
+    if(k==='attachments')return;
+    const n=key[1],r=structuredClone(rows.get(n));
+    if(n===4){
+        if(fault==='step')return;
+        if(fault==='header'&&k==='stepHeaders')return;
+        if(fault==='hash')r.sha256='x';
+        if(fault==='parent')r.parentStepId=6;
+        if(fault==='anchor')r.anchorSeq=2;
+        if(fault==='link')r.linkedBackupId='missing';
+    }
+    return k==='stepHeaders'?header(r):r;
+ }};
+ const run=opts=>inspect(host,{store,params:api.params},id,{full:true,...opts});
+ const clean=await run();assert.deepEqual(clean.问题,[]);assert.equal(clean.重建,12);
+ assert.equal((await run({from:6,to:7})).依赖起点,1);
+ fault='header';assert.equal((await run()).可补步骤,1);
+ for(fault of ['hash','step','parent','anchor','link']){
+   const r=await run({copy:true,confirm:()=>true});assert.ok(r.问题[0].includes('#4'));assert.equal(r.重建,7);
+ }
+ fault='';assert.equal(writes,0);
+ await assert.rejects(run({copy:true,confirm:()=>true}),/quota/);
+ const ac=new AbortController();ac.abort();await assert.rejects(run({signal:ac.signal}),/取消/);
+ const stale=await run({copy:true,confirm:()=>true,progress:()=>session.updatedAt=1});
+ assert.match(stale.问题.join(),/过期/);assert.equal(writes,1);
+});

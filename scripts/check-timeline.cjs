@@ -416,7 +416,7 @@ async function run(){
             await t.flush();
             return [row.badgeKind,row.linkedBackupId===h.backupId,badge.badgeKind,!!badge.linkedBackupId,n,recovered,loaded.ok,slotAttempts];
         };
-        if(mode==='ui111'){
+        if(mode==='ui111'||mode==='ui120'){
             const prior=fs.readFileSync(path.join(root,'1.1.0',label,'checks.jsonl'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
             assert.deepEqual(baseline,prior.find(x=>x[1]==='before')[2]);
             const [oldId,oldHashes]=prior.find(x=>x[1]==='old')[2];
@@ -463,12 +463,13 @@ async function run(){
             report('persisted',await ev("AutoBackup2Backup.settings().timelineView?.small"));
             report('start',await ev("document.querySelector('#ab2-shell-launch')?.previousElementSibling?.textContent"));
             await snap('start');
+            if(mode==='ui120')await ev("(()=>{const el=document.getElementById('ab2-param-anchorInterval');el.value=8;el.onchange()})()");
             report('sample',await execute(sample));await wait(800);
             await ev(`SugarCube.UIBar?.unstow?.();document.getElementById('ab2-shell-launch')?.scrollIntoView({block:'nearest'})`);
             await wait(500);
             await snap('loaded');
             report('before-route',await ev(`[document.body.innerText.includes('Corrupted variables'),document.querySelector('#ab2-shell-launch')?.getBoundingClientRect().width]`));
-            try{await require('./verify-ui111.cjs')({ev,c,wait,report,screen,snap,dir,baseline})}
+            try{await require(mode==='ui120'?'./verify-ui120.cjs':'./verify-ui111.cjs')({ev,c,wait,report,screen,snap,dir,baseline})}
             finally{await finish()}
             return;
         }

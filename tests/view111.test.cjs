@@ -25,7 +25,7 @@ test('straight, S and shared W vertices on both axes',()=>{
             assert.equal(cells.length,13);
             for(let i=1;i<13;i++){
                 const a=cells[i-1],b=cells[i];
-                if(n===1||f==='line')assert.equal(b.side,0);
+                if((n===1&&f==='s')||f==='line')assert.equal(b.side,0);
                 else if(f==='w')assert(b.main>a.main&&b.side!==a.side);
                 else assert.equal(a.main===b.main,i%n!==0);
             }
