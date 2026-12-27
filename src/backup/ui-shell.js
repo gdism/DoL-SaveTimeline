@@ -431,8 +431,13 @@ function installAutoBackupShell(host, api, hooks) {
             launchBtn = el('button', '备份与恢复');
             launchBtn.id = 'ab2-shell-launch';
             launchBtn.type = 'button';
-            launchBtn.title = '打开 ' + brandTitle + ' 备份与恢复窗口';
-            on(launchBtn, 'click', () => openShell(resolvePage(layout.home)));
+            launchBtn.title = '打开或关闭 ' + brandTitle + ' 备份与恢复窗口';
+            launchBtn.setAttribute('aria-controls', 'ab2-shell');
+            launchBtn.setAttribute('aria-expanded', String(!!shell && !shell.hidden));
+            on(launchBtn, 'click', () => {
+                if (shell && !shell.hidden) closeShell();
+                else openShell(resolvePage(layout.home));
+            });
         }
         const visible = win.SugarCube?.State?.passage === 'Start' || layout.sidebar;
         const changed = (anchor && anchor.nextElementSibling !== launchBtn) || launchBtn.parentNode !== sidebar || launchBtn.hidden === visible;
@@ -955,6 +960,7 @@ function installAutoBackupShell(host, api, hooks) {
         relocate();
         syncSidebarPosition();
         shell.hidden = false;
+        launchBtn?.setAttribute('aria-expanded', 'true');
         selectTab(key || activeTab || 'backup');
         const activeBtn = shell.querySelector?.('.ab2-tab.tab-selected');
         activeBtn?.focus?.();
@@ -964,6 +970,7 @@ function installAutoBackupShell(host, api, hooks) {
         if (!shell || disposed) return;
         hideTip();
         shell.hidden = true;
+        launchBtn?.setAttribute('aria-expanded', 'false');
         hooks?.deactivateLoadedSlots?.();
         hooks?.closeLibraryInline?.();
     }

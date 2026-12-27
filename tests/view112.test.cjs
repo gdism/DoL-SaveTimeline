@@ -71,9 +71,9 @@ test('automatic expansion retains groups and manual choices across 174%',()=>{
 
 test('text tier obeys pixel calibration and fixed fallback independently',()=>{
  const [tier,prefs]=api('textTier,timelinePreferences'),p=prefs({});
- assert.deepEqual([.5,.7,.9,1.2].map(z=>tier(p,z,10)),[0,1,2,3]);
- assert.equal(tier(p,.48,0),2);assert.equal(tier({...p,textMode:'always'},.35,1),3);
- assert.deepEqual(prefs({levels:[80,60,90]}).levels,[40,48,80]);
+ assert.deepEqual([.05,.1,.2,.3].map(z=>tier(p,z,10)),[0,1,2,3]);
+ assert.equal(tier(p,.22,0),2);assert.equal(tier({...p,textMode:'always'},.35,1),3);
+ assert.deepEqual(prefs({levels:[80,60,90]}).levels,[8,16,30]);
 });
 
 test('passage preview excludes controls and preserves punctuation and emoji',()=>{
@@ -112,4 +112,17 @@ test('incoming root starts transparent but hidden children remain excluded',()=>
  const node=text=>({nodeType:3,textContent:text});
  const root={matches:x=>x==='.passage-in',childNodes:[{nodeType:1,matches:()=>false,childNodes:[node('hidden')]},node('森林。第二句')]};
  assert.equal(sentence(root,{getComputedStyle:()=>({opacity:'0'})},50),'森林。');
+});
+
+test('1.2.1 retains selected text at 35% and 54% and permits deep zoom',()=>{
+ const [tier,prefs,limit,label]=api('textTier,timelinePreferences,cameraZoom,zoomLabel');
+ for(const config of [{},{pixels:[7,9,12],levels:[40,48,80]},{textMode:'fixed'}]){
+   const p=prefs(config);
+   for(const z of [.35,.54])for(const height of [0,6,10,14])assert.equal(tier(p,z,height),3);
+ }
+ assert.deepEqual(prefs({pixels:[4,5,6]}).pixels,[4,5,6]);
+ assert.deepEqual(prefs({textRevision:2,pixels:[7,9,12]}).pixels,[7,9,12]);
+ assert.deepEqual(prefs({levels:[0,0,0]}).levels,[0,0,0]);
+ for(const z of [.34,.1,.01,.0000123,1e-12]){assert.equal(limit(z),z);assert.notEqual(label(z),'0%')}
+ assert(limit(0)>0);assert.equal(limit(Infinity),2.4);
 });

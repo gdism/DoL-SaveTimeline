@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const file=path.join(process.env.AB_TEST_ROOT,'1.2.0','A53','checks.jsonl');
+const {version}=require('../package.json');
+const file=path.join(process.env.AB_TEST_ROOT,version,'A53','checks.jsonl');
 const all=fs.readFileSync(file,'utf8').trim().split('\n').map(s=>JSON.parse(s));
 const rows=all.slice(all.findLastIndex(r=>r[1]==='boot'));
 const many=k=>rows.filter(r=>r[1]===k).map(r=>r.slice(2));
@@ -47,10 +48,10 @@ for(const [auto,z,count,frames,overlap,width,css] of one('dense120')){
  if(!auto)assert.equal(count,one('dense120')[0][2]);
  if(auto&&z===1.74)assert(frames>0&&count===65);
 }
-const report=JSON.parse(fs.readFileSync('build/1.2.0/build-report.json','utf8'));
+const report=JSON.parse(fs.readFileSync(path.join('build',version,'build-report.json'),'utf8'));
 assert.equal(report.length,3);
 for(const pkg of report){
- const buf=fs.readFileSync(path.join('build','1.2.0',pkg.package));
+ const buf=fs.readFileSync(path.join('build',version,pkg.package));
  assert.equal(require('crypto').createHash('sha256').update(buf).digest('hex'),pkg.sha256);
  if(pkg.profile==='backup-only')assert(!pkg.sources.some(s=>s.startsWith('src/rewind/')));
 }
@@ -61,6 +62,11 @@ console.log('A53 verified',one('pixels'),one('pinch111')[0][9],one('tap111'),man
 assert.deepEqual(one('copyLoad120'),[26,'Forest Lemon Pick',27,'Forest']);
 assert.equal(full.锚点,4);assert.equal(full.差分,23);
 assert.equal(previews,10);
+if(version==='1.2.1'){
+    assert.deepEqual(one('toggle121'),[true,false,true,false]);
+    assert.deepEqual(one('buttons121'),['30%','35%','100%']);
+    assert.equal(many('zoom121').length,10);
+}
 const camera=many('camera120').flatMap(r=>r[1]);
 console.log('camera max errors',...([1,2,3].map(i=>Math.max(...camera.map(r=>r[i])))));
 console.log('slots',one('after'),'pixels',one('S-pixels'),'copy',one('copyLoad120'));

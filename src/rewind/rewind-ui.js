@@ -20,6 +20,12 @@ function timelinePreferences(saved){
     for(const [k,v] of Object.entries(timelineDefaults))if(typeof v==='boolean'&&typeof p[k]!=='boolean')p[k]=v;
     for(const [k,min,max] of [['birdWidth',140,650],['birdHeight',70,400],['opacity',0,90],['previewRows',1,8],['previewLimit',1,240]])
         if(!Number.isInteger(p[k])||p[k]<min||p[k]>max)p[k]=timelineDefaults[k];
+    // 1.2.0 persisted the entire defaults even when only a fold option changed.
+    if(saved?.textRevision!==2){
+        if(JSON.stringify(saved?.pixels)==='[7,9,12]')p.pixels=timelineDefaults.pixels;
+        if(JSON.stringify(saved?.levels)==='[40,48,80]')p.levels=timelineDefaults.levels;
+    }
+    p.textRevision=2;
     if(!saved?.fold&&/^[1-4]$/.test(saved?.turn)){
         p.fold='s';p.count=Number(saved.turn)+1;
     }
@@ -31,8 +37,8 @@ function timelinePreferences(saved){
     for(const k of ['autoTurn','autoMerge','overview'])p[k]=p[k]===true;
     for(const k of ['showName','showSize'])if(typeof p[k]!=='boolean')p[k]=Array.isArray(p.big)&&p.big.includes(1);
     if(!['near','all','open'].includes(saved?.scope))p.scope=p.overview?'all':'near';
-    for(const k of ['low','high','radius'])if(!Number.isInteger(p[k])||p[k]<(k==='radius'?0:35)||p[k]>(k==='radius'?100000:240))p[k]=timelineDefaults[k];
-    for(const k of ['pixels','levels'])if(!Array.isArray(p[k])||p[k].length!==3||!p[k].every((x,i,a)=>Number.isFinite(x)&&x>=(k==='pixels'?1:35)&&x<=(k==='pixels'?40:240)&&(!i||x>=a[i-1])))p[k]=timelineDefaults[k];
+    for(const k of ['low','high','radius'])if(!Number.isInteger(p[k])||p[k]<0||p[k]>(k==='radius'?100000:240))p[k]=timelineDefaults[k];
+    for(const k of ['pixels','levels'])if(!Array.isArray(p[k])||p[k].length!==3||!p[k].every((x,i,a)=>Number.isFinite(x)&&x>=(k==='pixels'?1:0)&&x<=(k==='pixels'?40:240)&&(!i||x>=a[i-1])))p[k]=timelineDefaults[k];
     if(p.low>p.high){p.low=75;p.high=118}
     return p;
 }
@@ -167,7 +173,7 @@ function foldedChain(groups,mode,count,vertical,width,height){
 }
 const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积','正文首句'];
 const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积','首尾正文'];
-const timelineDefaults={small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',pixels:[7,9,12],levels:[40,48,80],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
+const timelineDefaults={small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
 function realStamp(r,full=false){
     if(r.inherited)return '接管自原存档';
     if(!r.capturedAt)return '';
@@ -201,14 +207,24 @@ function timelineGroups(rows,active,zoom,mode,expanded=new Set()){
     return groups.flatMap(g=>g.items.length>1&&expanded.has(g.first.seq)?
         g.items.map(r=>({first:r,end:r,items:[r],parent:g.first.seq})):g);
 }
+function cameraZoom(value){
+    // Keep inverse transforms finite even under an extreme wheel event.
+    return Math.max(Number.EPSILON,Math.min(2.4,Number.isNaN(value)?1:value));
+}
+function zoomLabel(z){
+    const pct=z*100;
+    return (pct>=10?Math.round(pct):Number(pct.toPrecision(3)))+'%';
+}
 function textTier(p,z,ink){
     if(p.textMode==='always')return 3;
     const smart=p.textMode==='smart'&&ink>0;
     const size=smart?z*ink:z*100;
+    // At the recommended calibration, keep the full card at normal overview scales.
+    if(smart&&z>=.30&&p.pixels.every((v,i)=>v===timelineDefaults.pixels[i]))return 3;
     return (smart?p.pixels:p.levels).filter(limit=>size>=limit).length;
 }
 function viewGroups(rows,active,p,z,manual){
-    const pct=Math.round(z*10000)/100;
+    const pct=z*100;
     const scope=p.autoMerge?(pct<p.low?'all':pct>p.high?'open':'near'):p.scope;
     const groups=[],open=new Set();
     for(const base of timelineGroups(rows,active,0,p.merge)){
@@ -380,7 +396,7 @@ function installTimelineUI(host,t) {
         vw=view.clientWidth||800;vh=view.clientHeight||height;
         span=vertical?vh:vw;
         const width=218,h=30+19*Math.max(1,pref.small.length+(!pref.small.includes(1)&&pref.anchorIcon?1:0),pref.big.length+1+(pref.anchorStrip?1:0))+19*(pref.previewEnabled&&(pref.small.includes(19)||pref.big.includes(9))?pref.previewRows-1:0);
-        const {lod,n}=timelineScale(pref,zoom,vertical?vw:vh,(vertical?width*1.35:h*1.22)+38);
+        const {n}=timelineScale(pref,zoom,vertical?vw:vh,(vertical?width*1.35:h*1.22)+38);
         const {groups,open}=viewGroups(rows,active,pref,zoom,expanded);
         geometry=chainGeometry(groups,pref,n,vertical,width,h,open);
         nodes=geometry.nodes;
@@ -502,7 +518,7 @@ function installTimelineUI(host,t) {
     function render(){
         if(!ink)measure();
         const tier=textTier(pref,zoom,ink);
-        if(calibration)calibration.textContent=(ink?'实测字高 '+(ink*zoom).toFixed(1)+' CSS px ≈ '+Math.round(ink*zoom*(host.devicePixelRatio||1))+' 设备像素，智能切换 '+pref.pixels.map(n=>Math.round(n*100/ink)+'%').join(' / '):'无法测量，采用固定比例')+' · '+['图形','步号','摘要','完整'][tier];
+        if(calibration)calibration.textContent=(ink?'实测字高 '+(ink*zoom).toFixed(1)+' CSS px ≈ '+Math.round(ink*zoom*(host.devicePixelRatio||1))+' 设备像素，智能切换 '+pref.pixels.map(n=>Math.round(Math.min(n*100/ink,pref.pixels.every((v,i)=>v===timelineDefaults.pixels[i])?30:Infinity))+'%').join(' / '):'无法测量，采用固定比例')+' · '+['图形','步号','摘要','完整'][tier];
         if(links.getContext){
             links.style.left=sx()+'px';links.style.top=sy()+'px';
             links.style.width=vw+'px';links.style.height=vh+'px';
@@ -513,6 +529,11 @@ function installTimelineUI(host,t) {
         const left=sx(),top=sy();
         const visibleNodes=nodes.filter(g=>(g.x+g.w)*zoom+ox>=left-50&&g.x*zoom+ox<=left+vw+50&&
             (g.y+g.h)*zoom+oy>=top-50&&g.y*zoom+oy<=top+vh+50);
+        if(visibleNodes.length>500&&zoom*218<1&&links.getContext){
+            const ctx=links.getContext('2d');
+            birdColors(ctx,visibleNodes,zoom,vertical,active,filters.size);
+            drawMap();return;
+        }
         const start=Math.max(0,Math.min(nodes.length-44,(visibleNodes[0]?.i||0)-12));
         for(const g of visibleNodes.length<44&&(!visibleNodes.length||visibleNodes.at(-1).i<start+44)?nodes.slice(start,start+44):visibleNodes){
             const r=g.first,big=g.items.length>1,cur=r.seq<=active&&active<=g.end.seq;
@@ -591,14 +612,16 @@ function installTimelineUI(host,t) {
             if(d<dist){dist=d;anchor=g}
         }
         const seq=anchor?.items.find(r=>r.seq===active)?.seq||anchor?.first.seq;
-        zoom=Math.min(2.4,Math.max(.35,z));reset.textContent=Math.round(zoom*100)+'%';
+        const lostPrecision=zoom<1e-6;
+        zoom=cameraZoom(z);reset.textContent=zoomLabel(zoom);
         layout();
         const g=nodes[indexOf(seq)];
+        if(lostPrecision&&zoom>=1e-6){focus(selected);return}
         if(g)move((g.x+(u-anchor.x)*g.w/anchor.w)*zoom+ox-x,(g.y+(v-anchor.y)*g.h/anchor.h)*zoom+oy-y);
         render();t.log('zoom','change',{count:Math.round(100*zoom)});
     }
     button(bar,'−','zoom-out',()=>zoomTo(zoom/1.15));
-    const reset=button(bar,'100%','zoom-reset',()=>zoomTo(1));
+    const reset=button(bar,'100%','zoom-reset',()=>{zoomTo(1);focus(selected)});
     button(bar,'+','zoom-in',()=>zoomTo(zoom*1.15));
     const nav=select(bar,{both:'小窗和滑条',map:'仅鸟瞰小窗',slider:'仅纯色滑条'});nav.id='ab2-map-mode';
     const opts=make(root,'div');opts.className='ab2-tools';root.insertBefore?.(opts,area);
@@ -658,6 +681,7 @@ function installTimelineUI(host,t) {
     if(host.ResizeObserver)new host.ResizeObserver(()=>{
         host.cancelAnimationFrame(resize);
         resize=host.requestAnimationFrame(()=>{if(area.clientWidth){
+            measure();
             const oldAxis=vertical,cx=(sx()+vw/2-ox)/zoom,cy=(sy()+vh/2-oy)/zoom;
             layout();
             if(vertical!==oldAxis||!nodes.length)focus(selected);
@@ -871,8 +895,8 @@ function installTimelineUI(host,t) {
         part.keys.add(k);
         if(range){input.type='number';[input.min,input.max]=options;input.style.width='6em'}
         if(!options)input.type='checkbox';
-        const slide=range&&options[0]===35?make(parent,'input'):null;
-        if(slide){slide.type='range';slide.min=35;slide.max=240;slide.oninput=()=>input.value=slide.value;slide.onchange=()=>input.onchange()}
+        const slide=range&&options[1]===240?make(parent,'input'):null;
+        if(slide){slide.type='range';slide.min=0;slide.max=240;slide.oninput=()=>input.value=slide.value;slide.onchange=()=>input.onchange()}
         const update=()=>{
             const value=index==null?pref[k]:pref[k][index];
             if(options)input.value=value;else input.checked=value;
@@ -911,14 +935,14 @@ function installTimelineUI(host,t) {
     field('merge','合并依据',modes);field('scope','关闭自动时',{near:'附近展开',all:'全部合并',open:'逐组展开'});field('radius','当前前后各几步',[0,100000]);
     section('04 组内展开');field('inner','组内',folds);field('innerCount','每折',[1,100]);field('frame','组框');field('animate','展开动画');
     section('05 缩放与分组','低于下限合并，高于上限逐组展开，含端点按附近范围。');
-    field('autoMerge','自动合并与展开');field('low','下限 %',[35,240]);field('high','上限 %',[35,240]);
+    field('autoMerge','自动合并与展开');field('low','下限 %',[0,240]);field('high','上限 %',[0,240]);
     field('keepOpen','优先手动展开');field('keepClosed','优先手动收起');
     button(part.parent,'清除手动覆盖','clear-overrides',()=>{expanded.clear();layout();focus(selected)});
-    section('06 文字可读性','估算值受字体、观看距离和屏幕影响。按样字调整临界值。');
+    section('06 文字可读性','推荐智能档在 30% 及以上保留全部已选字段。可按样字调整，或选始终显示。固定比例填 0 可取消对应限制。');
     field('textMode','策略',{smart:'智能识别',fixed:'固定比例',always:'始终显示'});
     calibration=make(part.parent,'p');
     for(const k of ['levels','pixels'])['步号','摘要','完整'].forEach((name,i)=>{
-        field(k,name+(k==='levels'?' %':' px'),k==='levels'?[35,240]:[1,40],i);
+        field(k,name+(k==='levels'?' %':' px'),k==='levels'?[0,240]:[1,40],i);
         if(k==='pixels'){const demo=make(part.parent,'span','森林 #25');controls.push(()=>demo.style.fontSize=pref.pixels[i]+'px')}
     });
     field('farIcons','极远保留标记');

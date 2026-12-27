@@ -333,3 +333,15 @@ test('only migrate exact unmarked trailing rewind order',()=>{
     [main[1],main[2]]=[main[2],main[1]];
     assert.equal(shell.normalizeLayout(layout).main.join(),main.join());
 });
+
+test('sidebar launcher toggles the open shell without changing programmatic open',()=>{
+    const {doc,shell}=createMockEnv(true);
+    const launch=doc.getElementById('ab2-shell-launch'),panel=doc.getElementById('ab2-shell');
+    assert.equal(panel.hidden,true);
+    launch.click();assert.equal(panel.hidden,false);
+    shell.open('backup');assert.equal(panel.hidden,false);
+    launch.click();assert.equal(panel.hidden,true);
+    launch.click();assert.equal(panel.hidden,false);
+    launch.click();assert.equal(panel.hidden,true);
+    shell.dispose();
+});

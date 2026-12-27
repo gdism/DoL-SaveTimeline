@@ -168,6 +168,7 @@ module.exports=async({ev,c,wait,report,screen,snap,dir,baseline})=>{
         change111('fold','line');change111('map-mode','both');change111('autoMerge',false);change111('autoTurn',false);
         change111('scope','near');change111('inner-fold','s');change111('inner-count',3);
     });
+    if(require('../package.json').version==='1.2.1')await require('./verify-ui121.cjs')({ev,c,report,snap,wait});
     for(const count of [65,189,1000,10000]){
         report('fixture-ms',count,await ev('fixture111('+count+')'));
         const result=await run(()=>{
