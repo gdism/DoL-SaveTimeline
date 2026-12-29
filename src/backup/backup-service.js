@@ -1,3 +1,11 @@
+function sanitizeArchiveFilename(raw){
+    let base=String(raw??'').trim().replace(/[. ]+$/g,'').replace(/(?:\.zip)+$/i,'')
+        .replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/\.{2,}/g,'_').trim();
+    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base))base='_'+base;
+    base=base.slice(0,116).replace(/[\uD800-\uDBFF]$/,'');
+    while(new TextEncoder().encode(base).length>248)base=Array.from(base).slice(0,-1).join('');
+    return (base.replace(/[. ]+$/g,'').replace(/(?:\.zip)+$/i,'')||'AutoBackup')+'.zip';
+}
 // @ts-check
 // Zero-DOM backup business coordination service for DoL-SaveTimeline (0.5.2+).
 // Handles settings/budget governance, category selection, save current, copy native slots,
@@ -423,7 +431,8 @@ function createBackupService(deps) {
                 : all || selection.has(categoryId);
 
         if (include(C.CURRENT) && game.allowed()) {
-            const body = game.capture();
+            // Match IndexedDB's structured clone before portable graph encoding.
+            const body = structuredClone(game.capture());
             const passage = host.SugarCube?.State?.passage || body.details?.data?.title || '当前进度';
             rows.push({
                 header: { title: '当前局 · ' + passage },
@@ -466,6 +475,8 @@ function createBackupService(deps) {
         }
 
         meta.full = all && !onlySaved;
+        const filename=sanitizeArchiveFilename(options.filename);
+        if(meta.full)meta.archiveName=filename;
         meta.categories = constants.CATEGORY_LIST.filter(item => include(item.id)).map(item => item.label);
 
         if (include(C.ENVIRONMENT)) {
@@ -517,7 +528,7 @@ function createBackupService(deps) {
         log('export', 'packed', {
             count: totalCount,
             bytes: result.bytes.length,
-            message: '封装存档 ' + rows.length + ' 条，模组 ' + modCount + ' 个',
+            message: filename+' 封装存档 ' + rows.length + ' 条，模组 ' + modCount + ' 个',
         });
 
         return {
@@ -526,7 +537,7 @@ function createBackupService(deps) {
             modCount,
             totalCount,
             skippedCurrent: Boolean(meta.skipped),
-            filename: BRAND.files.archiveZip,
+            filename,
         };
     }
 
@@ -560,6 +571,7 @@ function createBackupService(deps) {
             data = { items: [item], problems: [], mods: [], meta: null };
         } else {
             data = await archive().inspect(input.bytes, { signal: input.signal });
+            if(typeof verifyOwnVersion==='function')await verifyOwnVersion(host,data);
         }
 
         input.signal?.throwIfAborted();
@@ -568,7 +580,8 @@ function createBackupService(deps) {
             skipped: data.problems.length,
             message: '可选存档 ' + data.items.length + '，模组包 ' + data.mods.length + '，异常 ' + data.problems.length,
         });
-        return { ...data, isSave };
+        return { ...data, isSave, archiveName:input.name,
+            archiveSha256:data.mods.length?await createByteTools(host).sha256(input.bytes):null };
     }
 
     /**
@@ -812,6 +825,11 @@ function createBackupService(deps) {
         readFirstExportRecord,
         writeFirstExportAnswer,
         detectInstallConflict,
+        historySources:(keys,headers,legacy=[])=>[
+            ...Array.from(keys,key=>({title:'原生槽 '+key,read:()=>game.slot(key)})),
+            ...legacy.map(x=>({title:x.header.title,read:x.read})),
+            ...Array.from(headers,h=>({title:'备份库 · '+h.title,id:h.backupId,date:h.createdAt,external:h.external,read:()=>getRecordBody(h)}))
+        ],
         readLegacyNativeSlots,
         saveCurrent,
         copyNativeSlots,

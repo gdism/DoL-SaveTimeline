@@ -71,7 +71,7 @@ function momentPipeline(host,store,params,log) {
         let base = previous;
         if (n>1 && (base?.row.sessionId!==id || base.row.seq!==n-1))
             base = cache.get(key(id,n-1)) || await replay(id,n-1);
-        const anchor = n===1 || (n-1)%interval===0 || n-base.row.anchorSeq>=interval;
+        const anchor = job.forceAnchor || n===1 || (n-1)%interval===0 || n-base.row.anchorSeq>=interval;
         row.kind = anchor?'anchor':'delta';
         row.anchorSeq = anchor?n:base.row.anchorSeq;
         const data = anchor ? frame : State.deltaEncode([base.frame,frame])[1];

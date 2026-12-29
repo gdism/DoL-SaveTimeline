@@ -198,6 +198,97 @@ function timelineController(host, store=timelineStore(host)) {
         finally { busy=false; boundary(); }
     },true);
     const transfer=timelineTransfer(host,store,owner,log);
+    async function buildHistory(sources,options={}){
+        if(!sources.length)throw Error('请先勾选存档');
+        const groups=new Map(),tools=createByteTools(host);
+        const check=()=>options.signal?.throwIfAborted();
+        for(const [i,source] of sources.entries()){
+            check();options.progress?.(i,sources.length,'读取存档');
+            const body=await source.read();
+            const decoded=body.saves?null:passiveJSON(decodeNativeBase64(body.text||new TextDecoder().decode(body.bytes),params.maxBytes));
+            const state=body.saves?.data||decoded.state;
+            const history=state.delta?S.deltaDecode(state.delta):state.history;
+            if(!history?.[state.index])throw Error(source.title+' 历史索引无效');
+            const v=history[state.index].variables;
+            const key=v.saveId!=null&&v.saveId!==''?'id:'+v.saveId:
+                v.startDate&&(v.saveName||v.player?.name)?wireJSON([v.saveName||v.player.name,v.startDate]):null;
+            if(!key)throw Error(source.title+' 缺少开局标识');
+            if(!groups.has(key))groups.set(key,[]);
+            const date=Number(body.details?.data?.date||decoded?.date||source.date)||0;
+            const segment={date,seed:state.seed,frames:[],title:source.title,external:!!source.external};
+            const a=source.id&&await store.get('attachments',source.id);
+            if(a?.gzChainBytes){
+                if(await tools.sha256(a.gzChainBytes)!==a.sha256)throw Error('附件校验失败');
+                const chain=await transfer.unpack(a.gzChainBytes);
+                segment.external ||= chain.session.external;
+                const reader=momentPipeline(host,{get:(_,k)=>chain.rows[k[1]-1]},params,log);
+                for(const row of chain.rows){
+                    check();
+                    segment.frames.push({frame:(await reader.replay(row.sessionId,row.seq)).frame,expired:row.expired});
+                }
+            }
+            for(const frame of history.slice(0,state.index+1))segment.frames.push({frame,expired:state.expired||[]});
+            groups.get(key).push(segment);
+        }
+        const existing=await store.list(),results=[];
+        for(const [key,segments] of groups){
+            const old=existing.find(s=>s.importedFromSaves&&s.importKey===key);
+            if(old&&!await options.confirm?.('刷新 '+old.character+' 的导入链？将用本次选择替换旧步骤和标记。'))continue;
+            const sessionId=old?.sessionId||host.crypto.randomUUID(),rows=[],seen=new Set();
+            const staged={get:(_,k)=>rows[k[1]-1],write:(_,r)=>rows.push(r)};
+            const writer=momentPipeline(host,staged,params,log);
+            const order=s=>{
+                const v=s.frames.at(-1).frame.variables;
+                return [+v.timeStamp||0,+v.turns||s.frames.at(-1).expired.length+s.frames.length,s.date];
+            };
+            segments.sort((a,b)=>{const x=order(a),y=order(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]});
+            const v=segments[0].frames.at(-1).frame.variables;
+            const session={sessionId,leaseOwnerId:owner,createdAt:Date.now(),importKey:key,saveId:v.saveId,
+                seed:segments[0].seed,character:'导入 · '+(v.saveName||key),baseSeq:1,initialExpired:segments[0].frames[0].expired,
+                importedFromSave:true,importedFromSaves:true,external:segments.some(s=>s.external),sourceSaveCount:segments.length};
+            for(const [i,seg] of segments.entries()){
+                let depth=0;
+                const batch=[];
+                for(const {frame,expired} of seg.frames){
+                    check();
+                    const vars=frame.variables;
+                    if(vars.saveId!=null&&vars.saveId!==''&&'id:'+vars.saveId!==key)throw Error('存档内开局标识冲突');
+                    const hash=await tools.sha256(tools.bytes(wireJSON(encodeIDBRecordGraph([frame.title,vars.timeStamp,frame.pull,vars]))));
+                    if(seen.has(hash))continue;
+                    seen.add(hash);
+                    const seq=seen.size,seconds=Number(vars.timeStamp)||0;
+                    const clock=new Date(((Number(vars.startDate)||62135596800)-62135596800+seconds)*1000);
+                    const display={...timelineMetadata(host,frame,clock,true,true),importedFromSave:true,
+                        sourceSegmentId:String(i+1),sourceSaveTitle:seg.title};
+                    const row={sessionId,seq,parentStepId:seq-1||null,lane:0,title:frame.title,pull:frame.pull,expired,
+                        depth:++depth,capturedAt:seg.date,sourceSeed:seg.seed,display,day:Math.floor(seconds/86400)+1,gameTime:clock.toISOString().slice(11,16)};
+                    batch.push({frame,header:display});
+                    writer.add({session,row,frame,nuked:true,forceAnchor:depth===1,interval:params.anchorInterval});
+                }
+                await writer.flush();
+                options.progress?.(i+1,segments.length,'生成差分链');
+                if(options.preview&&batch.length)await extract(batch,seg.seed,options);
+            }
+            check();
+            session.headSeq=session.activeSeq=session.persisted=rows.length;
+            session.updatedAt=Date.now();
+            if(!old)await transfer.insert({session,rows});
+            else await store.run(['sessions','steps','stepHeaders'],'readwrite',(table,done,fail)=>{
+                const q=table('sessions').get(sessionId);
+                q.onsuccess=()=>{
+                    if(q.result?.updatedAt!==old.updatedAt)return fail(Error('原链已变化'));
+                    table('sessions').put(session);
+                    for(const name of ['steps','stepHeaders'])table(name).delete(store.range(sessionId));
+                    for(const row of rows){
+                        const {display,...body}=row;
+                        table('steps').add(body);table('stepHeaders').add(stepHeader(row));
+                    }
+                };
+            });
+            results.push(session);
+        }
+        return results;
+    }
     const point=()=>session&&{...session};
     async function bind(header,s=point()) {
         if(header.protection)last=header;
@@ -271,9 +362,12 @@ function timelineController(host, store=timelineStore(host)) {
         return guarded(async check=>{
             let target=await store.get('sessions',id);
             if (!target||!Number.isInteger(n)||n<1||n>target.headSeq)throw Error('目标步不可用');
-            if(target.leaseOwnerId!==owner) {
+            if(target.importedFromSaves||target.leaseOwnerId!==owner) {
                 // Retain the read-only source when another tab may still be using it.
-                target=await transfer.insert(await transfer.unpack(await transfer.pack(target)));
+                const copy=await transfer.unpack(await transfer.pack(target));
+                delete copy.session.importedFromSaves;
+                delete copy.session.importKey;
+                target=await transfer.insert(copy);
                 id=target.sessionId;
             }
             const limits=budget(), items=[];
@@ -287,7 +381,7 @@ function timelineController(host, store=timelineStore(host)) {
             check();
             await protect();
             check();
-            const data={history:items.map(revive),index:n-first,expired:row.expired.slice(),seed:target.seed,idx:S.qc};
+            const data={history:items.map(revive),index:n-first,expired:row.expired.slice(),seed:row.sourceSeed??target.seed,idx:S.qc};
             const full={id:host.SugarCube.Story.domId,state:data,title:row.title,date:row.capturedAt};
             restoring=true;
             try {
@@ -336,7 +430,7 @@ function timelineController(host, store=timelineStore(host)) {
             if(preview)Object.assign(row.display,{preview,previewSource:'当时正文'});
         }catch{log('preview','unavailable')}
     });
-    return {extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {buildHistory,extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }
 

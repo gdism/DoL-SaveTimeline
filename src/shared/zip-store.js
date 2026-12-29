@@ -267,7 +267,11 @@ function createZipStore(host, budget = {}) {
 
         const bytes = new Uint8Array(input);
         const view = new DataView(bytes.buffer);
-        const end = bytes.length - 22;
+        const binary=partial&&bytes.length>=158&&typeof restoreChecksum==='function'&&
+            new TextDecoder().decode(bytes.subarray(0,16))==='JeremieModLoader';
+        if(binary&&view.getBigUint64(bytes.length-8,true)!==await restoreChecksum(bytes.subarray(0,bytes.length-8),check))
+            issue('ZIP_FORMAT_INVALID','ModPack 校验失败');
+        const end = bytes.length - (binary?30:22);
         /** @param {number} p */
         const u16 = p => {
             if (p < 0 || p + 2 > bytes.length) {
@@ -288,7 +292,7 @@ function createZipStore(host, budget = {}) {
             u16(end + 4) !== 0 ||
             u16(end + 6) !== 0 ||
             u16(end + 8) !== u16(end + 10) ||
-            u16(end + 20) !== 0
+            u16(end + 20) !== (binary?8:0)
         ) {
             issue('ZIP_FORMAT_INVALID', 'Only exact single-disk ZIP32 STORE supported');
         }

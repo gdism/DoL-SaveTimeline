@@ -18,7 +18,7 @@ def sources(profile):
 
 def bundle(profile):
     text = "\n".join((ROOT / p).read_text(encoding="utf-8") for p in sources(profile))
-    return "(function () {\n'use strict';\ntry {\n" + text + (
+    return "(function AutoBackupRuntime() {\n'use strict';\ntry {\nconst AB_VERSION="+json.dumps(VERSION)+";\n" + text + (
         "\n} catch (error) {\n"
         "if (window.console) window.console.error('[AutoBackup]', error.message);\n"
         "}\n})();\n"

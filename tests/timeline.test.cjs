@@ -310,3 +310,42 @@ test('M4 corrupt digest at #38 affects #39-40 only before next anchor',async()=>
  assert.equal(r.重建,62);assert.equal(r.连续有效,37);
  assert.deepEqual(r.异常.map(x=>x.n),[38,39,40]);assert.match(summary(r),/#38（摘要不符）、#39～#40（受 #38 影响无法回放）/);
 });
+
+test('M2 reconstruct five overlapping saves into two isolated chains',async()=>{
+ const {api,S,store}=fixture(),sessions=[],steps=new Map(),headers=[];
+ S.deltaDecode=([a,d])=>[a,{...d,variables:{saveId:a.variables.saveId,timeStamp:a.variables.timeStamp+d.dt}}];
+ S.deltaEncode=([a,b])=>[a,{title:b.title,pull:b.pull,dt:b.variables.timeStamp-a.variables.timeStamp}];
+ store.list=async()=>sessions;
+ store.get=async(_,k)=>steps.get(k.join('/'));
+ store.run=async(_,mode,fn)=>fn(name=>({add:r=>{
+  if(name==='sessions')sessions.push(r);
+  else if(name==='stepHeaders')headers.push(r);
+  else steps.set(r.sessionId+'/'+r.seq,r);
+ }}));
+ const src=(saveId,...ns)=>({title:saveId+ns[0],read:()=>({saves:{data:{index:ns.length-1,
+  delta:S.deltaEncode(ns.map(n=>({title:'P'+n,pull:n,variables:{saveId,timeStamp:n}})))}}})});
+ await api.buildHistory([src('A',20,21),src('B',1,2),src('A',1,2),src('A',2,3),src('B',2,3)]);
+ assert.equal(sessions.length,2);
+ for(const s of sessions){
+  const ns=s.saveId==='A'?[1,2,3,20,21]:[1,2,3];
+  assert.equal(s.headSeq,ns.length);
+  for(const [i,n] of ns.entries()){
+   const h=headers.find(r=>r.sessionId===s.sessionId&&r.seq===i+1);
+   assert.ok(h.sourceSaveTitle.startsWith(s.saveId)&&h.sourceSegmentId);
+   assert.equal(h.kind,[1,3,20].includes(n)?'anchor':'delta');
+   assert.deepEqual((await api.pipe.replay(s.sessionId,i+1)).frame.variables,{saveId:s.saveId,timeStamp:n});
+  }
+ }
+
+ const gzChainBytes=await api.pack(sessions[0]);
+ const sha256=require('node:crypto').createHash('sha256').update(gzChainBytes).digest('hex');
+ const get=store.get;
+ store.get=async(k,id)=>k==='attachments'?{gzChainBytes,sha256}:get(k,id);
+ const next={...src('A',21,22),id:'linked'};
+ sessions.length=0;
+ await api.buildHistory([next]);
+ assert.equal(sessions[0].headSeq,6);
+ assert.equal((await api.pipe.replay(sessions[0].sessionId,6)).frame.variables.timeStamp,22);
+ gzChainBytes[0]^=1;
+ await assert.rejects(api.buildHistory([next]),/附件校验失败/);
+});

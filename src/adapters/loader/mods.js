@@ -11,7 +11,7 @@ async function collectPackages(host, extras, log, signal) {
     const u = host.modUtils;
     const loader = u.getModLoader().modIndexDBLoader;
     const cls = loader.constructor;
-    const list = u.getModListNameNoAlias();
+    const list = u.getModListNameNoAlias().filter(n=>n!==RESTORE_SHELL);
     /** @type {Array<Record<string, any>>} */
     const mods = [];
     let db;
@@ -29,7 +29,7 @@ async function collectPackages(host, extras, log, signal) {
             const entry = {
                 name,
                 order,
-                version: u.getModAndFromInfo(name)?.mod?.version || '未知',
+                version: loadedVersion(u,name) || '未知',
             };
             mods.push(entry);
 
@@ -106,6 +106,44 @@ function packageName(name, index, pack) {
  * @param {any} data
  * @param {any} u
  */
+function loadedVersion(u,name){
+    const mod=u.getModAndFromInfo(name)?.mod;
+    return mod?.bootJson?.version??mod?.version;
+}
+async function verifyOwnVersion(host,data){
+    const c=host.modUtils?.getModLoadController?.();
+    if(!c)return;
+    for(const entry of data.meta?.mods||[]){
+        if(!entry.path||!ownPackage(entry.name))continue;
+        const file=data.mods.find(f=>f.path===entry.path);
+        if(!file)throw Error('缺少本模组文件');
+        const boot=await c.checkModZipFileIndexDB(file.bytes);
+        if(boot?.name!==entry.name||!boot.version)throw Error('本模组身份核验失败');
+        entry.version=boot.version;
+    }
+}
+function parseModVersion(value){
+    const m=/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[\w.-]+)?$/.exec(String(value).trim());
+    return m&&{core:m.slice(1,4).map(BigInt),pre:m[4]?.split('.')};
+}
+function compareModVersion(a,b){
+    const x=parseModVersion(a),y=parseModVersion(b);
+    const cmp=(l,r)=>l===r?0:l>r?1:-1;
+    if(!x||!y)return cmp(String(a),String(b));
+    for(let i=0;i<3;i++){
+        const diff=cmp(x.core[i],y.core[i]);if(diff)return diff;
+    }
+    if(!x.pre||!y.pre)return cmp(!x.pre,!y.pre);
+    for(const [i,l] of x.pre.entries()){
+        const r=y.pre[i];if(r==null)return 1;
+        if(l===r)continue;
+        const n=/^\d+$/;
+        if(n.test(l)&&n.test(r))return cmp(BigInt(l),BigInt(r));
+        if(n.test(l)!==n.test(r))return n.test(l)?-1:1;
+        return cmp(l,r);
+    }
+    return cmp(x.pre.length,y.pre.length);
+}
 function compareMods(data, u) {
     const statusEnum = typeof AB2_CONSTANTS !== 'undefined'
         ? AB2_CONSTANTS.MOD_STATUS
@@ -132,7 +170,7 @@ function compareMods(data, u) {
                 throw Error('模组清单与文件不匹配 · ' + name);
             }
             files.delete(path);
-            const now = u.getModAndFromInfo(name)?.mod?.version;
+            const now = loadedVersion(u,name);
             const status = !names.includes(name)
                 ? statusEnum.MISSING
                 : now !== version
@@ -157,6 +195,22 @@ function compareMods(data, u) {
     if (files.size) {
         throw Error('存在未列明的模组包');
     }
+    const family=rows.filter(r=>r.file&&ownPackage(r.name));
+    if(family.length>1)throw Error('全量包包含多个本模组变体');
+    const row=family[0];
+    const local=names.filter(ownPackage).map(name=>({name,version:loadedVersion(u,name)}))
+        .sort((a,b)=>compareModVersion(b.version,a.version))[0];
+    if(row&&local){
+        const diff=compareModVersion(local.version,row.version);
+        const warn=!parseModVersion(local.version)||!parseModVersion(row.version)?'非标准版本，按字符串比较 · ':'';
+        row.localName=local.name;row.now=local.version;
+        row.keepLocal=diff>=0;
+        row.decision=warn+(diff>0?'本机版本更新（保留本机 v'+local.version+'，跳过包内旧版 v'+row.version+'）':
+            diff<0?'包内版本更新（将从本机 v'+local.version+' 升级至包内 v'+row.version+'）':'同版本，保留本机');
+        counts[row.status]--;
+        row.status=diff===0?statusEnum.MATCH:statusEnum.VERSION_DIFF;
+        counts[row.status]++;
+    }
     return { rows, counts };
 }
 
@@ -169,7 +223,9 @@ function compareMods(data, u) {
  * @param {(text: string) => void} say
  * @param {(message: string) => boolean} ask
  */
-async function installOrdered(host, rows, signal, log, say, ask) {
+const RESTORE_SHELL='AutoBackup-FullRestore',MOD_BATCH_LIMIT=20;
+const ownPackage=name=>/^AutoBackup2?-(combined|backup-only|rewind-only)$/.test(name);
+async function installOrdered(host, rows, signal, log, say, ask, archive) {
     const versionDiffStatus = typeof AB2_CONSTANTS !== 'undefined'
         ? AB2_CONSTANTS.MOD_STATUS.VERSION_DIFF
         : 2;
@@ -178,9 +234,11 @@ async function installOrdered(host, rows, signal, log, say, ask) {
     const c = u.getModLoadController();
     const initial = await c.listModIndexDB();
     const external = rows.filter(r => r.file);
-    const want = external.map(r => r.name);
-    const plan = external.filter(r => !initial.includes(r.name) || r.status === versionDiffStatus);
-    const extra = initial.filter((/** @type {string} */ n) => !want.includes(n));
+    const want = external.map(r => r.keepLocal?r.localName:r.name);
+    const replaced=external.find(r=>r.localName&&!r.keepLocal&&r.name!==r.localName)?.localName;
+    const plan = external.filter(r => !r.keepLocal&&(!initial.includes(r.name) || r.status === versionDiffStatus))
+        .sort((a,b)=>Number(ownPackage(b.name))-Number(ownPackage(a.name)));
+    const extra = initial.filter((/** @type {string} */ n) => !want.includes(n)&&n!==replaced);
     const ordered = want.concat(extra);
     /**
      * @param {string[]} a
@@ -208,6 +266,15 @@ async function installOrdered(host, rows, signal, log, say, ask) {
         signal.throwIfAborted();
         const { name, file, pack } = r;
         const started = performance.now();
+        if(added>=MOD_BATCH_LIMIT || (archive&&pack&&(!host.maplebirch||typeof u.parseModPack!=='function'))){
+            const reason=added>=MOD_BATCH_LIMIT?'单次最多加载 20 个 Mod 包':'前置框架 maplebirch 需重载激活';
+            const remainingModNames=plan.slice(added).map(r=>r.name);
+            const partial=ordered.filter(n=>current.includes(n));
+            if(!same(current,await c.listModIndexDB()))throw Error('安装列表已变化');
+            if(!same(partial,current))await c.overwriteModIndexDBModList(partial);
+            say(reason+'，本轮已写入 '+added+' 个包，请刷新后继续载入剩余 '+remainingModNames.length+' 个 Mod。');
+            return {reason,remainingModNames,totalMods:external.length,installedMods:external.length-remainingModNames.length};
+        }
         if (pack && (!host.maplebirch || typeof u.parseModPack !== 'function')) {
             const msg =
                 '已写入 ' +
@@ -225,7 +292,7 @@ async function installOrdered(host, rows, signal, log, say, ask) {
                     ? file.bytes.slice()
                     : file.bytes;
             const boot = pack ? await u.parseModPack(bytes) : await c.checkModZipFileIndexDB(bytes);
-            if (boot?.name !== name || (pack && !boot.fileMeta?.['boot.json'])) {
+            if (boot?.name !== name || (ownPackage(name)&&boot.version!==r.version) || (pack && !boot.fileMeta?.['boot.json'])) {
                 throw Error('包身份核验失败');
             }
             if (!same(current, await c.listModIndexDB())) {
@@ -236,6 +303,11 @@ async function installOrdered(host, rows, signal, log, say, ask) {
             current = await c.listModIndexDB();
             if (!current.includes(name)) {
                 throw Error('未能在安装列表中回读');
+            }
+            if(ownPackage(name)&&replaced&&current.includes(replaced)){
+                await c.removeModIndexDB(replaced);
+                current=await c.listModIndexDB();
+                if(current.includes(replaced)||!current.includes(name))throw Error('旧变体切换失败');
             }
             added++;
             log('install-mods', 'installed', {
@@ -330,7 +402,7 @@ function showMods(api, ctx, data, box, actions) {
 
     for (const r of rows) {
         const diffSuffix = r.status === modStatus.VERSION_DIFF ? '（本机 ' + r.now + '）' : '';
-        const p = el(list, 'div', r.name + ' ' + r.version + ' · ' + labels[r.status] + diffSuffix + ' ');
+        const p = el(list, 'div', r.name + ' ' + r.version + ' · ' + (r.decision||labels[r.status] + diffSuffix) + ' ');
         if (r.builtin) {
             p.dataset.builtin = '1';
             p.hidden = true;
@@ -347,7 +419,7 @@ function showMods(api, ctx, data, box, actions) {
         '一键按顺序加载全部 Mod',
         (/** @type {AbortSignal} */ signal) => {
             setCount(0);
-            return installOrdered(
+            return runModBatch(
                 window,
                 rows,
                 signal,
@@ -358,10 +430,135 @@ function showMods(api, ctx, data, box, actions) {
                     log(stage, code, detail);
                 },
                 say,
-                ask,
+                ask,data,
             );
         },
         'ab2-install-mods',
     );
     installBtn.disabled = !data.mods.length;
+}
+
+function restoreCheckpoint(host){
+    const store=createFirstExportStore(host),gameId='pendingModRestore:'+host.SugarCube.Story.domId;
+    return async function pending(value){
+        const old=await store.read(gameId);
+        if(!arguments.length)return old&&passiveJSON(old.text);
+        const text=wireJSON(value);
+        const row=value?{gameId,schemaVersion:1,text,sha256:await createByteTools(host).sha256(new TextEncoder().encode(text))}:null;
+        await store.replace(gameId,row,old);
+    };
+}
+async function removeRestoreShell(host){
+    const c=host.modUtils.getModLoadController();
+    if((await c.listModIndexDB()).includes(RESTORE_SHELL)){
+        await c.removeModIndexDB(RESTORE_SHELL);
+        if((await c.listModIndexDB()).includes(RESTORE_SHELL))throw Error('引导包未移除');
+    }
+}
+async function runModBatch(host,rows,signal,log,say,ask,data){
+    const pending=restoreCheckpoint(host),old=await pending();
+    if(old&&old.archiveSha256!==data.archiveSha256)throw Error('与上次压缩包不一致，请重新选择或先放弃原续装');
+    if(old){
+        const installed=await host.modUtils.getModLoadController().listModIndexDB();
+        rows=rows.map(r=>old.remainingModNames.includes(r.name)||!installed.includes(r.name)?r:{...r,status:0});
+    }
+    const result=await installOrdered(host,rows,signal,log,say,ask,data);
+    if(result===false)return false;
+    await pending(result?.remainingModNames?{...result,archiveSha256:data.archiveSha256,archiveName:data.archiveName}:null);
+    await removeRestoreShell(host);
+    return result;
+}
+async function readRestoreShell(host){
+    const loader=host.modUtils.getModLoader().modIndexDBLoader,cls=loader.constructor;
+    const db=await openExistingSlotDatabase(host,cls.dbName||'ModLoader_IndexDBLoader');
+    try{
+        const name=cls.storeName||'ModLoader_IndexDBLoader';
+        const raw=await new Promise((resolve,reject)=>{
+            const q=db.transaction(name).objectStore(name).get((cls.modDataIndexDBZipPrefix||'modDataIndexDBZip')+':'+RESTORE_SHELL);
+            q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+        });
+        if(typeof raw==='string')return Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
+        return raw instanceof Uint8Array?raw:new Uint8Array(raw instanceof Blob?await raw.arrayBuffer():raw);
+    }finally{db.close()}
+}
+async function detectFullRestore(host,api){
+    if(!host.modUtils||!host.indexedDB)return;
+    const c=host.modUtils.getModLoadController(),pending=restoreCheckpoint(host),old=await pending();
+    const shell=(await c.listModIndexDB()).includes(RESTORE_SHELL);
+    if(!shell&&!old)return;
+    const doc=host.document;
+    if(doc.getElementById('ab2-full-restore'))return;
+    const dialog=doc.createElement('dialog');
+    dialog.id='ab2-full-restore';
+    dialog.style.cssText='position:fixed;inset:0;margin:auto;width:min(520px,85vw);box-sizing:border-box;border:2px solid #75bffa;border-radius:18px;background:#142037;color:#ecf6ff;padding:24px;box-shadow:0 0 0 100vmax #050b18b0;font:16px/1.65 sans-serif';
+    doc.body.append(dialog);dialog.showModal();
+    dialog.oncancel=e=>e.preventDefault();
+    function make(tag,text){
+        const el=doc.createElement(tag);el.textContent=text;dialog.append(el);return el;
+    }
+    const title=make('strong',old?'⚠️ 全量恢复尚未完成（还剩 '+old.remainingModNames.length+' 个 Mod 待载入）':'📦 检测到旁加载的全量备份包');
+    title.style.cssText='color:#ffcf80;font-size:21px';
+    const info=make('p',old?'受限于'+old.reason+'，上一轮已优先载入本模组等 '+old.installedMods+' 个 Mod。还需载入 '+old.remainingModNames.slice(0,5).join('、')+' 等。请重新载入一次刚才的全量备份压缩包以完成剩余安装！ '+old.archiveName:'正在校验全量包…');
+    const msg=make('p',''),actions=make('div','');
+    function action(label,fn,id){
+        const btn=doc.createElement('button');actions.append(btn);
+        btn.textContent=label;btn.id='ab2-restore-'+id;
+        btn.style.cssText='padding:9px 12px;margin:4px;border-radius:8px;line-height:1.5;background:'+(id==='start'||id==='pick'?'#2464bb':'#334760');
+        btn.onclick=()=>guard(fn);
+    }
+    let busy=false;
+    async function guard(fn){
+        if(busy)return;
+        busy=true;
+        try{await fn()}catch(e){msg.textContent='未完成 · '+e.message}finally{busy=false}
+    }
+    function dismiss(){dialog.close();dialog.remove()}
+    if(shell)action('取消（移除引导包）',async()=>{await removeRestoreShell(host);dismiss()},'cancel');
+    if(old){
+        action('稍后处理',dismiss,'later');
+        action('放弃本次续装',async()=>{await pending(null);await removeRestoreShell(host);dismiss()},'abandon');
+    }
+    async function inspect(bytes,name){
+        const data=api.service.historySources?await api.service.inspectFileBytes({bytes,name}):
+            await createArchive(host,api.service.budget).inspect(bytes);
+        if(!api.service.historySources)await verifyOwnVersion(host,data);
+        data.archiveSha256 ||= await createByteTools(host).sha256(bytes);
+        if(!data.meta?.full||data.problems.length||!data.archiveSha256)throw Error('全量包校验失败');
+        if(old&&old.archiveSha256!==data.archiveSha256)throw Error('请选择上一次的全量包');
+        data.archiveName=data.meta.archiveName||name;
+        const {rows}=compareMods(data,host.modUtils);
+        const decision=rows.find(r=>r.decision)?.decision;if(decision)make('p',decision);
+        if(!rows.some(r=>r.file&&ownPackage(r.name)))throw Error('缺少本模组正式包');
+        return {data,rows};
+    }
+    async function start({data,rows},inherit){
+        msg.textContent='正在恢复，请勿刷新…';
+        if(!old){
+            const result=await api.service.importRecords({items:data.items,totalItemsCount:data.items.length,meta:data.meta,
+                inheritSettings:inherit,normalizeLayout:api.shell.normalizeLayout});
+            if(result.timelineCount!==(data.meta.chainFiles?.length||0))throw Error('时间线未全部导入');
+        }
+        const result=await runModBatch(host,rows,new AbortController().signal,api.audit.log,m=>msg.textContent=m,()=>true,data);
+        actions.replaceChildren();
+        title.textContent=result?.remainingModNames?'本轮安装完成 · 请刷新续装':'全量恢复完成 · 请刷新';
+        info.textContent=result?.remainingModNames?'还剩 '+result.remainingModNames.length+' 个 Mod':'加载顺序已核对';
+        action('重新载入游戏',()=>host.location.reload(),'reload');action('关闭',dismiss,'close');
+    }
+    if(old){
+        const input=make('input','');input.type='file';input.accept='.zip';input.hidden=true;
+        input.onchange=()=>guard(async()=>{
+            const file=input.files[0];if(!file)return;
+            input.value='';await start(await inspect(new Uint8Array(await file.arrayBuffer()),file.name));
+        });
+        action('📂 选择刚才的压缩包继续载入剩余 Mod',()=>input.click(),'pick');
+    }
+    if(shell)await guard(async()=>{
+        const batch=await inspect(await readRestoreShell(host),'AutoBackup.zip');
+        const {data}=batch;
+        if(!old)info.textContent='存档 '+data.items.length+' 份 · 时间线 '+(data.meta.chainFiles?.length||0)+' 条 · Mod '+data.mods.length+' 个 · 设置 '+Object.keys(data.meta.settings||{}).length+' 项。请仅恢复可信来源。';
+        const label=make('label','同时继承模组设置'),inherit=doc.createElement('input');
+        inherit.type='checkbox';inherit.checked=true;label.prepend(inherit);label.hidden=!!old;
+        dialog.insertBefore(label,actions);
+        action(old?'继续载入剩余 Mod':'立即开始全量恢复',()=>start(batch,inherit.checked),'start');
+    });
 }

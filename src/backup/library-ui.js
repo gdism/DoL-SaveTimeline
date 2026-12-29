@@ -255,6 +255,7 @@ function setupManagement(api, ctx) {
             importBtn.title = '选择 .save 导入独立库';
         }
 
+        if(typeof mountTimeline==='function')tool(bottom,'对已选存档生成回溯差分链',async()=>say(await api.timeline.generate(service.historySources([],selected))));
         const deleteSelectedBtn = tool(bottom, '删除所选', () => remove([...selected]), 'ab2-red', 'ab2-' + library + '-delete');
         deleteSelectedBtn.style.marginLeft = 'auto';
         tool(bottom, '全部删除（跳过固定项）', () => remove(rows), 'ab2-red');

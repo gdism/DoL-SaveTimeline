@@ -110,7 +110,7 @@ function timelineStore(host) {
 function stepHeader(r){
     const h={};
     for(const k of ['cnTitle','cnLocation','gameDate','combat','money','envWeather','stats','clothesAlert',
-        'bookmarkNote','star','characterInfo','inherited','preview','previewSource']){
+        'bookmarkNote','star','characterInfo','inherited','preview','previewSource','sourceSegmentId','sourceSaveTitle','importedFromSave']){
         const v=r.display?.[k];
         h[k]=typeof v==='string'?v.slice(0,512):typeof v==='boolean'||Number.isFinite(v)?v:'';
     }

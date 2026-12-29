@@ -1,4 +1,44 @@
+function snapBird(l,t,w,h,W,H){
+    const distances={left:l,right:W-l-w,top:t,bottom:H-t-h};
+    return Object.keys(distances).sort((a,b)=>distances[a]-distances[b]).find(k=>distances[k]<=18)||null;
+}
+function birdBounds(edge,fold,l,t,w,h,W,H){
+    const side=edge==='left'||edge==='right';
+    if(fold)[w,h]=side?[30,68]:[68,30];
+    w=Math.min(w,W-10);h=Math.min(h,H-10);
+    return [edge==='right'?W-w-5:edge==='left'?5:Math.max(0,Math.min(W-w,l)),
+        edge==='bottom'?H-h-5:edge==='top'?5:Math.max(0,Math.min(H-h,t)),w,h];
+}
 // Scroll coordinates include blank margins. Even a one-row chain can be panned vertically.
+function timelineGrid(nodes,mode,z,origin,extent){
+    if(mode==='none')return [];
+    const bands=[];
+    let prev;
+    for(const g of nodes)for(const [i,r] of g.items.entries()){
+        const d=new Date(r.capturedAt),day=d.toDateString();
+        const [key,text]=mode==='realDate'?[day,'现实 '+(d.getMonth()+1)+'月'+d.getDate()+'号']:
+            mode==='saveSegment'?[r.sourceSegmentId||'live',r.sourceSaveTitle?'导入 · '+r.sourceSaveTitle:'当前游玩段']:
+            [r.day,'游戏内第 '+r.day+' 天 · '+(r.gameDate?.split(' ').at(-1)||'')];
+        const pos=origin+(18+g.main+g.ma*((i+.5)/g.items.length-.5))*z;
+        if(!bands.length||bands.at(-1).key!==key){
+            const start=bands.length?(prev+pos)/2:0;
+            bands.push({key,text,start,p:start/extent});
+        }
+        prev=pos;
+    }
+    return bands;
+}
+function gridLabels(bands,offset,span,measure){
+    let end=-1;
+    const labels=[];
+    for(const [i,b] of bands.entries()){
+        const a=Math.max(0,b.start-offset),z=Math.min(span,(bands[i+1]?.start??Infinity)-offset);
+        if(a>=z)continue;
+        const w=measure(b.text),x=Math.min(span-w-4,Math.max(4,(a+z-w)/2));
+        if(x>end){labels.push([x,b.text]);end=x+w+10}
+    }
+    return labels;
+}
 function cameraPlane(geometry,z,w,h){
     const x=geometry.width*z,y=geometry.height*z;
     const width=w+Math.max(w,x),height=h+Math.max(h,y);
@@ -44,7 +84,7 @@ function timelinePreferences(saved){
         p.fold='s';p.count=Number(saved.turn)+1;
     }
     if(!saved?.navigation&&saved?.map===false)p.navigation='slider';
-    for(const [k,allowed] of Object.entries({fold:['line','s','w','point'],inner:['line','s','w','point'],textMode:['smart','fixed','always'],navigation:['both','map','slider'],
+    for(const [k,allowed] of Object.entries({gridMode:['gameDay','realDate','saveSegment','none'],fold:['line','s','w','point'],inner:['line','s','w','point'],textMode:['smart','fixed','always'],navigation:['both','map','slider'],
         merge:['place','title','period','day','none'],axis:['auto','x','y']}))
         if(!allowed.includes(p[k]))p[k]=timelineDefaults[k];
     for(const k of ['count','innerCount'])p[k]=foldCount(+p[k]||timelineDefaults[k]);
@@ -189,7 +229,7 @@ function foldedChain(groups,mode,count,vertical,width,height){
 }
 const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积','正文首句'];
 const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积','首尾正文'];
-const timelineDefaults={scope:'all',scopeRevision:2,small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdSyncAspect:true,birdLandscape:[260,145],birdPortrait:[145,260],birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
+const timelineDefaults={gridMode:'gameDay',birdSnapEdge:null,scope:'all',scopeRevision:2,small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdSyncAspect:true,birdLandscape:[260,145],birdPortrait:[145,260],birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
 function realStamp(r,full=false){
     if(r.inherited)return '接管自原存档';
     if(!r.capturedAt)return '';
@@ -343,11 +383,47 @@ function installTimelineUI(host,t) {
     world.style.cssText='position:relative;overflow:hidden';
     links.style.cssText='position:absolute;pointer-events:none';
     lane.className='ab2-tl-lane';lane.dataset.lane='0';
-    const mini=make(area,'div',undefined,'bird'),handle=make(mini,'div','鸟瞰图  ⠿ ');
+    const mini=make(area,'div',undefined,'bird'),handle=make(mini,'div');
+    const icon=path=>'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">'+path+'</svg>';
+    handle.innerHTML='<b>鸟瞰图 ⠿</b>'+icon('<rect x="1" y="2" width="14" height="12" rx="3"/><path d="M3 10L7 6L12 9M6 5H12V11H6Z"/>');
     const map=make(mini,'canvas',undefined,'timeline-map');
-    const slider=make(area,'input',undefined,'timeline-slider');
-    slider.type='range';slider.min=0;slider.setAttribute('aria-label','平移时间轴');
-    slider.oninput=()=>pan(+slider.value);
+    area.id='ab2-timeline-area';
+    const slider=make(area,'div',undefined,'timeline-slider');
+    slider.setAttribute('aria-label','平移时间轴');slider.tabIndex=0;
+    const dots=make(slider,'canvas'),thumb=make(slider,'div',undefined,'timeline-thumb');
+    dots.style.cssText='position:absolute;inset:0;width:100%;height:100%';
+    thumb.style.cssText='position:absolute;inset:0;background:rgba(85,156,255,.34);border:1.5px solid rgba(153,202,255,.82);border-radius:999px;box-sizing:border-box';
+    let bands=[],trackDrag;
+    const trackCoord=e=>localPoint(slider,e.clientX,e.clientY)[vertical?1:0];
+    function trackSize(){return vertical?slider.clientHeight:slider.clientWidth}
+    function paintTrack(){
+        const len=trackSize();if(!len||!dots.getContext)return;
+        const c=canvasContext(dots,slider.clientWidth,slider.clientHeight),used=new Set();
+        c.fillStyle='#ffbb63';
+        for(const b of bands.slice(1)){
+            const x=b.p*len;
+            if(used.has(Math.round(x)))continue;
+            used.add(Math.round(x));c.beginPath();c.arc(vertical?10:x,vertical?x:10,3,0,2*Math.PI);c.fill();
+        }
+    }
+    function moveThumb(){
+        const len=trackSize(),w=Math.min(len,Math.max(24,len*span/extent));
+        const start=(len-w)*offset()/Math.max(1,extent-span);
+        Object.assign(thumb.style,{left:(vertical?0:start)+'px',top:(vertical?start:0)+'px',width:vertical?'100%':w+'px',height:vertical?w+'px':'100%'});
+    }
+    slider.onpointerdown=e=>{
+        e.preventDefault();slider.setPointerCapture(e.pointerId);
+        const pos=trackCoord(e);
+        if(e.target!==thumb){pan(pos/trackSize()*extent-span/2);render()}
+        trackDrag=[pos,offset()];
+    };
+    slider.onpointermove=e=>{
+        if(!trackDrag)return;
+        const w=vertical?thumb.offsetHeight:thumb.offsetWidth;
+        pan(trackDrag[1]+(trackCoord(e)-trackDrag[0])*(extent-span)/Math.max(1,trackSize()-w));render();
+    };
+    slider.onlostpointercapture=slider.onpointercancel=slider.onpointerup=()=>trackDrag=null;
+    slider.onkeydown=e=>{if(e.key.startsWith('Arrow')){e.preventDefault();pan(offset()+(/Right|Down/.test(e.key)?80:-80))}};
     const info=make(root,'details',undefined,'step-info');
     make(info,'summary','选中步骤详情');
     const detail=make(info,'p'),reveal=button(info,'展开所在组','show-group',()=>{
@@ -379,10 +455,20 @@ function installTimelineUI(host,t) {
     #ab2-timeline-scroll span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #ab2-rewind-ui button[hidden],#ab2-rewind-ui input[hidden],#ab2-bird[hidden],#ab2-timeline-map[hidden]{display:none!important}
     #ab2-bird{box-sizing:border-box;position:absolute;z-index:3;right:12px;bottom:14px;width:min(260px,45%);background:#0b111bef;border:1px solid #53667c;border-radius:9px;box-shadow:0 6px 20px #0008;overflow:hidden}
-    #ab2-bird>div{white-space:nowrap;overflow:hidden;height:30px;box-sizing:border-box;background:#233040;padding:3px 8px;font-size:13px;line-height:24px;touch-action:none;cursor:move}
-    #ab2-bird button{float:right;padding:0 7px;line-height:22px;margin:0 0 0 4px;font-size:14px}
+    #ab2-bird>div{display:flex;align-items:center;justify-content:space-between;height:28px;box-sizing:border-box;background:#233040;padding:0 6px 0 10px;font-size:13px;touch-action:none;cursor:move}
+    #ab2-bird>div>button{all:unset!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:22px!important;height:22px!important;border-radius:6px!important;cursor:pointer!important}
+    #ab2-bird>div>button:hover,#ab2-bird>div>button:focus-visible{background:#ffffff24!important}
+    #ab2-bird svg,#ab2-bird b{pointer-events:none}
+    #ab2-bird b{margin-right:auto}
+    #ab2-bird [data-resize]{color:rgba(210,232,255,.28)}
+    #ab2-bird [data-resize]:hover,#ab2-bird [data-resize]:active{color:rgba(147,221,235,.78)}
+    #ab2-bird [data-resize] svg{position:absolute;inset:0}
+    #ab2-bird.fold{border-radius:15px;background:#233040bb;backdrop-filter:blur(8px)}
+    #ab2-bird.fold>div{height:100%;padding:0;gap:10px;justify-content:center;background:transparent}
+    #ab2-bird.fold.side>div{flex-direction:column}
+    #ab2-bird.fold [data-resize],#ab2-bird.fold>div>#ab2-bird-close,#ab2-bird.fold b,#ab2-bird:not(.fold)>div>svg{display:none!important}
     #ab2-timeline-map{width:100%;height:clamp(95px,15vh,158px);vertical-align:top}
-    #ab2-shell #ab2-timeline-slider,#ab2-timeline-slider{appearance:auto;accent-color:#88bce8;margin:0;padding:0;max-width:100%;min-width:0;min-height:0;flex:none}
+    #ab2-shell #ab2-timeline-slider,#ab2-timeline-slider{position:relative;touch-action:none;cursor:pointer;border-radius:12px;background:#222f40;margin:0;padding:0;max-width:100%;min-width:0;min-height:0;flex:none}
     #ab2-rewind-ui .ab2-tools{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:.9em}
     #ab2-rewind-ui .ab2-tools label{display:inline-flex;align-items:center;gap:4px}
     .ab2-subchain{position:absolute;box-sizing:border-box;background:#47cabc0b;border:2px solid #63cbbb;border-radius:12px;transform-origin:0 0;pointer-events:none}
@@ -404,9 +490,13 @@ function installTimelineUI(host,t) {
     const birdInputs=[];
     function sizeMini(){
         const [w,h]=birdSize(pref,vertical,vw,vh);
-        mini.style.width=w+'px';
-        mini.style.height=map.hidden?'auto':h+'px';
-        map.style.height=Math.max(1,h-(handle.offsetHeight||30)-2)+'px';
+        const edge=pref.birdSnapEdge;
+        const [x,y,W,H]=birdBounds(edge,map.hidden,mini.offsetLeft,mini.offsetTop,w,h,area.clientWidth||vw,area.clientHeight||vh);
+        mini.className=map.hidden?'fold '+(['left','right'].includes(edge)?'side':''):'';
+        mini.style.width=W+'px';mini.style.height=H+'px';
+        if(edge||mini.style.left)placeMini(x,y);
+        map.style.height=Math.max(1,H-30)+'px';
+        toggle.style.setProperty?.('transform','rotate('+(map.hidden?({left:-90,right:90,top:0}[edge]??180):0)+'deg)','important');
         birdInputs.forEach((input,i)=>input.value=pref[vertical?'birdPortrait':'birdLandscape'][i]);
     }
     function layout(){
@@ -416,7 +506,7 @@ function installTimelineUI(host,t) {
 
         if(pref.rememberMini&&Array.isArray(pref.position)&&pref.position.every(Number.isFinite))placeMini(...pref.position);
         mini.hidden=pref.navigation==='slider';slider.hidden=pref.navigation==='map';
-        slider.style.cssText=vertical?'width:18px;height:100%;writing-mode:vertical-lr':'height:18px;width:100%';
+        slider.style.cssText=vertical?'width:20px;height:100%':'height:20px;width:100%';
         vw=view.clientWidth||800;vh=view.clientHeight||height;
         span=vertical?vh:vw;
         sizeMini();
@@ -437,7 +527,8 @@ function installTimelineUI(host,t) {
         world.style.width=plane.width+'px';
         world.style.height=plane.height+'px';
         lane.dataset.axis=vertical?'y':'x';lane.dataset.count=nodes.length;
-        slider.max=Math.max(0,extent-span);slider.disabled=extent<=span;
+        bands=timelineGrid(nodes,pref.gridMode,zoom,vertical?oy:ox,extent);
+        paintTrack();
         boxes.replaceChildren();collapse.hidden=!geometry.frames.length;
         for(const f of geometry.frames){
             const box=make(boxes,'div');box.className='ab2-subchain';box.style.cssText=position(f);if(!pref.animate)box.style.animation='none';if(!pref.frame)box.style.borderColor='transparent';
@@ -475,7 +566,7 @@ function installTimelineUI(host,t) {
         });
     }
     function drawMap(){
-        slider.value=offset();
+        moveThumb();
         if(mini.hidden||map.hidden||!map.getContext||!map.clientWidth)return;
         const w=map.clientWidth,h=map.clientHeight,c=canvasContext(map,w,h);
         projection=cameraProjection(plane,w,h,vw,vh,sx(),sy());
@@ -508,7 +599,7 @@ function installTimelineUI(host,t) {
         mini.style.bottom=mini.style.right='auto';
     }
     handle.onpointerdown=e=>{
-        if(e.target!==handle)return;
+        if(e.target!==handle)return;mini.style.transition='';
         handle.setPointerCapture(e.pointerId);const [x,y]=localPoint(area,e.clientX,e.clientY);grab=[x-mini.offsetLeft,y-mini.offsetTop];
     };
     handle.onpointermove=e=>{if(grab){const [x,y]=localPoint(area,e.clientX,e.clientY);placeMini(x-grab[0],y-grab[1])}};
@@ -518,7 +609,8 @@ function installTimelineUI(host,t) {
         grip.style.cssText='position:absolute;touch-action:none;cursor:'+dir+'-resize;'+
             (x?(x<0?'left':'right')+':0;width:'+(y?12:6)+'px;':'left:12px;right:12px;')+
             (y?(y<0?'top':'bottom')+':0;height:'+(x?12:6)+'px;':'top:12px;bottom:12px;')+
-            (x&&y?'background:#83d8ec88':'');
+            '';
+        if(x&&y)grip.innerHTML=icon('<path d="M4 12A8 8 0 0 1 12 4" stroke-width="3.5"/>').replace('<svg ','<svg style="transform:translate('+ (x>0?-4:0)+'px,'+(y>0?-4:0)+'px) scale('+(-x)+','+(-y)+')" ');
         let drag;
         grip.onpointerdown=e=>{
             if(map.hidden||e.isPrimary===false)return;
@@ -532,13 +624,20 @@ function installTimelineUI(host,t) {
             const next=resizedBird(pref,vertical,w+x*(px-a),h+y*(py-b));
             const [W,H]=birdSize(next,vertical);
             if(W===mini.offsetWidth&&H===mini.offsetHeight)return;
-            pref=next;sizeMini();placeMini(l+(x<0?w-W:0),t+(y<0?h-H:0));
+            pref={...next,birdSnapEdge:null};sizeMini();placeMini(l+(x<0?w-W:0),t+(y<0?h-H:0));
             if(pref.rememberMini)pref.position=[mini.offsetLeft,mini.offsetTop];
             save({timelineView:pref});drawMap();
         };
         grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=()=>{drag=null};
     }
-    handle.onpointerup=handle.onpointercancel=()=>{grab=null;if(pref.rememberMini)save({timelineView:{...pref,position:[mini.offsetLeft,mini.offsetTop]}})};
+    handle.onpointerup=handle.onpointercancel=()=>{
+        if(!grab)return;
+        grab=null;
+        pref.birdSnapEdge=snapBird(mini.offsetLeft,mini.offsetTop,mini.offsetWidth,mini.offsetHeight,area.clientWidth,area.clientHeight);
+        mini.style.transition='left .14s,top .14s';
+        if(pref.rememberMini)pref.position=[mini.offsetLeft,mini.offsetTop];
+        sizeMini();save({timelineView:pref});
+    };
     const mapXY=e=>{
         return localPoint(map,e.clientX,e.clientY);
     };
@@ -574,6 +673,15 @@ function installTimelineUI(host,t) {
             links.style.left=sx()+'px';links.style.top=sy()+'px';
             links.style.width=vw+'px';links.style.height=vh+'px';
             const c=canvasContext(links,vw,vh);
+            c.save();c.lineWidth=1;c.strokeStyle='rgba(130,195,165,.24)';c.beginPath();
+            for(const b of bands.slice(1)){
+                const x=b.start-offset();if(x<0||x>span)continue;
+                c.moveTo(vertical?0:x,vertical?x:0);c.lineTo(vertical?vw:x,vertical?x:vh);
+            }
+            c.stroke();c.font='13px sans-serif';c.textBaseline='top';c.fillStyle='#bbdacf';
+            for(const [x,label] of gridLabels(bands,offset(),span,t=>vertical?16:c.measureText(t).width))
+                c.fillText(label,vertical?6:x,vertical?x:6);
+            c.restore();
             c.translate(ox-sx(),oy-sy());c.scale(zoom,zoom);drawEdges(c,zoom,false);
         }
         lane.replaceChildren();
@@ -674,7 +782,9 @@ function installTimelineUI(host,t) {
     button(bar,'−','zoom-out',()=>zoomTo(zoom/1.15));
     const reset=button(bar,'100%','zoom-reset',()=>{zoomTo(1);focus(selected)});
     button(bar,'+','zoom-in',()=>zoomTo(zoom*1.15));
-    const nav=select(bar,{both:'小窗和滑条',map:'仅鸟瞰小窗',slider:'仅纯色滑条'});nav.id='ab2-map-mode';
+    const gridModes={gameDay:'游戏内时间',realDate:'现实日期',saveSegment:'导入存档分段',none:'关闭分格'};
+    const grid=select(bar,gridModes);grid.id='ab2-grid-mode';grid.onchange=()=>change('gridMode',grid.value);
+    const nav=select(bar,{both:'小窗和滑条',map:'仅鸟瞰小窗',slider:'仅滑条'});nav.id='ab2-map-mode';
     const opts=make(root,'div');opts.className='ab2-tools';root.insertBefore?.(opts,area);
     const inner=select(make(opts,'label','组内 '),{line:'不折叠',s:'S 型',w:'紧凑 W 型',point:'尖角 S 型'});
     inner.id='ab2-inner-fold';
@@ -692,8 +802,10 @@ function installTimelineUI(host,t) {
     innerN.onchange=()=>change('innerCount',foldCount(innerN.value));
     nearby.onchange=()=>change('scope',nearby.value);
     nav.onchange=()=>{map.hidden=false;change('navigation',nav.value)};
-    button(handle,'×','bird-close',()=>change('navigation','slider'));
-    button(handle,'⌄','bird-toggle',()=>{map.hidden=!map.hidden;sizeMini();drawMap()});
+    const toggle=button(handle,'','bird-toggle',()=>{map.hidden=!map.hidden;toggle.title=map.hidden?'展开':'收起';sizeMini();drawMap()});
+    toggle.title='收起';toggle.innerHTML=icon('<path d="M3 6L8 11L13 6"/>');
+    const closeBird=button(handle,'','bird-close',()=>change('navigation','slider'));
+    closeBird.title='关闭';closeBird.innerHTML=icon('<path d="M4 4L12 12M4 12L12 4"/>');
     merge.onchange=()=>{expanded.clear();change('merge',merge.value)};
     let timer;
     view.onscroll=()=>{render();clearTimeout(timer);timer=setTimeout(()=>t.log('scroll','settled',{count:Math.floor(offset())}),180)};
@@ -890,6 +1002,39 @@ function installTimelineUI(host,t) {
     const advanced=make(root,'details',undefined,'rewind-advanced');
     make(advanced,'summary','⚙️ 高级选项');
     advanced.ontoggle=()=>t.log('advanced',advanced.open?'open':'close');
+    if(backup){
+        const panel=make(advanced,'details',undefined,'history-sources');
+        make(panel,'summary','从历史存档生成回溯差分链');
+        const picks=make(panel,'div'),legacy=make(panel,'details');
+        make(legacy,'summary','展开旧式原生槽');
+        const old=make(legacy,'div'),selected=new Set(),legacySelected=new Set();
+        function choices(parent,sources,set){
+            parent.replaceChildren();set.clear();
+            for(const src of sources){
+                const c=make(make(parent,'label',src.title),'input');
+                c.type='checkbox';c.onchange=()=>c.checked?set.add(src):set.delete(src);
+            }
+        }
+        button(panel,'读取可选存档','history-list',async()=>{
+            choices(picks,backup.service.historySources(await backup.game.keys()||[],await backup.store.list()),selected);
+        });
+        legacy.ontoggle=()=>choices(old,legacy.open?backup.service.historySources([],[],backup.service.readLegacyNativeSlots()):[],legacySelected);
+        const preview=make(make(panel,'label','用离屏沙箱补齐正文'),'input');preview.type='checkbox';
+        const message=make(panel,'p');
+        let task;
+        t.generate=async sources=>{
+            if(task)throw Error('正在建链');
+            task=new AbortController();
+            try{
+                const result=await t.buildHistory(sources,{preview:preview.checked,signal:task.signal,confirm:m=>host.confirm(m),
+                    progress:(i,n,label)=>message.textContent=label+' '+i+'/'+n});
+                if(result.length)await refresh(result[0].sessionId);
+                return message.textContent='已生成 '+result.length+' 条时间线';
+            }catch(e){message.textContent=e.message;throw e}finally{task=null}
+        };
+        button(panel,'对已选存档生成回溯差分链','history-build',()=>t.generate([...selected,...legacySelected]));
+        button(panel,'取消生成','history-cancel',()=>task?.abort());
+    }
     const heat=make(advanced,'div',undefined,'rewind-heat');
     button(heat,'开始预热','preheat-start',()=>t.preheat());
     button(heat,'预热状态','preheat-refresh',()=>notice.textContent='缓存 '+t.status().cached+' 帧');
@@ -997,7 +1142,7 @@ function installTimelineUI(host,t) {
         if(k==='pixels'){const demo=make(part.parent,'span','森林 #25');controls.push(()=>demo.style.fontSize=pref.pixels[i]+'px')}
     });
     field('farIcons','极远保留标记');
-    section('07 鸟瞰与导航');field('navigation','导航',{both:'小窗和滑条',map:'仅小窗',slider:'仅滑条'});
+    section('07 鸟瞰与导航');field('gridMode','背景分格',gridModes);field('navigation','导航',{both:'小窗和滑条',map:'仅小窗',slider:'仅滑条'});
     field('birdSyncAspect','自动同步外框与查看窗口比例');
     for(const [i,key,label,min,max] of [[0,'birdWidth','宽度 px',110,650],[1,'birdHeight','高度 px',70,500]]){
         const input=make(make(part.parent,'label',label),'input');
@@ -1011,7 +1156,7 @@ function installTimelineUI(host,t) {
     }
     part.keys.add('birdLandscape');part.keys.add('birdPortrait');
     field('opacity','白框填充 %',[0,90]);field('rememberMini','记住小窗位置');
-    button(part.parent,'恢复鸟瞰默认尺寸与位置','reset-map',()=>{mini.style.left=mini.style.top='';mini.style.right='12px';saveView({...pref,birdLandscape:[260,145],birdPortrait:[145,260],birdSyncAspect:true,position:null})});
+    button(part.parent,'恢复鸟瞰默认尺寸与位置','reset-map',()=>{mini.style.left=mini.style.top='';mini.style.right='12px';saveView({...pref,birdLandscape:[260,145],birdPortrait:[145,260],birdSyncAspect:true,birdSnapEdge:null,position:null})});
     fields('small',timelineFields,'08 小格显示内容');
     fields('big',groupFields,'09 折叠大格显示内容');
     field('showName','名称');field('showSize','步数');
@@ -1146,7 +1291,7 @@ function installTimelineUI(host,t) {
         }
         if(!['straight','auto','1','2','3','4'].includes(pref.turn))pref.turn='auto';
         fold.value=pref.fold;turns.value=pref.count;inner.value=pref.inner;innerN.value=pref.innerCount;innerN.disabled=pref.inner==='line';
-        nav.value=pref.navigation;nearby.value=pref.scope;
+        grid.value=pref.gridMode;nav.value=pref.navigation;nearby.value=pref.scope;
         for(const k in flags)flags[k].checked=!!pref[k];
         flags.autoTurn.disabled=pref.fold==='line';turns.disabled=pref.fold==='line'||pref.autoTurn;
         nearby.disabled=pref.autoMerge||pref.merge==='none';

@@ -409,6 +409,7 @@ function installActions(api) {
 
     button(s.backupUI, '刷新槽位', slots, 'ab2-native-refresh');
 
+    if(typeof mountTimeline==='function')button(s.backupUI,'对已选存档生成回溯差分链',async()=>say(await api.timeline.generate(service.historySources(chosen,[]))),'ab2-native-history');
     const legacy = el(s.backupUI, 'details');
     el(legacy, 'summary', '旧式原生槽位（展开读取）');
     const legacyNote = el(legacy, 'p');
@@ -466,7 +467,7 @@ function installActions(api) {
             all,
             onlySaved,
             selection: ctx.selection,
-            nativeKeys: chosen,
+            nativeKeys: chosen,filename:archiveName.value,
             signal,
             progress: say,
             checkChanged: () => {
@@ -483,6 +484,12 @@ function installActions(api) {
         }
     }
 
+    const nameLabel=el(s.fullExport,'label','备份包名称 ');
+    const archiveName=el(nameLabel,'input','','ab2-export-filename');
+    archiveName.type='text';archiveName.placeholder='AutoBackup';
+    el(nameLabel,'span','.zip');
+    archiveName.oninput=selectionChanged;
+    button(s.fullExport,'恢复默认名',()=>{archiveName.value='';selectionChanged()},'ab2-default-name');
     button(s.fullExport, '准备换机完整备份包', pack, 'ab2-full-export-prepare');
     const emergency = button(
         s.fullExport,

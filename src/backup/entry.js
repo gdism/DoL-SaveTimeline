@@ -44,7 +44,13 @@ function mountBackup() {
     const backupGlobal = constants.STORAGE.globals.backup;
     const rewindGlobal = constants.STORAGE.globals.rewind;
 
-    if (window[backupGlobal] || !window.SugarCube?.State || !document.querySelector('#ui-bar-body')) {
+    if(window[backupGlobal]){
+        // An older installed profile may have mounted before this restore shell.
+        if(!window[backupGlobal].service.historySources && window.modUtils?.getModListNameNoAlias?.().includes(RESTORE_SHELL))
+            setTimeout(()=>detectFullRestore(window,window[backupGlobal]).catch(e=>console.error('[FullRestore]',e)),0);
+        return;
+    }
+    if (!window.SugarCube?.State || !document.querySelector('#ui-bar-body')) {
         return;
     }
 
@@ -139,6 +145,7 @@ function mountBackup() {
 
         window[backupGlobal] = api;
         installActions(api);
+        setTimeout(()=>detectFullRestore(window,api).catch(e=>console.error('[FullRestore]',e)),0);
         registerThirdPartyBackupMapping(window, constants, auditLog);
 
         if (window[rewindGlobal]) {
