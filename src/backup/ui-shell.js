@@ -22,7 +22,7 @@ function installAutoBackupShell(host, api, hooks) {
     const SHELL_ID = 'ab2-shell';
     const TABS = [
         { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
-        { key: 'rewind', label: '回溯', hint: '回溯功能暂未启用。' },
+        { key: 'rewind', label: '回溯', get hint(){return api.timeline?'查看可视时间轴、多选筛选并回溯到任意已记录步骤。':'回溯功能暂未启用。'} },
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
         { key: 'restore', label: '恢复与导入', hint: '导入全量备份 ZIP、导入单个 .save 存档，或核对/继续/撤回之前的导入操作。' },
         { key: 'settings', label: '设置', hint: '调整入口、页签顺序和默认页面。' },
@@ -223,8 +223,8 @@ function installAutoBackupShell(host, api, hooks) {
         const data = value || {};
         const valid = list => [...new Set(Array.isArray(list) ? list.filter(k => keys.includes(k)) : [])];
         const old = ['library','backup','restore','settings','other','help','rewind'];
-        const legacy = !data.mainEdited && Array.isArray(data.main) && data.main.length===old.length &&
-            old.every((k,i)=>data.main[i]===k);
+        const legacy = data.mainEdited!==true && Array.isArray(data.main) && data.main.length===old.length &&
+            [old,['backup','restore','rewind','library','settings','other','help']].some(order=>order.every((k,i)=>data.main[i]===k));
         const main = legacy ? keys.slice() : [...new Set([...valid(data.main), ...keys])];
         const native = Array.isArray(data.native) ? valid(data.native) : ['settings'];
         const allowed = (key, list) => list.includes(key === 'library-implicit' ? 'library' : key);
@@ -762,7 +762,7 @@ function installAutoBackupShell(host, api, hooks) {
             const heatBox = doc.getElementById('ab2-rewind-heat');
             if (heatBox && !heatBox.getAttribute?.('data-ab2-hint-added')) {
                 heatBox.setAttribute('data-ab2-hint-added', '1');
-                makeBudgetHint(heatBox, '10 项回溯窗口数值参数已集中收进「其他」页填写。', 'ab2-other-budget-preheat');
+                makeBudgetHint(heatBox, '下方锚点和高级性能参数与「其他」页同步。', 'ab2-other-budget-preheat');
             }
         } else {
             if (slots.rewindAbsent) slots.rewindAbsent.hidden = false;

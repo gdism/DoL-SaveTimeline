@@ -147,6 +147,9 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     assert.equal(lane.children.length,44);
     assert.equal(id('view-small-4').checked,false);
     assert.equal(id('view-small-7').checked,true);
+    assert(!id('audit-quick')&&!id('audit-json').open&&id('audit-actions').hidden);
+    assert(!id('rewind-settings')&&!id('inspect'));
+    for(let n=1;n<=18;n++)assert(id('rewind-advanced').children.includes(id('pref-panel-'+n)));
     assert.equal(id('rewind-advanced').children[1],id('rewind-heat'));
     assert.match(lane.children.find(c=>c.id==='ab2-moment-9997').style.border,/2dd4bf/);
     assert.equal(id('rewind-apply').disabled,true);
@@ -191,7 +194,7 @@ test('full display metadata stays scalar and survives transfer with edited bookm
     host.SugarCube.Story={get:()=>({description:()=> '树林'})};
     step(1);await api.flush();
     assert.equal(rows.get(1).display.cnTitle,'树林');
-    store.headers=async()=>[{cnTitle:'树林',bookmarkNote:'岔路',star:true}];
+    store.headers=async()=>[{seq:1,cnTitle:'树林',bookmarkNote:'岔路',star:true}];
     const create=new Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-transfer']
         .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return timelineTransfer')();
     const t=create(host,store,'test',()=>{});
@@ -257,4 +260,53 @@ test('inspection is passive, validates dependencies, stops on quota, corruption,
  const ac=new AbortController();ac.abort();await assert.rejects(run({signal:ac.signal}),/取消/);
  const stale=await run({copy:true,confirm:()=>true,progress:()=>session.updatedAt=1});
  assert.match(stale.问题.join(),/过期/);assert.equal(writes,1);
+});
+test('M5 controller suppresses capture hooks during setup and releases on error',async()=>{
+ const {api,S,host,step,events}=fixture();step(1);await api.flush();
+ S.expired=[];S.temporary={flag:7};S.variables.money=13;S.prng.pull=42;
+ const before=structuredClone([S.variables,S.temporary,S.prng,S.history,S.activeIndex,api.status().session]);
+ const frames=Array.from({length:65},(_,i)=>({frame:{title:'Forest',variables:{money:i}},header:{}}));
+ const prev=host.document;
+ // Re-enter via a getter during sandbox setup, before the first await.
+ host.document={getElementById(){
+    events[':onloadsave.ab2tl']();events[':passagestart.ab2tl']();
+    events[':enginego.ab2tl']({succeded:true,offset:-1});events[':passageend.ab2preview']({});
+    return null;
+ }};
+ await assert.rejects(api.extract(frames,1,{}),/不支持隔离/);
+ assert.deepEqual([S.variables,S.temporary,S.prng,S.history,S.activeIndex,api.status().session],before);
+ host.document=prev;events[':onloadsave.ab2tl']();assert.equal(api.status().session,null);
+});
+
+test('M6 missing middle header and remapped compressed attachment',async()=>{
+ const {host,api,rows,step,store}=fixture();
+ for(let i=1;i<=3;i++)step(i);await api.flush();
+ rows.get(3).linkedBackupId='old';rows.get(3).badgeKind='snapshot';
+ store.headers=async()=>[{seq:1,preview:'一'},{seq:3,preview:'三',linkedBackupId:'old'}];
+ let saved;
+ store.run=async(_,mode,fn)=>fn(()=>({add:r=>saved=r}));
+ const create=Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-transfer']
+    .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return timelineTransfer')();
+ const transfer=create(host,store,'test',()=>{}),bytes=await transfer.pack(api.status().session);
+ assert.equal(await transfer.importFiles([{backupId:'old',bytes}],new Map([['old','new']])),1);
+ const data=await transfer.unpack(saved.gzChainBytes);
+ assert.equal(saved.backupId,'new');assert(!data.rows[1].display?.preview);
+ assert.equal(data.rows[2].display.preview,'三');assert.equal(data.rows[2].linkedBackupId,'new');
+ assert.equal(data.rows[2].display.linkedBackupId,'new');
+});
+test('M4 corrupt digest at #38 affects #39-40 only before next anchor',async()=>{
+ const [inspect,header,summary]=Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store','rewind/timeline-controller']
+    .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return [inspectTimeline,stepHeader,auditSummary]')();
+ const {api,rows,step,host}=fixture();api.configure({anchorInterval:8});
+ for(let n=1;n<=65;n++)step(n);await api.flush();
+ const s=api.status().session;
+ rows.get(38).sha256='corrupt';
+ const store={range:()=>0,run:async(names,mode,fn)=>{
+     assert.equal(mode,'readonly');let result;
+     fn(()=>({count(){const q={result:65};queueMicrotask(()=>q.onsuccess?.());return q}}),v=>result=v);
+     await Promise.resolve();return result;
+ },get:async(name,key)=>name==='sessions'?s:name==='steps'?rows.get(key[1]):header(rows.get(key[1]))};
+ const r=await inspect(host,{store,params:api.params},s.sessionId,{full:true});
+ assert.equal(r.重建,62);assert.equal(r.连续有效,37);
+ assert.deepEqual(r.异常.map(x=>x.n),[38,39,40]);assert.match(summary(r),/#38（摘要不符）、#39～#40（受 #38 影响无法回放）/);
 });

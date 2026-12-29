@@ -15,11 +15,25 @@ function localPoint(el,x,y){
 function stepIdentity(r){
     return JSON.stringify([r.sessionId,r.seq,r.title,r.capturedAt,r.payloadBytes,r.kind,r.day,r.gameTime]);
 }
+function birdSize(p,v,w,h){
+    if(!p.birdSyncAspect)return p[v?'birdPortrait':'birdLandscape'];
+    const k=Math.min(.42,420/Math.max(w,h),Math.sqrt(37700/(w*h)));
+    return [w*k,h*k];
+}
+function resizedBird(p,v,w,h){
+    return {...p,birdSyncAspect:false,[v?'birdPortrait':'birdLandscape']:[
+        Math.round(Math.max(110,Math.min(650,w))),Math.round(Math.max(70,Math.min(500,h)))]};
+}
 function timelinePreferences(saved){
     const p={...timelineDefaults,...saved};
     for(const [k,v] of Object.entries(timelineDefaults))if(typeof v==='boolean'&&typeof p[k]!=='boolean')p[k]=v;
     for(const [k,min,max] of [['birdWidth',140,650],['birdHeight',70,400],['opacity',0,90],['previewRows',1,8],['previewLimit',1,240]])
         if(!Number.isInteger(p[k])||p[k]<min||p[k]>max)p[k]=timelineDefaults[k];
+    for(const k of ['birdPortrait','birdLandscape']){
+        const pair=saved?.[k];
+        if(!Array.isArray(pair)||pair.length!==2||!pair.every(Number.isInteger)||pair[0]<110||pair[0]>650||pair[1]<70||pair[1]>500)
+            p[k]=k==='birdLandscape'?[p.birdWidth,p.birdHeight]:timelineDefaults[k];
+    }
     // 1.2.0 persisted the entire defaults even when only a fold option changed.
     if(saved?.textRevision!==2){
         if(JSON.stringify(saved?.pixels)==='[7,9,12]')p.pixels=timelineDefaults.pixels;
@@ -36,7 +50,9 @@ function timelinePreferences(saved){
     for(const k of ['count','innerCount'])p[k]=foldCount(+p[k]||timelineDefaults[k]);
     for(const k of ['autoTurn','autoMerge','overview'])p[k]=p[k]===true;
     for(const k of ['showName','showSize'])if(typeof p[k]!=='boolean')p[k]=Array.isArray(p.big)&&p.big.includes(1);
-    if(!['near','all','open'].includes(saved?.scope))p.scope=p.overview?'all':'near';
+    if(!['near','all','open'].includes(saved?.scope)||
+        (saved.scope==='near'&&saved.scopeRevision!==2&&!saved.scopeEdited))p.scope='all';
+    p.scopeRevision=2;
     for(const k of ['low','high','radius'])if(!Number.isInteger(p[k])||p[k]<0||p[k]>(k==='radius'?100000:240))p[k]=timelineDefaults[k];
     for(const k of ['pixels','levels'])if(!Array.isArray(p[k])||p[k].length!==3||!p[k].every((x,i,a)=>Number.isFinite(x)&&x>=(k==='pixels'?1:0)&&x<=(k==='pixels'?40:240)&&(!i||x>=a[i-1])))p[k]=timelineDefaults[k];
     if(p.low>p.high){p.low=75;p.high=118}
@@ -113,7 +129,7 @@ function chainGeometry(groups,pref,n,vertical,width,height,expanded){
     }
     for(const [i,g] of base.entries()){
         const key=g.first.seq+'-'+g.end.seq;
-        if(g.items.length===1||!expanded.has(key)){
+        if((g.items.length===1&&!g.near)||!expanded.has(key)){
             g.main+=shift;include(g);nodes.push(g);continue;
         }
         const inner=g.items.map(r=>({first:r,end:r,items:[r],parent:key}));
@@ -173,7 +189,7 @@ function foldedChain(groups,mode,count,vertical,width,height){
 }
 const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积','正文首句'];
 const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积','首尾正文'];
-const timelineDefaults={small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
+const timelineDefaults={scope:'all',scopeRevision:2,small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,details:[1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdSyncAspect:true,birdLandscape:[260,145],birdPortrait:[145,260],birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
 function realStamp(r,full=false){
     if(r.inherited)return '接管自原存档';
     if(!r.capturedAt)return '';
@@ -232,9 +248,9 @@ function viewGroups(rows,active,p,z,manual){
         for(const r of base.items){
             const mark=manual.get(r.seq);
             const override=mark===true&&p.keepOpen||mark===false&&p.keepClosed?mark:null;
-            const state=override===null?scope==='near'&&Math.abs(r.seq-active)<=p.radius?'single':scope==='open'?'auto':'group':String(override);
-            if(state!==last||state==='single'){
-                part={label:base.label,first:r,items:[],open:state==='true'||state==='auto'};
+            const state=override===null?scope==='near'&&Math.abs(r.seq-active)<=p.radius?'near':scope==='open'?'auto':'group':String(override);
+            if(state!==last){
+                part={label:base.label,first:r,items:[],near:state==='near'&&base.items.length>1,open:state==='true'||state==='auto'||state==='near'&&base.items.length>1};
                 groups.push(part);last=state;
             }
             part.items.push(r);part.end=r;
@@ -362,8 +378,8 @@ function installTimelineUI(host,t) {
     #ab2-timeline-scroll button.multicolor:before{content:"";position:absolute;inset:-4px;padding:5px;border-radius:inherit;background:var(--rim);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;pointer-events:none}
     #ab2-timeline-scroll span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #ab2-rewind-ui button[hidden],#ab2-rewind-ui input[hidden],#ab2-bird[hidden],#ab2-timeline-map[hidden]{display:none!important}
-    #ab2-bird{position:absolute;z-index:3;right:12px;bottom:14px;width:min(260px,45%);background:#0b111bef;border:1px solid #53667c;border-radius:9px;box-shadow:0 6px 20px #0008;overflow:hidden}
-    #ab2-bird>div{background:#233040;padding:3px 8px;font-size:13px;line-height:24px;touch-action:none;cursor:move}
+    #ab2-bird{box-sizing:border-box;position:absolute;z-index:3;right:12px;bottom:14px;width:min(260px,45%);background:#0b111bef;border:1px solid #53667c;border-radius:9px;box-shadow:0 6px 20px #0008;overflow:hidden}
+    #ab2-bird>div{white-space:nowrap;overflow:hidden;height:30px;box-sizing:border-box;background:#233040;padding:3px 8px;font-size:13px;line-height:24px;touch-action:none;cursor:move}
     #ab2-bird button{float:right;padding:0 7px;line-height:22px;margin:0 0 0 4px;font-size:14px}
     #ab2-timeline-map{width:100%;height:clamp(95px,15vh,158px);vertical-align:top}
     #ab2-shell #ab2-timeline-slider,#ab2-timeline-slider{appearance:auto;accent-color:#88bce8;margin:0;padding:0;max-width:100%;min-width:0;min-height:0;flex:none}
@@ -374,7 +390,7 @@ function installTimelineUI(host,t) {
     @media(prefers-reduced-motion:no-preference){.ab2-subchain{animation:ab2-open .21s ease-out}@keyframes ab2-open{from{opacity:0;clip-path:inset(0 45%)}to{opacity:1;clip-path:inset(0)}}}
     #ab2-preheat-params label{display:flex;justify-content:space-between;gap:10px;margin:5px}
     #ab2-preheat-params input{width:10em}
-    #ab2-rewind-settings summary{cursor:pointer;color:#93ddeb;padding:7px} #ab2-rewind-settings details{margin:5px 0;padding:5px;border:1px solid #44505d} #ab2-rewind-settings label{display:inline-flex;align-items:center;gap:5px;padding:5px}
+    #ab2-rewind-advanced summary{cursor:pointer;color:#93ddeb;padding:7px} #ab2-rewind-advanced details{margin:5px 0;padding:5px;border:1px solid #44505d} #ab2-rewind-advanced label{display:inline-flex;align-items:center;gap:5px;padding:5px}
     `);
     bar.className='ab2-tools';
     const offset=()=>vertical?view.scrollTop||0:view.scrollLeft||0;
@@ -385,16 +401,25 @@ function installTimelineUI(host,t) {
         view.scrollTop=Math.max(0,Math.min(y,plane.height-vh));
     }
     function pan(n){move(vertical?sx():n,vertical?n:sy())}
+    const birdInputs=[];
+    function sizeMini(){
+        const [w,h]=birdSize(pref,vertical,vw,vh);
+        mini.style.width=w+'px';
+        mini.style.height=map.hidden?'auto':h+'px';
+        map.style.height=Math.max(1,h-(handle.offsetHeight||30)-2)+'px';
+        birdInputs.forEach((input,i)=>input.value=pref[vertical?'birdPortrait':'birdLandscape'][i]);
+    }
     function layout(){
         vertical=pref.axis==='y'||pref.axis==='auto'&&((host.innerWidth||1000)<640||host.innerHeight>host.innerWidth||area.clientWidth<580);
         const height=Math.max(300,Math.min(600,(host.innerHeight||800)*.56));
         area.style.cssText='position:relative;display:flex;margin:10px 0;gap:6px;flex-direction:'+(vertical?'row':'column')+';height:'+height+'px';
-        mini.style.width='min('+pref.birdWidth+'px,65%)';map.style.height=Math.min(height-70,pref.birdHeight)+'px';
+
         if(pref.rememberMini&&Array.isArray(pref.position)&&pref.position.every(Number.isFinite))placeMini(...pref.position);
         mini.hidden=pref.navigation==='slider';slider.hidden=pref.navigation==='map';
         slider.style.cssText=vertical?'width:18px;height:100%;writing-mode:vertical-lr':'height:18px;width:100%';
         vw=view.clientWidth||800;vh=view.clientHeight||height;
         span=vertical?vh:vw;
+        sizeMini();
         const width=218,h=30+19*Math.max(1,pref.small.length+(!pref.small.includes(1)&&pref.anchorIcon?1:0),pref.big.length+1+(pref.anchorStrip?1:0))+19*(pref.previewEnabled&&(pref.small.includes(19)||pref.big.includes(9))?pref.previewRows-1:0);
         const {n}=timelineScale(pref,zoom,vertical?vw:vh,(vertical?width*1.35:h*1.22)+38);
         const {groups,open}=viewGroups(rows,active,pref,zoom,expanded);
@@ -416,7 +441,7 @@ function installTimelineUI(host,t) {
         boxes.replaceChildren();collapse.hidden=!geometry.frames.length;
         for(const f of geometry.frames){
             const box=make(boxes,'div');box.className='ab2-subchain';box.style.cssText=position(f);if(!pref.animate)box.style.animation='none';if(!pref.frame)box.style.borderColor='transparent';
-            button(box,'收起 ▴ '+f.group.items.length+' 步','collapse-'+f.group.first.seq,()=>{
+            button(box,'收起 ▴ '+f.group.label+' · '+(f.group.near?'当前附近 ':'')+f.group.items.length+' 步（#'+f.group.first.seq+'～#'+f.group.end.seq+'）','collapse-'+f.group.first.seq,()=>{
                 override(f.group,false);
             }).title=f.group.label;
         }
@@ -487,6 +512,32 @@ function installTimelineUI(host,t) {
         handle.setPointerCapture(e.pointerId);const [x,y]=localPoint(area,e.clientX,e.clientY);grab=[x-mini.offsetLeft,y-mini.offsetTop];
     };
     handle.onpointermove=e=>{if(grab){const [x,y]=localPoint(area,e.clientX,e.clientY);placeMini(x-grab[0],y-grab[1])}};
+    for(const dir of ['n','s','w','e','nw','ne','sw','se']){
+        const grip=make(mini,'span'),x=dir.includes('w')?-1:dir.includes('e')?1:0,y=dir.includes('n')?-1:dir.includes('s')?1:0;
+        grip.dataset.resize=dir;
+        grip.style.cssText='position:absolute;touch-action:none;cursor:'+dir+'-resize;'+
+            (x?(x<0?'left':'right')+':0;width:'+(y?12:6)+'px;':'left:12px;right:12px;')+
+            (y?(y<0?'top':'bottom')+':0;height:'+(x?12:6)+'px;':'top:12px;bottom:12px;')+
+            (x&&y?'background:#83d8ec88':'');
+        let drag;
+        grip.onpointerdown=e=>{
+            if(map.hidden||e.isPrimary===false)return;
+            e.preventDefault();grip.setPointerCapture(e.pointerId);
+            drag=[...localPoint(area,e.clientX,e.clientY),mini.offsetWidth,mini.offsetHeight,mini.offsetLeft,mini.offsetTop,vertical];
+        };
+        grip.onpointermove=e=>{
+            if(!drag||drag[6]!==vertical)return;
+            const [px,py]=localPoint(area,e.clientX,e.clientY),[a,b,w,h,l,t]=drag;
+            if(!(x*(px-a)||y*(py-b)))return;
+            const next=resizedBird(pref,vertical,w+x*(px-a),h+y*(py-b));
+            const [W,H]=birdSize(next,vertical);
+            if(W===mini.offsetWidth&&H===mini.offsetHeight)return;
+            pref=next;sizeMini();placeMini(l+(x<0?w-W:0),t+(y<0?h-H:0));
+            if(pref.rememberMini)pref.position=[mini.offsetLeft,mini.offsetTop];
+            save({timelineView:pref});drawMap();
+        };
+        grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=()=>{drag=null};
+    }
     handle.onpointerup=handle.onpointercancel=()=>{grab=null;if(pref.rememberMini)save({timelineView:{...pref,position:[mini.offsetLeft,mini.offsetTop]}})};
     const mapXY=e=>{
         return localPoint(map,e.clientX,e.clientY);
@@ -642,7 +693,7 @@ function installTimelineUI(host,t) {
     nearby.onchange=()=>change('scope',nearby.value);
     nav.onchange=()=>{map.hidden=false;change('navigation',nav.value)};
     button(handle,'×','bird-close',()=>change('navigation','slider'));
-    button(handle,'⌄','bird-toggle',()=>{map.hidden=!map.hidden;drawMap()});
+    button(handle,'⌄','bird-toggle',()=>{map.hidden=!map.hidden;sizeMini();drawMap()});
     merge.onchange=()=>{expanded.clear();change('merge',merge.value)};
     let timer;
     view.onscroll=()=>{render();clearTimeout(timer);timer=setTimeout(()=>t.log('scroll','settled',{count:Math.floor(offset())}),180)};
@@ -711,8 +762,9 @@ function installTimelineUI(host,t) {
         focus(active);
         notice.textContent='当前 #'+active+' · 已校验 '+rows.length+' 步 · 待写 '+t.status().pending+(s?.external?' · 外部来源，仅恢复可信内容':'');
         t.warm();
+        await showUndo();
     }
-    sessions.onchange=()=>{t.log('session','select');refresh(sessions.value).catch(e=>notice.textContent=e.message)};
+    sessions.onchange=()=>{invalidate();t.log('session','select');refresh(sessions.value).catch(e=>notice.textContent=e.message)};
     const palette=['#2dd4bf','#f59e0b','#c084fc','#fb7185','#a3e635','#38bdf8'];
     function filter(key,test){
         if(filters.has(key))filters.delete(key);
@@ -842,23 +894,21 @@ function installTimelineUI(host,t) {
     button(heat,'开始预热','preheat-start',()=>t.preheat());
     button(heat,'预热状态','preheat-refresh',()=>notice.textContent='缓存 '+t.status().cached+' 帧');
     button(heat,'取消预热','preheat-cancel',()=>t.cancel());
-    const box=make(advanced,'details',undefined,'preheat-params');
+    const box=backup?make(advanced,'details',undefined,'preheat-params'):doc.createElement('details');
     make(box,'summary','回溯参数 · 10 项');
     const inputs={}, labels=['锚点间隔','补帧余量','单次补帧','缓存帧数','缓存字节','重建读取数','重建字节','重建毫秒','预热间隔 ms','忙时等待 ms'];
-    const msg=make(box,'p');
+    const msg=make(backup?box:heat,'p');
     Object.keys(t.params).forEach((k,i)=>{
         const input=inputs[k]=make(make(box,'label',labels[i]),'input',k);
         input.type='number';input.min=1;input.max=AB2_CONSTANTS.BUDGETS.timelineLimits[k];
         input.onchange=()=>t.log('setting','edit',{message:k});
     });
-    const depthBox=make(root,'label','原生历史步数（2～100）');
+    const depthBox=make(advanced,'label','原生历史步数（2～100）');
     const depth=make(depthBox,'input',undefined,'native-depth');
     depth.type='number';depth.min=2;depth.max=100;
     const key=AB2_CONSTANTS.STORAGE.localKeys.settings;
     const settings=()=>backup?backup.settings():passiveJSON(host.localStorage.getItem(key)||'{}');
-    const settingsPanel=make(root,'details',undefined,'rewind-settings');
-    root.insertBefore?.(settingsPanel,notice.nextSibling||null);
-    make(settingsPanel,'summary','⚙ 回溯设置');
+    const settingsPanel=advanced;
     const controls=[],sections=[];
     const defaults=timelinePreferences({});
     function saveView(next){
@@ -868,6 +918,7 @@ function installTimelineUI(host,t) {
     function change(k,value){
         const next={...pref,[k]:value};
         if(k==='autoMerge'&&!value)next.scope=viewGroups(rows,active,pref,zoom,expanded).scope;
+        if(k==='scope')next.scopeEdited=true;
         if(k==='scope'||k==='merge')expanded.clear();
         if(k==='low'&&value>pref.high||k==='high'&&value<pref.low){
             host.alert('合并阈值不能高于全部展开阈值');for(const fn of controls)fn();return;
@@ -947,8 +998,20 @@ function installTimelineUI(host,t) {
     });
     field('farIcons','极远保留标记');
     section('07 鸟瞰与导航');field('navigation','导航',{both:'小窗和滑条',map:'仅小窗',slider:'仅滑条'});
-    field('birdWidth','宽度 px',[140,650]);field('birdHeight','高度 px',[70,400]);field('opacity','白框填充 %',[0,90]);field('rememberMini','记住小窗位置');
-    button(part.parent,'复位位置','reset-map',()=>{mini.style.left=mini.style.top='';mini.style.right='12px';change('position',null)});
+    field('birdSyncAspect','自动同步外框与查看窗口比例');
+    for(const [i,key,label,min,max] of [[0,'birdWidth','宽度 px',110,650],[1,'birdHeight','高度 px',70,500]]){
+        const input=make(make(part.parent,'label',label),'input');
+        Object.assign(input,{type:'number',min,max,id:'ab2-pref-'+key});
+        input.style.width='6em';birdInputs.push(input);
+        input.onchange=()=>{
+            const pair=pref[vertical?'birdPortrait':'birdLandscape'].slice();
+            if(!input.value||!Number.isInteger(+input.value))return sizeMini();
+            pair[i]=+input.value;saveView(resizedBird(pref,vertical,...pair));
+        };
+    }
+    part.keys.add('birdLandscape');part.keys.add('birdPortrait');
+    field('opacity','白框填充 %',[0,90]);field('rememberMini','记住小窗位置');
+    button(part.parent,'恢复鸟瞰默认尺寸与位置','reset-map',()=>{mini.style.left=mini.style.top='';mini.style.right='12px';saveView({...pref,birdLandscape:[260,145],birdPortrait:[145,260],birdSyncAspect:true,position:null})});
     fields('small',timelineFields,'08 小格显示内容');
     fields('big',groupFields,'09 折叠大格显示内容');
     field('showName','名称');field('showSize','步数');
@@ -965,7 +1028,7 @@ function installTimelineUI(host,t) {
     const intervalHint=make(part.parent,'p');
     section('15 回溯操作','单击选中，双击需确认。前后一步只定位，恢复前自动保护，可在顶部撤回。');
     field('doubleClick','鼠标或触屏双击恢复');
-    const checkPanel=section('16 差分链检查与重建','检查只读。副本保留原链，需手动选择。摘要一致无法证明来源可信或保证跨版本加载。');
+    const checkPanel=section('16 差分链校验与修复','先校验，再选择修复方式。覆盖前自动保留最近一份原链。摘要一致无法证明来源可信或保证跨版本加载。');
     const performancePanel=section('17 高级性能','与「其他」页同步，按现有上限校验。');
     for(const k in inputs){
         const sectionIndex=k==='anchorInterval'?13:16;
@@ -985,35 +1048,91 @@ function installTimelineUI(host,t) {
             expanded.clear();save({timelineView:defaults,timeline:AB2_CONSTANTS.BUDGETS.timeline});layout();focus(selected)
         }
     });
-    const shortcut=button(root,'🔧 差分链检查与重建','inspect',()=>{settingsPanel.open=checkPanel.open=true;checkPanel.scrollIntoView?.({block:'nearest'})});
-    root.insertBefore?.(shortcut,settingsPanel);
     const scope=select(checkPanel,{selected:'所选会话',current:'当前会话',all:'全部会话'});
     const limits=['起始步','终止步'].map(label=>{
         const input=make(make(checkPanel,'label',label+'（可空）'),'input');input.type='number';input.min=1;input.style.width='6em';return input;
     });
-    const report=make(checkPanel,'pre',undefined,'audit-report');report.style.cssText='white-space:pre-wrap;max-height:45vh;overflow:auto';
-    let checking;
-    async function audit(full,copy){
-        if(checking)return;
-        const job=checking=new AbortController();
-        let text='';
+    const summaryCard=make(checkPanel,'div',undefined,'audit-summary');
+    summaryCard.style.cssText='white-space:pre-wrap;background:#172d36;padding:10px;border-left:3px solid #61c9bd;overflow-wrap:anywhere';
+    const auditDetail=make(checkPanel,'details',undefined,'audit-json');
+    make(auditDetail,'summary','▶ 查看原始技术明细（JSON）');
+    const report=make(auditDetail,'pre',undefined,'audit-report');
+    report.style.cssText='white-space:pre-wrap;max-height:45vh;overflow:auto';
+    let checking,verified;
+    const start=button(checkPanel,'全量差分校验','audit-full',()=>audit());
+    const stop=button(checkPanel,'取消','audit-stop',()=>checking?.abort());
+    const auditActions=make(checkPanel,'div',undefined,'audit-actions');
+    const overwrite=button(auditActions,'修复并覆盖当前时间链','audit-overwrite',()=>audit('overwrite'));
+    const copy=button(auditActions,'修复并另存为新会话','audit-copy',()=>audit('copy'));
+    button(auditActions,'导出时间链备份','audit-export',async()=>{
+        try{summaryCard.textContent='已请求下载 '+await chainDownload(host,t,verified)}
+        catch(e){summaryCard.textContent=e.message}
+    });
+    const undo=button(checkPanel,'↩ 撤回覆盖前时间链','audit-undo',async()=>{
+        if(checking||!host.confirm('将替换当前链，包括覆盖后新增的步骤和书签。确认撤回？'))return;
+        const id=undo.dataset.id;
+        lock(true);
         try{
-            const ids=scope.value==='all'?(await t.store.list()).map(x=>x.sessionId):[scope.value==='current'?t.status().session?.sessionId:sessions.value];
-            if(copy&&(ids.length!==1||limits.some(el=>el.value)))throw Error('请选一个会话，清空范围后重建完整副本');
-            for(const id of ids){
-                const result=await inspectTimeline(host,t,id,{full,copy,signal:job.signal,from:+limits[0].value,to:+limits[1].value,
-                    progress:(n,to)=>report.textContent=text+'核验 '+n+' / '+to,
-                    confirm:r=>host.confirm('确认生成独立副本？不会切换当前进度。预计额外占用至少 '+r.字节+' B，补齐 '+r.可补字段+' 项。空间不足将回滚。\n'+JSON.stringify(r))});
-                text+=JSON.stringify(result,null,2)+'\n';report.textContent=text;
-                if(result.副本)make(sessions,'option','核验副本 · '+result.总步+' 步').value=result.副本;
-            }
-        }catch(e){report.textContent=text+e.message}
-        finally{checking=null}
+            const session=await t.store.get('sessions',id);
+            await rewriteChain(host,t.store,session,{undo:true,time:+undo.dataset.time});
+            invalidate();await refresh(id);summaryCard.textContent='已撤回，恢复覆盖前时间链。';
+        }catch(e){summaryCard.textContent=e.message}finally{lock(false)}
+    });
+    async function showUndo(){
+        undo.hidden=true;
+        if(!t.store.get)return;
+        const id=scope.value==='current'?t.status().session?.sessionId:sessions.value;
+        if(!id||scope.value==='all')return;
+        const b=await t.store.get('sessions',undoKey(id));
+        if(b?.hiddenBackupFor===id){
+            undo.dataset.id=id;undo.dataset.time=b.backedUpAt;
+            undo.textContent='↩ 撤回覆盖前时间链 · '+new Date(b.backedUpAt).toLocaleString()+' · '+b.headSeq+' 步';
+            undo.hidden=false;
+        }
     }
-    button(checkPanel,'快速检查','audit-quick',()=>audit(false,false));
-    button(checkPanel,'完整校验','audit-full',()=>audit(true,false));
-    button(checkPanel,'预览并重建副本','audit-copy',()=>audit(true,true));
-    button(checkPanel,'取消','audit-stop',()=>checking?.abort());
+    function lock(b){
+        for(const el of [scope,sessions,...limits,start,undo])el.disabled=b;
+        stop.hidden=!checking;
+    }
+    function invalidate(){
+        verified=null;auditActions.hidden=auditDetail.hidden=summaryCard.hidden=true;auditDetail.open=false;
+    }
+    invalidate();lock(false);undo.hidden=true;
+    scope.onchange=()=>{invalidate();showUndo()};
+    for(const el of limits)el.oninput=invalidate;
+    async function audit(mode){
+        if(checking||mode&&!verified)return;
+        const job=checking=new AbortController(),results=[];
+        lock(true);summaryCard.hidden=false;auditDetail.open=false;auditActions.hidden=auditDetail.hidden=true;
+        try{
+            const ids=mode?[verified]:scope.value==='all'?(await t.store.list()).map(x=>x.sessionId):[scope.value==='current'?t.status().session?.sessionId:sessions.value];
+            if(!ids.length||!ids[0])throw Error('没有可校验的会话');
+            for(const id of ids){
+                const result=await inspectTimeline(host,t,id,{full:true,copy:mode==='copy',overwrite:mode==='overwrite',allowPrefix:true,
+                    signal:job.signal,from:+limits[0].value,to:+limits[1].value,
+                    progress:(n,to,stage='正在全量校验第')=>summaryCard.textContent=stage+' '+n+' / '+to+' 步…',
+                    confirm:r=>{
+                        const cut=r.连续有效<r.总步;
+                        const msg=cut?'保留 #1～#'+r.连续有效+'，隔离 #'+(r.连续有效+1)+'～#'+r.总步+'（含断点后的可读步骤）。':'补齐表头与正文。';
+                        return host.confirm(msg+(mode==='copy'?'另存为新会话？':'覆盖前将替换上一份隐藏留底。确认覆盖？'));
+                    }});
+                results.push(result);
+                if(result.目标){
+                    if(result.连续有效<result.总步&&mode==='overwrite'&&t.status().session?.sessionId===id)t.reset();
+                    await refresh(result.目标);
+                }
+            }
+            report.textContent=JSON.stringify(results,null,2);auditDetail.hidden=false;
+            summaryCard.textContent=results.map(r=>(results.length>1?r.会话+'\n':'')+auditSummary(r)+(r.目标?'\n修复完成，补齐正文 '+(r.补齐正文||0)+' 步，提取失败 '+(r.提取失败||0)+' 步。请重新校验。':'')).join('\n');
+            const [r]=results;
+            if(ids.length===1&&!r.目标){
+                verified=ids[0];auditActions.hidden=false;
+                copy.disabled=overwrite.disabled=!!(r.未检||!r.连续有效||r.选区[1]!==r.总步||r.选区[0]!==1||r.问题.some(e=>!e.startsWith('#')&&e!=='目录数量不符'));
+                if(copy.disabled)summaryCard.textContent+='\n请完整校验有连续有效前段的会话后再修复。';
+            }
+        }catch(e){summaryCard.textContent=e.message}
+        finally{checking=null;lock(false);await showUndo()}
+    }
     choices.ontoggle=()=>{if(pref.rememberPanels&&choices.open!==pref.filterOpen)change('filterOpen',choices.open)};
     info.ontoggle=()=>{if(pref.rememberPanels&&info.open!==pref.detailOpen)change('detailOpen',info.open)};
     function sync(cfg){

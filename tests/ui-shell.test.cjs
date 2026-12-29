@@ -345,3 +345,12 @@ test('sidebar launcher toggles the open shell without changing programmatic open
     launch.click();assert.equal(panel.hidden,true);
     shell.dispose();
 });
+
+test('M6 0.5.x defaults and late timeline registration',()=>{
+ const {shell}=createMockEnv(true),main='backup,restore,rewind,library,settings,other,help'.split(',');
+ assert.equal(shell.normalizeLayout({main}).main.join(),'library,rewind,backup,restore,settings,other,help');
+ assert.equal(shell.normalizeLayout({main,mainEdited:true}).main.join(),main.join());
+ const src=fs.readFileSync('src/backup/ui-shell.js','utf8'),api={};
+ const tabs=Function('api',src.slice(src.indexOf('const TABS ='),src.indexOf('];',src.indexOf('const TABS ='))+2)+'return TABS')(api);
+ assert.match(tabs[1].hint,/暂未启用/);api.timeline={};assert.match(tabs[1].hint,/可视时间轴/);
+});

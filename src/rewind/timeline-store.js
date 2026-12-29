@@ -87,21 +87,6 @@ function timelineStore(host) {
             if(h.cnLocation===patch.cnLocation&&h.cnTitle===patch.cnTitle)return h;
             pending.push([h,patch]);return {...h,...patch};
         });
-        for(let i=0;i<pending.length;i+=128){
-            try{
-                await run(['stepHeaders'],'readwrite',table=>{
-                    const heads=table('stepHeaders');
-                    for(const [h,patch] of pending.slice(i,i+128)){
-                        const q=heads.get([id,h.seq]);
-                        q.onsuccess=()=>{
-                            const current=q.result;
-                            if(current&&['sessionId','seq','capturedAt','title','payloadBytes','kind','cnTitle','cnLocation','sceneFallback','originalTitle','originalLocation']
-                                .every(k=>current[k]===h[k]))heads.put({...current,...patch});
-                        };
-                    }
-                });
-            }catch{break} // A read-only display still works if storage is full. Retry on the next read.
-        }
         return result;
     }
     const bookmark=(id,n,star,note,expected)=>run(['stepHeaders'],'readwrite',(table,done,fail)=>{
@@ -117,7 +102,7 @@ function timelineStore(host) {
     });
     const list = () => run(['sessions'],'readonly',(table,done) => {
         const q = table('sessions').index('updatedAt').getAll();
-        q.onsuccess = () => done(q.result.reverse());
+        q.onsuccess = () => done(q.result.filter(s=>!s.hiddenFromList).reverse());
     });
     return {run,get,write,headers,bookmark,remove,list,range};
 }
@@ -204,7 +189,9 @@ async function inspectTimeline(host,t,id,opts={}){
     const begin=Number.isInteger(base)&&base>0&&base<=from&&from-base<64?base:from;
     const report={会话:id,时间:new Date().toLocaleString(),模式:full?'完整':'快速',总步:end,当前:session.activeSeq,选区:[from,to],依赖起点:begin,
         已检:0,锚点:0,差分:0,摘要一致:0,重建:0,可补步骤:0,可补字段:0,无正文:0,字节:0,问题:[],游戏加载:'未执行'};
-    const errors=report.问题,rows=[],heads=[],old=[],copy=opts.copy&&full&&from===1&&to===end;
+    const errors=report.问题,rows=[],heads=[],old=[],copy=(opts.copy||opts.overwrite)&&full&&from===1&&to===end;
+    let prefix=0;
+    report.异常=[];
     const check=()=>{if(opts.signal?.aborted)throw Error('已取消')};
     if(!(session.activeSeq>=1&&session.activeSeq<=end))errors.push('当前步越界');
     if(t.status?.().session?.sessionId===id&&t.status().pending)errors.push('尚有待写步骤');
@@ -219,6 +206,7 @@ async function inspectTimeline(host,t,id,opts={}){
         check();
         if(Date.now()-start>params.maxMs||n-begin>=params.maxReads){errors.push('达到时间或步数上限');break}
         const [r,h]=await Promise.all(['steps','stepHeaders'].map(k=>store.get(k,[id,n])));
+        if(copy){rows.push(r);old.push(h)}
         if(r?.kind==='anchor'){anchor=n;segment=0;broken=false;report.锚点++}else if(r?.kind==='delta')report.差分++;
         report.字节+=r?.gzBytes?.byteLength||0;
         if(report.字节>params.maxBytes){errors.push('达到字节上限');break}
@@ -235,7 +223,7 @@ async function inspectTimeline(host,t,id,opts={}){
             if(full){
                 if(await tools.sha256(r.gzBytes)!==r.sha256)throw Error('摘要不符');
                 report.摘要一致++;
-                if(broken)throw Error('依赖损坏');
+                if(broken)throw Error('受 #'+broken+' 影响无法回放');
                 const raw=await graphStream(r.gzBytes,true,params.maxBytes-segment);segment+=raw.length;
                 if(segment>params.maxBytes)throw Error('解压上限');
                 const data=reconstructOwnIDBGraph(passiveJSON(new TextDecoder().decode(raw)));
@@ -255,39 +243,135 @@ async function inspectTimeline(host,t,id,opts={}){
             const count=Object.keys(fixed).filter(k=>fixed[k]!==h?.[k]).length;
             if(count||!h){report.可补步骤++;report.可补字段+=count}
             if(!fixed.preview)report.无正文++;
-            if(copy){rows.push(r);heads.push(fixed);old.push(JSON.stringify(h))}
-        }catch(e){broken=true;if(errors.length<30)errors.push('#'+n+' '+e.message.slice(0,80))}
+            if(n===prefix+1){
+                prefix=n;
+                if(copy)heads.push(fixed);
+            }
+        }catch(e){
+            broken ||= n;
+            const reason=String(e.message||e).slice(0,80);
+            report.异常.push({n,reason});errors.push('#'+n+' '+reason);
+        }
         opts.progress?.(n,to);
         if(n%16===0)await new Promise(resolve=>setTimeout(resolve,0));
     }
     check();
     if(JSON.stringify(session)!==JSON.stringify(await store.get('sessions',id)))errors.push('会话变化，结果过期');
     report.未检=to-begin+1-report.已检;report.耗时毫秒=Date.now()-start;
-    if(copy&&!errors.length){
-        const target=host.crypto.randomUUID();
-        const clone={...session,sessionId:target,sourceSessionId:id,character:'核验副本 · '+(session.character||'进度'),updatedAt:Date.now(),leaseOwnerId:host.crypto.randomUUID()};
-        for(let i=0;i<rows.length;i++){
+    report.连续有效=prefix;
+    if(copy&&prefix&&!report.未检&&(!errors.length||opts.allowPrefix&&errors.every(e=>e.startsWith('#')||e==='目录数量不符'))){
+        if(opts.confirm?.(report)){
             check();
-            if(await tools.sha256(rows[i].gzBytes)!==rows[i].sha256||heads[i].seq!==i+1)throw Error('副本复核失败');
-        }
-        if(!opts.confirm?.(report))return report;
-        await store.run(['sessions','steps','stepHeaders'],'readwrite',(table,done,fail)=>{
-            const sessions=table('sessions'),steps=table('steps'),headers=table('stepHeaders'),q=sessions.get(id);
-            q.onsuccess=()=>{
-                if(JSON.stringify(q.result)!==JSON.stringify(session))return fail(Error('会话已变化'));
-                sessions.add(clone);
-                function write(i){
-                    if(i===rows.length)return;
-                    const a=headers.get([id,i+1]),b=steps.get([id,i+1]);
-                    b.onsuccess=()=>{
-                        if(opts.signal?.aborted||JSON.stringify(a.result)!==old[i]||b.result?.sha256!==rows[i].sha256)return fail(Error('取消或源记录已变'));
-                        steps.add({...rows[i],sessionId:target});headers.add({...heads[i],sessionId:target});write(i+1);
-                    };
+            const total=heads.filter(h=>!h.preview).length;
+            if(total&&t.extract){
+                // Replay verified bytes lazily. At most one reconstructed frame
+                // and its isolated copy need to coexist across a batch yield.
+                async function* missing(){
+                    let current;
+                    for(const [i,header] of heads.entries()){
+                        check();
+                        const row=rows[i];
+                        const raw=await graphStream(row.gzBytes,true,params.maxBytes);
+                        const data=reconstructOwnIDBGraph(passiveJSON(new TextDecoder().decode(raw)));
+                        current=row.kind==='anchor'?data:host.SugarCube.State.deltaDecode([current,data])[1];
+                        if(!header.preview)yield {frame:current,header};
+                    }
                 }
-                write(0);
-            };
-        });
-        report.副本=target;
+                Object.assign(report,await t.extract(missing(),session.seed,{...opts,total}));
+                check();
+            }
+            report.目标=await rewriteChain(host,store,session,{rows,heads,old,overwrite:opts.overwrite,signal:opts.signal});
+            if(!opts.overwrite)report.副本=report.目标;
+        }
     }
     return report;
+}
+
+function auditSummary(r){
+    const ranges=[];
+    for(const {n,reason} of r.异常){
+        const prev=ranges.at(-1);
+        if(prev&&prev.reason===reason&&prev.end+1===n)prev.end=n;
+        else ranges.push({start:n,end:n,reason});
+    }
+    const errors=ranges.map(({start,end,reason})=>'#'+start+(end>start?'～#'+end:'')+'（'+reason+'）');
+    const extra=r.问题.filter(e=>!e.startsWith('#'));
+    const summary=r.问题.length||r.未检?'⚠️ 发现异常：已核验 '+r.已检+' 步，'+r.异常.length+' 步异常，'+r.重建+' 步可重建。'+extra.join('、'):
+        r.无正文||r.可补字段?'✅ 差分数据完好（'+r.重建+'/'+r.已检+' 步），缺失正文描述 '+r.无正文+' 步，可补表头 '+r.可补字段+' 项。':
+        '✅ 校验通过：共 '+r.已检+' 步（'+r.锚点+' 个锚点、'+r.差分+' 个差分），哈希与差分回放正常，表头与正文描述完整。';
+    return summary+'\n异常步号：'+(errors.join('、')||'无');
+}
+
+const undoKey=id=>'before-overwrite:'+id;
+// Read both ranges again under the write lock. Abort on a concurrent edit,
+// including bookmark changes and byte changes with unchanged hash metadata.
+function rewriteChain(host,store,session,plan){
+    const id=session.sessionId,hidden=undoKey(id),undo=plan.undo;
+    const target=plan.overwrite||undo?id:host.crypto.randomUUID();
+    return store.run(['sessions','steps','stepHeaders'],'readwrite',(table,done,fail)=>{
+        const sessions=table('sessions'),steps=table('steps'),heads=table('stepHeaders');
+        const live=sessions.get(id),backup=sessions.get(hidden);
+        const read=key=>[steps,heads].map(t=>t.getAll(store.range(key)));
+        const [rs,hs]=read(id),saved=undo?read(hidden):[];
+        (saved.at(-1)||hs).onsuccess=()=>{
+            try{
+                const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+                if(plan.signal?.aborted||!same(live.result,session)||session.hiddenFromList)throw Error('已取消或会话变化');
+                const prior=backup.result;
+                if(prior&&prior.hiddenBackupFor!==id)throw Error('留底标识冲突');
+                function clear(key){
+                    steps.delete(store.range(key));heads.delete(store.range(key));sessions.delete(key);
+                }
+                function insert(s,rows,headers){
+                    sessions.add(s);
+                    for(const r of rows)steps.add({...r,sessionId:s.sessionId});
+                    for(const h of headers)heads.add({...h,sessionId:s.sessionId});
+                }
+                if(undo){
+                    if(!prior||prior.backedUpAt!==plan.time)throw Error('留底已变化');
+                    clear(id);insert(prior.original,saved[0].result,saved[1].result);clear(hidden);
+                }else{
+                    const expected=plan.rows.filter(Boolean);
+                    if(!same(plan.old.filter(Boolean),hs.result)||expected.length!==rs.result.length||
+                        expected.some(({gzBytes,...meta},i)=>{
+                            const {gzBytes:b,...other}=rs.result[i];
+                            return !same(meta,other)||gzBytes?.length!==b?.length||gzBytes&&!gzBytes.every((v,j)=>v===b[j]);
+                        }))throw Error('源步骤或表头已变化');
+                    const n=plan.heads.length;
+                    if(plan.overwrite){
+                        if(prior)clear(hidden);
+                        insert({sessionId:hidden,original:session,hiddenBackupFor:id,hiddenFromList:true,
+                            backedUpAt:Date.now(),headSeq:session.headSeq,updatedAt:Date.now()},rs.result,hs.result);
+                        if(n<session.headSeq){
+                            steps.delete(store.range(id,n+1));heads.delete(store.range(id,n+1));
+                            sessions.put({...session,headSeq:n,persisted:n,activeSeq:Math.min(session.activeSeq,n),updatedAt:Date.now()});
+                        }
+                        for(const h of plan.heads)heads.put(h);
+                    }else insert({...session,sessionId:target,sourceSessionId:id,character:'修复副本 · '+(session.character||'进度'),
+                        updatedAt:Date.now(),leaseOwnerId:host.crypto.randomUUID(),headSeq:n,persisted:n,activeSeq:Math.min(session.activeSeq,n)},
+                        plan.rows.slice(0,n),plan.heads);
+                }
+                done(target);
+            }catch(e){fail(e)}
+        };
+    });
+}
+
+async function chainDownload(host,t,id){
+    const s=await t.store.get('sessions',id);
+    let bytes,name=id+'.bin.gz';
+    try{bytes=await t.pack(s)}
+    catch{
+        const [steps,headers]=await t.store.run(['steps','stepHeaders'],'readonly',(table,done)=>{
+            const a=table('steps').getAll(t.store.range(id)),b=table('stepHeaders').getAll(t.store.range(id));
+            b.onsuccess=()=>done([a.result,b.result]);
+        });
+        const json=JSON.stringify({session:s,steps,headers},(_,v)=>v instanceof Uint8Array?Array.from(v):v);
+        bytes=await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        name=id+'.recovery.json.gz';
+    }
+    const a=host.document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([bytes]));a.download=name;a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    return name;
 }

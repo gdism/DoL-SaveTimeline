@@ -59,10 +59,10 @@ test('mixed cards, expanded blocks and both axes keep all diagonal edges clear',
 test('automatic expansion retains groups and manual choices across 174%',()=>{
  const [view,prefs]=api('viewGroups,timelinePreferences'),rs=Array.from({length:65},(_,i)=>({seq:i+1,cnLocation:'森林'}));
  const get=(z,extra={},m=new Map())=>view(rs,33,prefs({autoMerge:true,low:60,high:160,...extra}),z,m);
- for(const z of [.6,1,1.6]) assert.equal(get(z).groups.length,13);
+ for(const z of [.6,1,1.6]) {assert.equal(get(z).groups.length,3);assert(get(z).open.has("28-38"))}
  assert.equal(get(1.74).open.size,1);assert.equal(get(.59).groups.length,1);
  assert.equal(get(.6,{radius:0}).groups.length,3);
- assert.equal(get(1.74,{autoMerge:false}).groups.length,13);
+ assert.equal(get(1.74,{autoMerge:false}).groups.length,1);
  assert.equal(get(.4,{},new Map(rs.map(r=>[r.seq,true]))).open.size,1);
  assert.equal(get(2,{},new Map(rs.map(r=>[r.seq,false]))).open.size,0);
  assert.equal(get(1,{low:100,high:100}).scope,'near');

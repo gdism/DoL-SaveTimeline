@@ -60,7 +60,21 @@ function timelineController(host, store=timelineStore(host)) {
         if(index===S.activeIndex)previewTicket={row,moment,generation};
         pipe.add({row,session,frame,cut,interval:params.anchorInterval});
     }
-    function reset() { if(restoring)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
+    let extractingPreview=false;
+    async function extract(frames,seed,options){
+        if(extractingPreview||restoring||busy)throw Error('请等待当前操作结束');
+        extractingPreview=true;
+        try{
+            // Canvas models can contain cycles and uncloneable host objects.
+            const snapshot={variables:previewSnapshot(S.variables),temporary:previewSnapshot(S.temporary),
+                history:S.history,index:S.activeIndex,expired:[...S.expired],seed:S.prng?.seed,pull:S.prng?.pull};
+            const result=await previewBatch(host,frames,seed,options);
+            if(S.history!==snapshot.history||S.activeIndex!==snapshot.index||S.prng?.pull!==snapshot.pull||
+                S.prng?.seed!==snapshot.seed)throw Error('活动局已变化，停止修复');
+            return result;
+        }finally{extractingPreview=false}
+    }
+    function reset() { if(restoring||extractingPreview)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
     function capture() {
         const started = performance.now();
         if (!allowed()) {
@@ -164,13 +178,13 @@ function timelineController(host, store=timelineStore(host)) {
         if (button && allowed() && S.activeIndex===0 && earliest()>1) button.disabled=false;
     }
     host.jQuery(host.document).on(':enginego.ab2tl',e=>{
-        if (!e.succeded||e.offset>=0||!allowed()||busy) return;
+        if (extractingPreview||!e.succeded||e.offset>=0||!allowed()||busy) return;
         try {
             if(S.activeIndex<=params.lowWatermark) {
                 if(!refill()) queueMicrotask(warm);
             }
         } catch(err){ log('refill','failed',{message:err.message}); }
-    }).on(':historyupdate.ab2tl :passageend.ab2tl',()=>queueMicrotask(boundary));
+    }).on(':historyupdate.ab2tl :passageend.ab2tl',()=>{if(!extractingPreview)queueMicrotask(boundary)});
     host.document?.addEventListener('click',async e=>{
         if(!e.target.closest?.('#history-backward')||S.activeIndex!==0||!(earliest()>1)||!allowed())return;
         e.preventDefault(); e.stopImmediatePropagation();
@@ -238,7 +252,7 @@ function timelineController(host, store=timelineStore(host)) {
         log('protection','verified');
     }
     async function guarded(action) {
-        if (busy||S.variables?.ironmanmode||(!game.start()&&!allowed())) throw Error('当前状态无法恢复');
+        if (extractingPreview||busy||S.variables?.ironmanmode||(!game.start()&&!allowed())) throw Error('当前状态无法恢复');
         busy=true;
         log('restore','start');
         const current=S.current, gen=generation;
@@ -299,12 +313,14 @@ function timelineController(host, store=timelineStore(host)) {
         });
     }
     function safeCapture() {
+        if(extractingPreview)return;
         previewTicket=null;
         try { capture(); } catch(e) { reset(); log('capture','failed',{message:e.message}); }
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
     safeCapture();
     host.jQuery(host.document).on(':passageend.ab2preview',event=>{
+        if(extractingPreview)return;
         const ticket=previewTicket;previewTicket=null;
         if(!ticket||ticket.generation!==generation||ticket.moment!==S.current)return;
         try{
@@ -320,7 +336,7 @@ function timelineController(host, store=timelineStore(host)) {
             if(preview)Object.assign(row.display,{preview,previewSource:'当时正文'});
         }catch{log('preview','unavailable')}
     });
-    return {standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }
 
@@ -371,4 +387,166 @@ function passageSentence(root,host,n){
     }
     visit(root);
     return previewSlice(text.trim().match(/^.*?(?:[。！？!?]+|\.(?=\s|$)|\n|$)[”’」』"']*/u)?.[0],n);
+}
+// A fresh opaque origin owns all runtime objects. No game save adapter,
+// persistent storage, host functions or parent DOM references cross the port.
+function previewRuntime(port,widgets,helpers){
+    const noop=()=>{};
+    try{
+        window.alert=noop;window.confirm=()=>false;window.prompt=()=>null;
+        HTMLMediaElement.prototype.play=async()=>{};
+        // Core objects are frozen in the live engine. Only replace bindings
+        // in this private engine, before a single passage is evaluated.
+        SimpleAudio=UI=Dialog=Save=Engine=new Proxy(noop,{get:(_,key)=>key==='then'?undefined:Engine,apply:()=>undefined});
+        window.SugarCube={State,Story,Wikifier,SimpleAudio,UI,Dialog,Save,Engine,setup};
+        storage=session={get:()=>null,set:noop,has:()=>false,delete:noop};
+        window.StartConfig={debug:false};
+        window.ExecutionContext={instance:{callStack:[]}};
+        window.StackMacroMeta=class {};
+        for(const helper of helpers){
+            try{Scripting.evalJavaScript(helper)}catch{}
+        }
+        Macro.init();
+        for(const definition of widgets){
+            try{new Wikifier(document.createDocumentFragment(),definition)}catch{}
+        }
+        port.onmessage=({data:{frame,seed,text}})=>{
+            try{
+                if(frame.baddies)idb.ekuNnuf(frame.variables,[...frame.baddies]);
+                window.mountPreview(frame,seed);
+                const seconds=Number(frame.variables.timeStamp)||0;
+                const date=new Date(((Number(frame.variables.startDate)||62135596800)-62135596800+seconds)*1000);
+                const hour=date.getUTCHours();
+                window.Time={hour,minute:date.getUTCMinutes(),monthDay:date.getUTCDate(),
+                    dayState:hour>=6&&hour<18?'day':'night',
+                    season:['winter','spring','summer','autumn'][Math.floor((date.getUTCMonth()+1)%12/3)]};
+                window.Weather=frame.variables.weather||{};
+                const root=document.createElement('div');
+                root.className='passage';
+                const node=document.createElement('tw-passagedata');
+                node.textContent=text;
+                window.setPreviewPassage(frame.title,new Passage(frame.title,node));
+                new Wikifier(root,Story.get(frame.title).text);
+                root.querySelectorAll('.error,.error-view,.macro-error,script,style,a,button,input,select,textarea').forEach(el=>el.remove());
+                for(const el of root.querySelectorAll('span.red')){
+                    if(/^(错误|error)\s*[:：]/i.test(el.textContent.trim()))el.remove();
+                }
+                document.body.replaceChildren(root);
+                const preview=passageSentence(root,window,240);
+                port.postMessage({preview});
+            }catch(e){port.postMessage({error:String(e.message).slice(0,120)})}
+            finally{document.body.replaceChildren()}
+        };
+        port.postMessage({ready:true});
+    }catch(e){port.postMessage({error:String(e.stack)})}
+}
+
+async function previewSandbox(host){
+    const doc=host.document,lib=doc.getElementById('script-libraries')?.textContent;
+    const core=doc.getElementById('script-sugarcube')?.textContent;
+    if(!lib||!core?.includes('window.SugarCube={},window.mainStart')||!core.includes('function momentActivate('))
+        throw Error('当前引擎不支持隔离渲染');
+    const code=core.slice(0,core.indexOf('window.SugarCube={},window.mainStart'))
+        // A failed optional submacro must not discard its siblings' text.
+        .replace('errList.push(errEl.textContent)','errEl.remove()')
+        .replace('function momentActivate(',`window.mountPreview=(f,seed)=>{
+            _history=[f];_active=f;_activeIndex=0;_expired=[];_tempVariables={};
+            _prng=seed!=null?new PRNG(seed,f.pull||0):null;
+        };function momentActivate(`)
+        .replace('function _storySetTitle(', 'window.setPreviewPassage=(k,p)=>_passages[k]=p;function _storySetTitle(')+
+        previewSlice.toString()+passageSentence.toString()+
+        'window.startPreview='+previewRuntime.toString()+';})(window,document,jQuery)}';
+    // Select only declarative gameplay helpers. Never start the story, its
+    // startup scripts, UI lifecycle or a storage driver.
+    const script=doc.getElementById('twine-user-script')?.textContent||'';
+    const helpers=script.split(/(?=\/\* twine-user-script #)/).filter(s=>/^\/\* twine-user-script #[^\n]*eventpool\.js"/.test(s));
+    for(const name of ['dangerEvent','playerRutMinArousal','hasSharpSenses']){
+        const fn=host[name];
+        if(typeof fn==='function')helpers.push('window.'+name+'='+Function.prototype.toString.call(fn));
+    }
+    const rng=script.match(/Macro\.add\("rng",\s*\{[\s\S]*?\n\}\);/);
+    if(rng)helpers.push(rng[0]);
+    const widgets=[];
+    for(const el of doc.querySelectorAll('tw-passagedata[tags~="widget"]')){
+        for(const match of el.textContent.matchAll(/<<widget\s+[^>]+>>[\s\S]*?<<\/widget>>/gi))widgets.push(match[0]);
+    }
+    const iframe=doc.createElement('iframe'),channel=new MessageChannel(),port=channel.port1;
+    iframe.hidden=true;iframe.setAttribute('sandbox','allow-scripts');
+    iframe.setAttribute('aria-hidden','true');
+    iframe.style.cssText='display:none!important';
+    const close=()=>{port.close();iframe.remove()};
+    function receive(send,ms){
+        return new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>{close();reject(Error('隔离渲染超时'))},ms);
+            port.onmessage=({data})=>{clearTimeout(timer);resolve(data)};
+            try{send()}catch(e){clearTimeout(timer);reject(e)}
+        });
+    }
+    try{
+        const init=await receive(()=>{
+            iframe.onload=()=>iframe.contentWindow.postMessage({lib,code,widgets,helpers},'*',[channel.port2]);
+            iframe.srcdoc=`<!doctype html><html data-init="loading"><head>
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+                </head><body><script>
+                addEventListener('message',event=>{
+                    const port=event.ports[0];
+                    try{
+                        for(const name of ['localStorage','sessionStorage']){
+                            const map=new Map();
+                            Object.defineProperty(window,name,{value:{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k),clear:()=>map.clear()}});
+                        }
+                        (0,eval)(event.data.lib);
+                        document.documentElement.setAttribute('data-init','loading');
+                        (0,eval)(event.data.code);
+                        window.startPreview(port,event.data.widgets,event.data.helpers);
+                    }catch(e){port.postMessage({error:e.message})}
+                },{once:true})
+                <\/script></body></html>`;
+            doc.body.appendChild(iframe);
+        },10000);
+        if(!init.ready)throw Error(init.error||'隔离初始化失败');
+        return {close,async render(frame,seed){
+            if(!iframe.isConnected)throw Error('隔离环境已关闭');
+            const text=host.SugarCube.Story.get(frame.title).text;
+            const result=await receive(()=>port.postMessage({frame,seed,text}),5000);
+            if(result.error)throw Error(result.error);
+            return result.preview;
+        }};
+    }catch(e){close();throw e}
+}
+
+async function previewBatch(host,frames,seed,options,create=previewSandbox){
+    const sandbox=await create(host);
+    let count=0,failed=0,reason='';
+    try{
+        for await(const {frame,header} of frames){
+            if(options.signal?.aborted)throw Error('已取消');
+            try{
+                const text=await sandbox.render(structuredClone(frame),seed);
+                if(!text||typeof text!=='string')throw Error('没有可见正文');
+                header.preview=previewSlice(text,240);header.previewSource='重建补齐';
+            }catch(e){failed++;reason ||= e.message}
+            count++;options.progress?.(count,options.total||frames.length,'正在提取正文描述');
+            if(count%8===0)await new Promise(r=>setTimeout(r,0));
+        }
+        if(options.signal?.aborted)throw Error('已取消');
+        return {补齐正文:count-failed,提取失败:failed,首个失败:reason};
+    }finally{sandbox.close()}
+}
+
+
+// Snapshot own data without invoking getters, custom serializers or clone hooks.
+// Opaque host handles stay in this realm and never enter the renderer.
+function previewSnapshot(value,seen=new WeakMap()){
+    if(value===null||typeof value!=='object')return value;
+    if(seen.has(value))return seen.get(value);
+    if(value instanceof Date)return new Date(value.getTime());
+    if(ArrayBuffer.isView(value)||value instanceof ArrayBuffer)return structuredClone(value);
+    const out=Array.isArray(value)?[]:Object.create(null);
+    seen.set(value,out);
+    if(value instanceof Map||value instanceof Set)out.entries=previewSnapshot([...value],seen);
+    for(const [k,d] of Object.entries(Object.getOwnPropertyDescriptors(value))){
+        if('value' in d)out[k]=previewSnapshot(d.value,seen);
+    }
+    return out;
 }

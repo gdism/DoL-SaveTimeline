@@ -5,19 +5,22 @@ function timelineTransfer(host,store,owner,log) {
     const type=AB2_CONSTANTS.STORAGE.protocol.timelineKind;
     async function pack(session,end=session.headSeq,badge=null) {
         const rows=[],parts=[];
-        const headers=await store.headers?.(session.sessionId);
+        const headers=new Map((await store.headers?.(session.sessionId)||[]).map(h=>[h.seq,h]));
         let size=0;
         for(let n=1;n<=end;n++) {
             const row=await store.get('steps',[session.sessionId,n]);
             if(!row||await tools.sha256(row.gzBytes)!==row.sha256)throw Error('时间线损坏 #'+n);
             const {gzBytes,...head}=row;
-            if(headers)head.display=headers[n-1];
+            if(headers.has(n))head.display=headers.get(n);
             if(n===end&&badge) Object.assign(head,badge);
             rows.push(head);
             parts.push(gzBytes);
             size+=gzBytes.length;
             if(size>limit)throw budgetError('chainBytes',size,limit);
         }
+        return encode(session,end,rows,parts);
+    }
+    async function encode(session,end,rows,parts){
         const directory=tools.bytes(wireJSON({type,session:{...session,headSeq:end,activeSeq:Math.min(session.activeSeq,end)},rows}));
         const prefix=new Uint8Array(4);
         new DataView(prefix.buffer).setUint32(0,directory.length);
@@ -43,13 +46,15 @@ function timelineTransfer(host,store,owner,log) {
             r.sessionId=sessionId;
             r.gzBytes=raw.slice(offset,offset+=r.payloadBytes);
             if(await tools.sha256(r.gzBytes)!==r.sha256)throw Error('差分校验失败 #'+r.seq);
-            if(ids&&r.linkedBackupId){
-                r.linkedBackupId=ids.get(r.linkedBackupId)||null;
+            if(ids&&(r.linkedBackupId||r.link||r.display?.linkedBackupId)){
+                r.linkedBackupId=ids.get(r.linkedBackupId||r.link||r.display?.linkedBackupId)||null;
                 r.link=r.linkedBackupId||'';
                 if(!r.link){r.mark='';r.badgeKind=null}
+                if(r.display)Object.assign(r.display,{linkedBackupId:r.link,badgeKind:r.badgeKind||r.mark||''});
             }
         }
         if(offset!==raw.length)throw Error('回溯尾部字节不匹配');
+        delete s.hiddenFromList;delete s.hiddenBackupFor;delete s.original;
         return {rows,session:{...s,sessionId,leaseOwnerId:owner,external:external||!!s.external,
             updatedAt:Date.now(),persisted:s.headSeq}};
     }
@@ -120,9 +125,11 @@ function timelineTransfer(host,store,owner,log) {
                 const backupId=f.backupId?ids.get(f.backupId):f.live?currentId:null;
                 if(!f.backupId)await insert(chain);
                 if(backupId){
-                    const gzChainBytes=f.bytes;
+                    // Persist remapped badge IDs inside the compressed attachment as well.
+                    const heads=chain.rows.map(({gzBytes,...head})=>head);
+                    const gzChainBytes=await encode(chain.session,heads.length,heads,chain.rows.map(r=>r.gzBytes));
                     const a={backupId,sessionId:chain.session.sessionId,upToSeq:chain.session.activeSeq,external:true,
-                        createdAt:Date.now(),byteLength:f.bytes.length,sha256:await tools.sha256(gzChainBytes),gzChainBytes};
+                        createdAt:Date.now(),byteLength:gzChainBytes.length,sha256:await tools.sha256(gzChainBytes),gzChainBytes};
                     if(!await store.get('attachments',backupId))
                         await store.run(['attachments'],'readwrite',table=>table('attachments').add(a));
                 }

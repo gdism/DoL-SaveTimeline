@@ -621,7 +621,7 @@ function installActions(api) {
                             await ctx.askFirstExport?.();
                         }
                         operationCount = summary.importedCount;
-                        say('已导入 ' + summary.importedCount + ' 条，跳过 ' + (data.problems.length + summary.skippedCount) + ' 条');
+                        say('已导入 ' + summary.importedCount + ' 份存档' + (summary.timelineCount>0?'、'+summary.timelineCount+' 条时间线记录':'') + '，跳过 ' + (data.problems.length + summary.skippedCount) + ' 条');
                     },
                     'ab2-import-commit',
                 );
