@@ -491,7 +491,7 @@ function installActions(api) {
 
     const nameLabel=el(s.fullExport,'label','备份包名称 ');
     const archiveName=el(nameLabel,'input','','ab2-export-filename');
-    archiveName.type='text';archiveName.placeholder='AutoBackup';
+    archiveName.type='text';archiveName.placeholder='SaveTimeline';
     el(nameLabel,'span','.zip');
     archiveName.oninput=selectionChanged;
     button(s.fullExport,'恢复默认名',()=>{archiveName.value='';selectionChanged()},'ab2-default-name');

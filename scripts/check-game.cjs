@@ -5,7 +5,7 @@ const [side,action='probe',version='0.1.0']=process.argv.slice(2);
 if(!['install','probe','transfer','phase','smoke','receive'].includes(action)||!['A','B'].includes(side)||!/^\d+\.\d+\.\d+$/.test(version))throw Error('args');
 const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
 const profile=path.join(root,side+(version==='0.5.0'?'4':version==='0.4.0'?'2':version==='0.4.1'?'3':'')),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
-const kind=side==='A'?'backup-only':'combined',name='AutoBackup-'+kind;
+const kind=side==='A'?'backup-only':'combined',name=version===require('../package.json').version?(kind==='combined'?'SaveTimeline':'SaveTimeline-'+kind):'AutoBackup-'+kind;
 const pkg=path.resolve(__dirname,'../build',version,name+'-'+version+'.mod.zip');
 const url='http://127.0.0.1:4029/'+(()=>{const id=process.env.AB_ORIGIN_ID;if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw Error('Set AB_ORIGIN_ID');return id})()+'/game-source.html';
 const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';

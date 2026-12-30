@@ -29,12 +29,12 @@ test('M3 bands, projected dots and collision-free sticky labels',()=>{
 const mods=fs.readFileSync('src/adapters/loader/mods.js','utf8');
 test('M4 self-booting ZIP remains inspectable',async()=>{
  const source=['shared/constants','shared/bytes','shared/graph-codec','shared/zip-store','backup/archive'].map(k=>fs.readFileSync('src/'+k+'.js','utf8')).join('\n');
- const archive=Function(source+';function AutoBackupRuntime(){};const AB_VERSION="1.2.3";return createArchive(globalThis,AB2_CONSTANTS.BUDGETS.medium)')();
+ const archive=Function(source+';function SaveTimelineRuntime(){};const AB_VERSION="1.2.3";return createArchive(globalThis,AB2_CONSTANTS.BUDGETS.medium)')();
  const {bytes}=await archive.pack([],{full:true});
  const read=Function(source+';return bytes=>createZipStore(globalThis,AB2_CONSTANTS.BUDGETS.medium).readPartial(bytes,AB2_CONSTANTS.BUDGETS.medium)')();
  const zip=new Map((await read(bytes)).files.map(f=>[f.path,f.bytes]));
  const boot=JSON.parse(new TextDecoder().decode(zip.get('boot.json')));
- assert.equal(boot.name,'AutoBackup-FullRestore');
+ assert.equal(boot.name,'SaveTimeline-FullRestore');
  assert.ok(zip.get(boot.scriptFileList_preload[0]));
  assert.equal((await archive.inspect(bytes)).problems.length,0);
  const [wrap,sum]=Function(source+';return [binaryRestoreZip,restoreChecksum]')();
@@ -65,20 +65,22 @@ test('M5 semantic precedence, no downgrade, variant upgrade and same version',as
  const [cmp,compare,install]=Function(mods+';return [compareModVersion,compareMods,installOrdered]')();
  assert.ok(cmp('1.10.0','1.2.3')>0&&cmp('1.2.3','1.2.3-rc')>0&&cmp('1.2.3-rc.10','1.2.3-rc.2')>0);
  for(const [now,version,upgrade] of [['1.2.3','1.0.0',false],['1.2.2','1.2.3',true],['1.2.3','1.2.3',false]]){
-  const old='AutoBackup-backup-only',name='AutoBackup-combined',path='mods/a.zip';
+  for(const [old,name] of [['AutoBackup-backup-only','AutoBackup-combined'],['AutoBackup-combined','SaveTimeline'],['SaveTimeline','AutoBackup-combined']]){
+  const path='mods/a.zip';
   let list=[old],writes=0;
   const c={listModIndexDB:()=>list.slice(),checkModZipFileIndexDB:()=>({name,version}),addModIndexDB:n=>{writes++;list.push(n)},removeModIndexDB:n=>list=list.filter(x=>x!==n)};
   const u={getModLoadController:()=>c,getModListNameNoAlias:()=>list,getModAndFromInfo:n=>n===old?{mod:{version:now}}:null};
   const {rows}=compare({meta:{mods:[{name,version,path,order:0}]},mods:[{name,path,bytes:new Uint8Array(1)}]},u);
   await install({modUtils:u},rows,new AbortController().signal,()=>{},()=>{},()=>true);
   assert.deepEqual(list,[upgrade?name:old]);assert.equal(writes,+upgrade);
+  }
  }
 });
 
 test('M6 safe custom names and zip suffix',()=>{
  const name=Function(fs.readFileSync('src/backup/backup-service.js','utf8')+';return sanitizeArchiveFilename')();
  assert.equal(name(' 孤儿院 Day450.zip.ZIP '),'孤儿院 Day450.zip');
- assert.equal(name(''),'AutoBackup.zip');
+ assert.equal(name(''),'SaveTimeline.zip');
  assert.equal(name('CON'),'_CON.zip');
  assert.doesNotMatch(name('../a\\b:*?"<>|\x03. '),/[\\/:*?"<>|\x03]|\.\./);
  assert.ok(name('界'.repeat(200)).length<=120);

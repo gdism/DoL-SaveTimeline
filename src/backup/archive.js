@@ -188,13 +188,13 @@ function createArchive(host, budget) {
             await add(item.path, item.bytes, { kind: item.kind||modKind, name: item.name,backupId:item.backupId,live:item.live });
         }
 
-        if(meta.full && typeof AutoBackupRuntime==='function'){
-            const path='script/AutoBackup2-restore-boot.js';
-            const boot={name:'AutoBackup-FullRestore',version:AB_VERSION,scriptFileList_preload:[path],
+        if(meta.full && typeof SaveTimelineRuntime==='function'){
+            const path='script/SaveTimeline-restore-boot.js';
+            const boot={name:'SaveTimeline-FullRestore',version:AB_VERSION,scriptFileList_preload:[path],
                 scriptFileList:[],styleFileList:[],tweeFileList:[],imgFileList:[],
                 dependenceInfo:[{modName:'ModLoader',version:'>=2.101.1'}]};
             files.push({path:'boot.json',bytes:encode(boot)},
-                {path,bytes:tools.bytes('('+AutoBackupRuntime.toString()+')();')});
+                {path,bytes:tools.bytes('('+SaveTimelineRuntime.toString()+')();')});
         }
         files.push({
             path: 'manifest.json',
@@ -261,7 +261,7 @@ function createArchive(host, budget) {
         if(files.has('boot.json')){
             const boot=passiveJSON(decode(files.get('boot.json').bytes));
             const script=boot.scriptFileList_preload?.[0];
-            if(boot.name==='AutoBackup-FullRestore'&&/^script\/AutoBackup2-[a-z-]+\.js$/.test(script)&&files.has(script)){
+            if(['SaveTimeline-FullRestore','AutoBackup-FullRestore'].includes(boot.name)&&/^script\/(?:AutoBackup2|SaveTimeline)-[a-z-]+\.js$/.test(script)&&files.has(script)){
                 files.delete('boot.json');files.delete(script);
             }
         }
@@ -387,7 +387,7 @@ function restoreBson(obj){
     const bytes=Uint8Array.from(out);new DataView(bytes.buffer).setUint32(0,out.length,true);return bytes;
 }
 async function binaryRestoreZip(zip,files,check,max){
-    const script=files.find(f=>f.path.startsWith('script/AutoBackup2-'));
+    const script=files.find(f=>f.path==='script/SaveTimeline-restore-boot.js');
     const tree=restoreBson({script:{[script.path.slice(7)]:{_f_:true}}});
     const parts=[files.find(f=>f.path==='boot.json').bytes,script.bytes,tree];
     const padded=n=>Math.ceil(n/64)*64;
@@ -396,7 +396,7 @@ async function binaryRestoreZip(zip,files,check,max){
         const b=length/64;length+=padded(bytes.length);
         return {b,e:length/64-1,l:bytes.length};
     });
-    const meta=restoreBson({magicNumber:btoa('JeremieModLoader').replace(/=+$/,''),name:'AutoBackup-FullRestore',
+    const meta=restoreBson({magicNumber:btoa('JeremieModLoader').replace(/=+$/,''),name:'SaveTimeline-FullRestore',
         protocolVersion:1,blockSize:64,bootJsonFile,fileTreeBlock,fileMeta:{[script.path]:js}});
     const dataStart=128+padded(meta.length),prefix=dataStart+length,total=prefix+zip.length+8;
     if(total>max)throw budgetError('maxArchiveBytes',total,max);

@@ -11,7 +11,7 @@ async function collectPackages(host, extras, log, signal) {
     const u = host.modUtils;
     const loader = u.getModLoader().modIndexDBLoader;
     const cls = loader.constructor;
-    const list = u.getModListNameNoAlias().filter(n=>n!==RESTORE_SHELL);
+    const list = u.getModListNameNoAlias().filter(n=>!RESTORE_SHELLS.includes(n));
     /** @type {Array<Record<string, any>>} */
     const mods = [];
     let db;
@@ -223,8 +223,8 @@ function compareMods(data, u) {
  * @param {(text: string) => void} say
  * @param {(message: string) => boolean} ask
  */
-const RESTORE_SHELL='AutoBackup-FullRestore',MOD_BATCH_LIMIT=20;
-const ownPackage=name=>/^AutoBackup2?-(combined|backup-only|rewind-only)$/.test(name);
+const RESTORE_SHELLS=['SaveTimeline-FullRestore','AutoBackup-FullRestore'],MOD_BATCH_LIMIT=20;
+const ownPackage=name=>/^(?:SaveTimeline(?:-(?:backup-only|rewind-only))?|AutoBackup2?-(?:combined|backup-only|rewind-only))$/.test(name);
 async function installOrdered(host, rows, signal, log, say, ask, archive) {
     const versionDiffStatus = typeof AB2_CONSTANTS !== 'undefined'
         ? AB2_CONSTANTS.MOD_STATUS.VERSION_DIFF
@@ -450,7 +450,7 @@ function restoreCheckpoint(host){
 }
 async function removeRestoreShell(host){
     const c=host.modUtils.getModLoadController();
-    if((await c.listModIndexDB()).includes(RESTORE_SHELL)){
+    for(const RESTORE_SHELL of RESTORE_SHELLS)if((await c.listModIndexDB()).includes(RESTORE_SHELL)){
         await c.removeModIndexDB(RESTORE_SHELL);
         if((await c.listModIndexDB()).includes(RESTORE_SHELL))throw Error('引导包未移除');
     }
@@ -468,7 +468,7 @@ async function runModBatch(host,rows,signal,log,say,ask,data){
     await removeRestoreShell(host);
     return result;
 }
-async function readRestoreShell(host){
+async function readRestoreShell(host,RESTORE_SHELL){
     const loader=host.modUtils.getModLoader().modIndexDBLoader,cls=loader.constructor;
     const db=await openExistingSlotDatabase(host,cls.dbName||'ModLoader_IndexDBLoader');
     try{
@@ -484,7 +484,7 @@ async function readRestoreShell(host){
 async function detectFullRestore(host,api){
     if(!host.modUtils||!host.indexedDB)return;
     const c=host.modUtils.getModLoadController(),pending=restoreCheckpoint(host),old=await pending();
-    const shell=(await c.listModIndexDB()).includes(RESTORE_SHELL);
+    const shell=(await c.listModIndexDB()).find(n=>RESTORE_SHELLS.includes(n));
     if(!shell&&!old)return;
     const doc=host.document;
     if(doc.getElementById('ab2-full-restore'))return;
@@ -553,7 +553,7 @@ async function detectFullRestore(host,api){
         action('📂 选择刚才的压缩包继续载入剩余 Mod',()=>input.click(),'pick');
     }
     if(shell)await guard(async()=>{
-        const batch=await inspect(await readRestoreShell(host),'AutoBackup.zip');
+        const batch=await inspect(await readRestoreShell(host,shell),'SaveTimeline.zip');
         const {data}=batch;
         if(!old)info.textContent='存档 '+data.items.length+' 份 · 时间线 '+(data.meta.chainFiles?.length||0)+' 条 · Mod '+data.mods.length+' 个 · 设置 '+Object.keys(data.meta.settings||{}).length+' 项。请仅恢复可信来源。';
         const label=make('label','同时继承模组设置'),inherit=doc.createElement('input');

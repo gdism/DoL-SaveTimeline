@@ -11,7 +11,8 @@ const mods=process.env.AB_MODS;
 const files=fs.readdirSync(mods).filter(x=>/^\d\d_/.test(x)).sort().map(x=>path.join(mods,x));
 assert.equal(files.length,27);
 const pkg=mode==='seed'?'1.0.0':version;
-files.push(path.resolve('build',pkg,'AutoBackup-'+profile+'-'+pkg+'.mod.zip'));
+const packageId=profile==='combined'?'SaveTimeline':'SaveTimeline-'+profile;
+files.push(path.resolve('build',pkg,(pkg===version?packageId:'AutoBackup-'+profile)+'-'+pkg+'.mod.zip'));
 const port=37000+Number(label.slice(1)), origin='http://127.0.0.1:'+port;
 const token=require('crypto').randomUUID(), base='/'+token+'/';
 const bundle=path.join(root,version,'transfer.zip');
@@ -151,7 +152,7 @@ async function run(){
             report('replace',await ev(`(async()=>{
                 const ctrl=modUtils.getModLoadController(),bytes=new Uint8Array(await (await fetch('27')).arrayBuffer());
                 const info=await ctrl.checkModZipFileIndexDB(bytes);
-                if(info.name!=='AutoBackup-${profile}'||info.version!=='${version}')throw Error('identity');
+                if(info.name!=='${packageId}'||info.version!=='${version}')throw Error('identity');
                 await ctrl.removeModIndexDB(info.name);
                 await ctrl.addModIndexDB(info.name,bytes);
                 return (await ctrl.listModIndexDB()).length;

@@ -24,14 +24,17 @@ def bundle(profile):
             raw = (ROOT / 'assets' / 'tutorial' / (name + '.png')).read_bytes()
             images[name] = 'data:image/png;base64,' + base64.b64encode(raw).decode('ascii')
     text = 'const AB_TUTORIAL=' + json.dumps(images) + ';\n' + "\n".join((ROOT / p).read_text(encoding="utf-8") for p in sources(profile))
-    return "(function AutoBackupRuntime() {\n'use strict';\ntry {\nconst AB_VERSION="+json.dumps(VERSION)+";\n" + text + (
+    return "(function SaveTimelineRuntime() {\n'use strict';\ntry {\nconst AB_VERSION="+json.dumps(VERSION)+";\n" + text + (
         "\n} catch (error) {\n"
-        "if (window.console) window.console.error('[AutoBackup]', error.message);\n"
+        "if (window.console) window.console.error('[SaveTimeline]', error.message);\n"
         "}\n})();\n"
     )
 
+def package_name(profile):
+    return "SaveTimeline" if profile == "combined" else "SaveTimeline-" + profile
+
 def script_path(profile):
-    return "script/AutoBackup2-" + profile + ".js"
+    return "script/" + package_name(profile) + ".js"
 
 def main():
     parser = argparse.ArgumentParser()
@@ -51,8 +54,9 @@ def main():
         entry.write_text(code, encoding="utf-8", newline="\n")
         subprocess.run(["node", "--check", str(entry)], check=True)
         boot = {
-            "name": "AutoBackup-" + profile,
+            "name": package_name(profile),
             "version": VERSION,
+            "nickName": package_name(profile),
             "styleFileList": [],
             "scriptFileList": [], "scriptFileList_preload": [script_path(profile)],
             "tweeFileList": [],
@@ -61,7 +65,7 @@ def main():
         }
         data = json.dumps(boot, ensure_ascii=False, indent=2).encode("utf-8")
         (folder / "boot.json").write_bytes(data)
-        package = out / ("AutoBackup-" + profile + "-" + VERSION + ".mod.zip")
+        package = out / (package_name(profile) + "-" + VERSION + ".mod.zip")
         with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
             # ZIP timestamps must not change the SHA-256 between acceptance and release.
             for name, payload in [("boot.json", data), (script_path(profile), code.encode("utf-8"))]:
@@ -74,7 +78,7 @@ def main():
             assert archive.read("boot.json") == (folder / "boot.json").read_bytes()
             manifest = json.loads(archive.read("boot.json"))
             assert manifest["version"] == VERSION
-            assert package.name == f'{manifest["name"]}-{manifest["version"]}.mod.zip'
+            assert package.name == f'{package_name(profile)}-{VERSION}.mod.zip'
             assert archive.read(boot["scriptFileList_preload"][0]) == entry.read_bytes()
         reports.append({
             "profile": profile,

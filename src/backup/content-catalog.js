@@ -77,7 +77,7 @@ function setupTransfer(api, ctx) {
     el(advanced, 'summary', '高级选择');
     const allCheckbox = check(advanced, '全选');
     const grid = el(advanced, 'div');
-    grid.className = 'settingsGrid';
+    grid.className = 'ab2-export-options';
 
     function syncTriState() {
         allCheckbox.checked = selection.size === constants.CATEGORY_LIST.length;

@@ -1464,7 +1464,7 @@ function installTimelineUI(host,t) {
                 pendingLog=new Blob(data,{type:'application/x-ndjson'});
                 download.textContent='保存运行日志';return;
             }
-            const result=await ab2SaveFile(host,pendingLog,'AutoBackup.jsonl',text=>notice.textContent=text);
+            const result=await ab2SaveFile(host,pendingLog,'SaveTimeline.jsonl',text=>notice.textContent=text);
             if(result==='saved'||result==='sent'){
                 pendingLog=null;
                 download.textContent='准备运行日志';

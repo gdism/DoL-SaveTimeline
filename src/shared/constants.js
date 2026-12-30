@@ -1,5 +1,5 @@
 // @ts-check
-// Centralized frozen constants for DoL-SaveTimeline (0.5.2+).
+// Centralized frozen constants for SaveTimeline (0.5.2+).
 // Pure data only: no DOM access, no side effects, no rewind runtime code.
 
 /**
@@ -49,16 +49,16 @@ const AB2_CATEGORY_LIST = freezeDeep([
 const AB2_CONSTANTS = freezeDeep({
     // Player-facing brand display text, completely decoupled from locked storage keys.
     BRAND: {
-        name: 'DoL-SaveTimeline',
+        name: 'SaveTimeline',
         cnName: '存档与时间线',
-        displayTitle: 'DoL-SaveTimeline（存档与时间线）',
+        displayTitle: 'SaveTimeline（存档与时间线）',
         timelineStatus: '未加载回溯模块，请使用组合包或回溯独立包',
         timelineNotice: '未加载回溯模块，请使用组合包或回溯独立包。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。',
         files: {
-            archiveZip: 'AutoBackup.zip',
-            selectedZip: 'AutoBackup-selected.zip',
-            singleSave: 'AutoBackup.save',
-            runtimeLog: 'AutoBackup.jsonl',
+            archiveZip: 'SaveTimeline.zip',
+            selectedZip: 'SaveTimeline-selected.zip',
+            singleSave: 'SaveTimeline.save',
+            runtimeLog: 'SaveTimeline.jsonl',
         },
     },
 

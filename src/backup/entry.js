@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * Optionally announce DoL-SaveTimeline's locked databases and localStorage keys
+ * Optionally announce SaveTimeline's locked databases and localStorage keys
  * to compatible third-party backup frameworks (zero mandatory dependency).
  * @param {any} host
  * @param {typeof AB2_CONSTANTS} constants
@@ -36,7 +36,7 @@ function registerThirdPartyBackupMapping(host, constants, log) {
 }
 
 /**
- * Assemble the fixed layered public API namespace for DoL-SaveTimeline:
+ * Assemble the fixed layered public API namespace for SaveTimeline:
  * { constants, game, store, service, shell, hooks, audit, timeline: null }.
  */
 function mountBackup() {

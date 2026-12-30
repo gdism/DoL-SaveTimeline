@@ -4,10 +4,10 @@ function sanitizeArchiveFilename(raw){
     if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base))base='_'+base;
     base=base.slice(0,116).replace(/[\uD800-\uDBFF]$/,'');
     while(new TextEncoder().encode(base).length>248)base=Array.from(base).slice(0,-1).join('');
-    return (base.replace(/[. ]+$/g,'').replace(/(?:\.zip)+$/i,'')||'AutoBackup')+'.zip';
+    return (base.replace(/[. ]+$/g,'').replace(/(?:\.zip)+$/i,'')||'SaveTimeline')+'.zip';
 }
 // @ts-check
-// Zero-DOM backup business coordination service for DoL-SaveTimeline (0.5.2+).
+// Zero-DOM backup business coordination service for SaveTimeline (0.5.2+).
 // Handles settings/budget governance, category selection, save current, copy native slots,
 // export collection/packing, passive file inspection, deduplicated/conflict-safe import,
 // protected restore with trust persistence, and independent library maintenance.
@@ -310,7 +310,7 @@ function createBackupService(deps) {
             Boolean(host[STORAGE.legacyDemo.globalName]) ||
             names.includes(STORAGE.legacyDemo.globalName);
         const autoBackupPackages = names.filter((/** @type {string} */ n) =>
-            /^AutoBackup2?-(combined|backup-only|rewind-only)$/.test(n),
+            /^(?:SaveTimeline(?:-(?:backup-only|rewind-only))?|AutoBackup2?-(?:combined|backup-only|rewind-only))$/.test(n),
         );
         return {
             conflict: hasLegacy || autoBackupPackages.length > 1,

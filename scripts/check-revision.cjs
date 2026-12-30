@@ -5,7 +5,7 @@ const [side,action,rev]=process.argv.slice(2),version=require('../package.json')
 if(!['install','source','receive','resume','persist','layout','play','probe'].includes(action)||!['A','B','B2','C'].includes(side)||!/^rev\d+$/.test(rev))throw Error('args');
 const root=(process.env.AB_TEST_ROOT || (()=>{throw Error('Set AB_TEST_ROOT')})());
 const profile=path.join(root,side+'-'+rev),game=(process.env.AB_GAME_HTML || (()=>{throw Error('Set AB_GAME_HTML')})());
-const kind=side!=='C'?'backup-only':'combined',name='AutoBackup-'+kind;
+const kind=side!=='C'?'backup-only':'combined',name=(kind==='combined'?'SaveTimeline':'SaveTimeline-'+kind);
 const pkg=path.resolve(__dirname,'../build',rev,name+'-'+version+'.mod.zip');
 const url='http://127.0.0.1:4029/'+(()=>{const id=process.env.AB_ORIGIN_ID;if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw Error('Set AB_ORIGIN_ID');return id})()+'/game-source.html';
 const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';

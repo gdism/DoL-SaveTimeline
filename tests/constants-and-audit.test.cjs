@@ -16,9 +16,9 @@ test('AB2_CONSTANTS is deeply frozen and keeps storage keys locked while decoupl
     assert.equal(Object.isFrozen(AB2_CONSTANTS.CATEGORY_LIST), true);
     assert.equal(Object.isFrozen(AB2_CONSTANTS.BUDGETS.medium), true);
 
-    assert.equal(AB2_CONSTANTS.BRAND.name, 'DoL-SaveTimeline');
+    assert.equal(AB2_CONSTANTS.BRAND.name, 'SaveTimeline');
     assert.equal(AB2_CONSTANTS.BRAND.cnName, '存档与时间线');
-    assert.equal(AB2_CONSTANTS.BRAND.displayTitle, 'DoL-SaveTimeline（存档与时间线）');
+    assert.equal(AB2_CONSTANTS.BRAND.displayTitle, 'SaveTimeline（存档与时间线）');
 
     // Locked storage keys must remain unchanged for 0.5.1 backward compatibility.
     assert.equal(AB2_CONSTANTS.STORAGE.databases.backup, 'AutoBackup2.Backup');

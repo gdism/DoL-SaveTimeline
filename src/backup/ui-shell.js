@@ -1,4 +1,4 @@
-// DoL-vanilla standalone UI shell for DoL-SaveTimeline (BBBA layout).
+// DoL-vanilla standalone UI shell for SaveTimeline (BBBA layout).
 /**
  * Install the DoL-vanilla standalone overlay shell and optional native saves overlay tabs.
  * @param {any} host
@@ -10,7 +10,7 @@ function installAutoBackupShell(host, api, hooks) {
     if (!doc?.createElement || !doc.body) return { open() {}, close() {}, afterBackupRender() {}, dispose() {} };
     const win = doc.defaultView || (typeof window !== 'undefined' ? window : host);
     const brand = typeof AB2_CONSTANTS !== 'undefined' ? AB2_CONSTANTS.BRAND : null;
-    const brandTitle = brand?.displayTitle || 'DoL-SaveTimeline（存档与时间线）';
+    const brandTitle = brand?.displayTitle || 'SaveTimeline（存档与时间线）';
     const timelineNotice = brand?.timelineNotice || '回溯模块待 1.0.0 启用。其他页签（全量备份、恢复与导入、备份库等）均可正常使用。';
     const setTimer = (fn, ms) => (host.setTimeout || setTimeout)(fn, ms);
     const clearTimer = id => (host.clearTimeout || clearTimeout)(id);
@@ -138,6 +138,10 @@ function installAutoBackupShell(host, api, hooks) {
         '#ab2-shell button:hover:not(:disabled){background:#333;border-color:var(--150,#777)}',
         '#ab2-shell button:disabled{opacity:.45;cursor:not-allowed}',
         '#ab2-shell input,#ab2-shell select{font:inherit;color:#eee;background:#151515;border:1px solid #444;padding:3px 6px;max-width:100%}',
+        '#ab2-shell #ab2-native-list,#ab2-shell .ab2-export-options{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin:6px 0}',
+        '#ab2-shell #ab2-native-list>label,#ab2-shell .ab2-export-options>label{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;width:auto;max-width:100%;margin:0;min-height:2em;cursor:pointer;overflow-wrap:anywhere}',
+        '#ab2-shell #ab2-native-list input,#ab2-shell .ab2-export-options input{flex:none;margin:0}',
+        '#ab2-shell .ab2-export-options select,#ab2-shell #ab2-export-filename{min-width:0;max-width:100%}',
         '#ab2-shell label{display:flex;align-items:flex-start;gap:6px;margin:4px 0}',
         '#ab2-shell input[type="checkbox"]{flex:0 0 auto;margin-top:4px}',
         '#ab2-shell details{border:1px solid #333;background:#151515;padding:6px 9px;margin:6px 0}',

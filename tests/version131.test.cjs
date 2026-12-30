@@ -17,7 +17,7 @@ test('packaged tutorials contain exactly the offline PNGs for each edition',asyn
  const dir='build/'+(process.env.AB_BUILD||require('../package.json').version)+'/';
  for(const entry of JSON.parse(fs.readFileSync(dir+'build-report.json'))){
   const zip=await JSZip.loadAsync(fs.readFileSync(dir+entry.package),{checkCRC32:true});
-  const code=await zip.file('script/AutoBackup2-'+entry.profile+'.js').async('string');
+  const code=await zip.file(JSON.parse(await zip.file('boot.json').async('string')).scriptFileList_preload[0]).async('string');
   const images=JSON.parse(code.split('const AB_TUTORIAL=')[1].split(';\n')[0]);
   if(entry.profile==='backup-only')assert.ok(!entry.sources.some(x=>x.startsWith('src/rewind/')));
   for(const [key,excluded] of [['01-library','rewind-only'],['02-options','backup-only']]){

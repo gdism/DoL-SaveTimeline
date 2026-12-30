@@ -163,7 +163,7 @@ test('backup-service runs saveCurrent, copyNativeSlots, packExport, import dedup
 
     // 3. packExport (saved-only mode uses enum SAVED_ONLY_CATEGORIES, skips current)
     const savedOnlyPack = await service.packExport({ all: true, onlySaved: true });
-    assert.equal(savedOnlyPack.filename, 'AutoBackup.zip');
+    assert.equal(savedOnlyPack.filename, 'SaveTimeline.zip');
     assert.equal(savedOnlyPack.recordCount, 5); // 2 native slots + 3 stored records, no current session
 
     const timeline={...AB2_CONSTANTS.BUDGETS.timeline,anchorInterval:11,lowWatermark:3,refillBatch:7};
@@ -297,7 +297,7 @@ test('optional AdvancedBackup.mapping.register announces databases/keys safely a
         log,
     );
     assert.equal(ok, true);
-    assert.equal(payload.modId, 'DoL-SaveTimeline');
+    assert.equal(payload.modId, 'SaveTimeline');
     assert.deepEqual(payload.indexedDB, [
         'AutoBackup2.Backup',
         'AutoBackup2.BackupState',

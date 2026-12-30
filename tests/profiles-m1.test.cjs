@@ -4,7 +4,10 @@ for(const p of ['backup-only','combined','rewind-only'])test(p,()=>{
  const dir='build/'+(process.env.AB_BUILD||version)+'/'+p+'/';
  const j=JSON.parse(fs.readFileSync(dir+'boot.json'));
  assert.equal(j.version,version);
- assert.equal(j.name,'AutoBackup-'+p);
+ const brand=p==='combined'?'SaveTimeline':'SaveTimeline-'+p;
+ assert.equal(j.name,brand);
+ assert.equal(j.nickName,brand);
+ assert.ok(fs.existsSync(dir+'../'+brand+'-'+version+'.mod.zip'));
  const code=fs.readFileSync(dir+j.scriptFileList_preload[0],'utf8');
  assert.equal(code.includes('installAutoBackupShell'),p!=='rewind-only');
  assert.equal(code.includes('window.AutoBackup2Rewind ??='),p!=='backup-only');
