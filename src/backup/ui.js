@@ -108,8 +108,8 @@ function installActions(api) {
 
     const status = el(document.body, 'div', '', 'ab2-operation');
     status.style.cssText =
-        'position:fixed;bottom:10px;right:12px;z-index:2147483646;background:#161616;' +
-        'color:white;padding:10px;max-width:75vw;border:1px solid #888';
+        'position:fixed;bottom:10px;right:12px;z-index:2147483646;background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;' +
+        'padding:10px;max-width:75vw';
     status.hidden = true;
     const note = el(status, 'span');
     note.role = 'status';
@@ -393,7 +393,7 @@ function installActions(api) {
         `
     :is(#ab2-shell,#ab2-native-overlay-host) .ab2-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:6px;margin:8px 0}
     :is(#ab2-shell,#ab2-native-overlay-host) .ab2-cards>div{background:#202023;padding:6px;border:1px solid #555}
-    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-preview{font-size:14px;line-height:1.5;padding:6px;color:#ddd;background:#12161d;border-left:3px solid #578ad4;clear:both}
+    :is(#ab2-shell,#ab2-native-overlay-host) .ab2-preview{font-size:14px;line-height:1.5;padding:6px;color:#ddd;background:var(--850,#111);border-left:2px solid var(--600,#444);clear:both}
     :is(#ab2-shell,#ab2-native-overlay-host) .ab2-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
     :is(#ab2-shell,#ab2-native-overlay-host) .ab2-actions button{flex:1 1 210px;padding:10px!important;font-weight:bold;background:#2457a4}
     `,

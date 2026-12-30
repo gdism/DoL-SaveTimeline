@@ -49,7 +49,7 @@ test('AB2_CONSTANTS is deeply frozen and keeps storage keys locked while decoupl
 
 test('build report puts constants.js in COMMON without any rewind code and src has no Object.assign(api, ...)', () => {
     const version = require('../package.json').version;
-    const report = JSON.parse(fs.readFileSync(path.join('build', version, 'build-report.json'), 'utf8'));
+    const report = JSON.parse(fs.readFileSync(path.join('build', process.env.AB_BUILD||version, 'build-report.json'), 'utf8'));
     const byProfile = Object.fromEntries(report.map(r => [r.profile, r]));
 
     for (const profile of ['backup-only', 'rewind-only', 'combined']) {

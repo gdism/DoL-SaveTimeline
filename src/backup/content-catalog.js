@@ -18,10 +18,11 @@ function setupTransfer(api, ctx) {
      * @param {string} text
      */
     function banner(id, text) {
-        const box = el(document.body, 'div', text, id);
+        const box = el(document.body, 'div', '', id);
+        el(box,'strong',text).style.cssText='display:block;background:var(--800,#222);color:var(--000,#eee);border-bottom:1px solid var(--600,#444);margin:-16px -16px 14px;padding:8px 16px;font-size:1.12em;text-align:center';
         box.style.cssText =
-            'position:fixed;left:18%;top:8%;max-width:65vw;background:#171717;color:white;' +
-            'z-index:2147483600;padding:12px;border:1px solid #999';
+            'position:fixed;left:18%;top:8%;max-width:65vw;background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;' +
+            'z-index:2147483600;box-shadow:0 0 0 100vmax #0008';
         return box;
     }
 
@@ -88,6 +89,23 @@ function setupTransfer(api, ctx) {
     const inputsById = new Map();
     const inputs = constants.CATEGORY_LIST.map((/** @type {{ id: string, label: string }} */ category) => {
         const checkbox = check(grid, category.label, selection.has(category.id));
+        if(category.id===C.TIMELINE&&typeof mountTimeline==='function'){
+            const scope=el(grid,'select','','ab2-export-scope'),summary=el(s.fullExport,'p','','ab2-export-usage');
+            el(scope,'option','导出全部分支').value='all';
+            el(scope,'option','仅导出当前主分支').value='activeBranch';
+            scope.value=service.getSettings().exportTimelineScope||'all';
+            const update=async()=>{
+                const value=scope.value;
+                const info=await api.timeline?.usage(value);
+                if(scope.value===value)summary.textContent=info||'';
+            };
+            scope.onchange=()=>{
+                service.applySettings({...service.getSettings(),exportTimelineScope:scope.value},{normalizeLayout:shell.normalizeLayout});
+                selectionChanged();update();
+            };
+            advanced.addEventListener('toggle',update);
+            s.fullExport.addEventListener('pointerenter',update);
+        }
         inputsById.set(category.id, checkbox);
         checkbox.onchange = () => {
             if (checkbox.checked) {

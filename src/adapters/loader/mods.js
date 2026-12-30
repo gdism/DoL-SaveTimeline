@@ -490,20 +490,20 @@ async function detectFullRestore(host,api){
     if(doc.getElementById('ab2-full-restore'))return;
     const dialog=doc.createElement('dialog');
     dialog.id='ab2-full-restore';
-    dialog.style.cssText='position:fixed;inset:0;margin:auto;width:min(520px,85vw);box-sizing:border-box;border:2px solid #75bffa;border-radius:18px;background:#142037;color:#ecf6ff;padding:24px;box-shadow:0 0 0 100vmax #050b18b0;font:16px/1.65 sans-serif';
+    dialog.style.cssText='position:fixed;inset:0;margin:auto;width:min(520px,85vw);box-sizing:border-box;background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;box-shadow:0 0 0 100vmax #0009;font:inherit;line-height:1.6';
     doc.body.append(dialog);dialog.showModal();
     dialog.oncancel=e=>e.preventDefault();
     function make(tag,text){
         const el=doc.createElement(tag);el.textContent=text;dialog.append(el);return el;
     }
     const title=make('strong',old?'⚠️ 全量恢复尚未完成（还剩 '+old.remainingModNames.length+' 个 Mod 待载入）':'📦 检测到旁加载的全量备份包');
-    title.style.cssText='color:#ffcf80;font-size:21px';
+    title.style.cssText='display:block;background:var(--800,#222);color:var(--000,#eee);border-bottom:1px solid var(--600,#444);margin:-16px -16px 14px;padding:8px 16px;font-size:1.12em;text-align:center';
     const info=make('p',old?'受限于'+old.reason+'，上一轮已优先载入本模组等 '+old.installedMods+' 个 Mod。还需载入 '+old.remainingModNames.slice(0,5).join('、')+' 等。请重新载入一次刚才的全量备份压缩包以完成剩余安装！ '+old.archiveName:'正在校验全量包…');
     const msg=make('p',''),actions=make('div','');
     function action(label,fn,id){
         const btn=doc.createElement('button');actions.append(btn);
         btn.textContent=label;btn.id='ab2-restore-'+id;
-        btn.style.cssText='padding:9px 12px;margin:4px;border-radius:8px;line-height:1.5;background:'+(id==='start'||id==='pick'?'#2464bb':'#334760');
+        btn.style.cssText='padding:9px 12px;margin:4px;border-radius:0;color:var(--000,#eee);border:1px solid var(--600,#444);line-height:1.5;background:'+(id==='start'||id==='pick'?'#2457a4':'var(--800,#222)');
         btn.onclick=()=>guard(fn);
     }
     let busy=false;

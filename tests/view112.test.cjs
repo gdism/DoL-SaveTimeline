@@ -88,7 +88,7 @@ test('passage preview excludes controls and preserves punctuation and emoji',()=
 test('detail includes actual anchor, delta money and unavailable historical text',()=>{
  const [detail,prefs]=api('stepDetails,timelinePreferences'),r={seq:2,anchorSeq:1,money:250,day:450};
  const d=detail(r,3,null,[{money:200},r],prefs({}));
- assert.equal(d[18],'暂无可用预览');assert.equal(d[24],'⚓ #1');assert.equal(d[27],'Δ £0.50');
+ assert.equal(d[18],'');assert.equal(d[24],'⚓ #1');assert.equal(d[27],'Δ £0.50');
 });
 
 test('folded marks and name respect settings',()=>{

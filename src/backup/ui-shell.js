@@ -21,8 +21,8 @@ function installAutoBackupShell(host, api, hooks) {
     };
     const SHELL_ID = 'ab2-shell';
     const TABS = [
+        { key: 'rewind', label: '时间链', get hint(){return api.timeline?'查看可视时间轴、多选筛选并回溯到任意已记录步骤。':'回溯功能暂未启用。'} },
         { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
-        { key: 'rewind', label: '回溯', get hint(){return api.timeline?'查看可视时间轴、多选筛选并回溯到任意已记录步骤。':'回溯功能暂未启用。'} },
         { key: 'backup', label: '全量备份', hint: '换机完整备份包在上，自选打包清单在下。仅读取与打包，不会修改游戏原生槽位。' },
         { key: 'restore', label: '恢复与导入', hint: '导入全量备份 ZIP、导入单个 .save 存档，或核对/继续/撤回之前的导入操作。' },
         { key: 'settings', label: '设置', hint: '调整入口、页签顺序和默认页面。' },
@@ -111,7 +111,7 @@ function installAutoBackupShell(host, api, hooks) {
     const CSS = [
         '#ab2-shell-launch{display:block;width:100%;margin:0;padding:.4em .5em;font:inherit;cursor:pointer;text-align:center}',
         '#ab2-loaded-menu-item{display:none!important}',
-        '#ab2-shell.customOverlayContainer{position:fixed;z-index:999;top:0;right:0;left:17.6em;width:auto;height:100%;pointer-events:all;backdrop-filter:blur(3px);text-align:left;box-sizing:border-box}',
+        '#ab2-shell.customOverlayContainer{position:fixed;z-index:999;top:0;right:0;left:0;width:auto;height:100%;pointer-events:all;backdrop-filter:blur(3px);text-align:left;box-sizing:border-box}',
         '#ab2-shell.customOverlayContainer.ab2-bar-stowed{left:0}',
         '#ab2-shell[hidden]{display:none!important}',
         '#ab2-shell *{box-sizing:border-box}',
@@ -133,8 +133,8 @@ function installAutoBackupShell(host, api, hooks) {
         '#ab2-shell .settingsToggleItem{background:#181818;border:1px solid #333;padding:8px 10px;min-width:0}',
         '#ab2-shell .settingsToggleItemWide{grid-column:1 / -1;background:#181818;border:1px solid #333;padding:8px 10px;min-width:0}',
         '#ab2-shell .card-title{font-weight:bold;color:#ddd;border-bottom:1px solid #2e2e2e;padding-bottom:4px;margin-bottom:6px}',
-        '#ab2-shell button{font:inherit;color:#eee;background:#1c1c1c;border:1px solid #444;padding:4px 9px;margin:2px 4px 2px 0;cursor:pointer;max-width:100%;white-space:normal}',
-        '#ab2-shell button:hover:not(:disabled){background:#333;border-color:#68d}',
+        '#ab2-shell button{font:inherit;border-radius:0;color:var(--000,#eee);background:var(--800,#222);border:1px solid var(--600,#444);padding:4px 9px;margin:2px 4px 2px 0;cursor:pointer;max-width:100%;white-space:normal}',
+        '#ab2-shell button:hover:not(:disabled){background:#333;border-color:var(--150,#777)}',
         '#ab2-shell button:disabled{opacity:.45;cursor:not-allowed}',
         '#ab2-shell input,#ab2-shell select{font:inherit;color:#eee;background:#151515;border:1px solid #444;padding:3px 6px;max-width:100%}',
         '#ab2-shell label{display:flex;align-items:flex-start;gap:6px;margin:4px 0}',
@@ -163,9 +163,9 @@ function installAutoBackupShell(host, api, hooks) {
         '#ab2-library-dialog[data-inline]{position:static!important;width:auto!important;max-width:100%!important;max-height:none!important;background:transparent!important;border:0!important;padding:0!important;overflow:visible!important}',
         '#ab2-first-export-panel{background:#181818!important;color:#eee!important;border:1px solid #555!important;padding:14px!important;z-index:10000!important}',
         '#ab2-first-export-panel button{font:inherit;color:#eee;background:#222;border:1px solid #555;padding:4px 10px;margin:4px 6px 0 0;cursor:pointer}',
-        '#ab2-tip{position:fixed;z-index:2147483600;max-width:min(360px,92vw);background:#1b1b1b;color:#eee;border:1px solid #68d;padding:8px 10px;font-size:12px;line-height:1.5;pointer-events:none}',
+        '#ab2-tip{position:fixed;z-index:2147483600;max-width:min(360px,92vw);background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;padding:8px 10px;font-size:12px;line-height:1.5;pointer-events:none}',
         '#ab2-tip[hidden]{display:none!important}',
-        '#ab2-tip .ab2-tip-t{font-weight:bold;color:#8bf;margin-bottom:3px}',
+        '#ab2-tip .ab2-tip-t{font-weight:bold;color:var(--200,#ccc);margin-bottom:3px}',
         '@media (max-width:780px){#ab2-shell.customOverlayContainer{left:0!important}#ab2-shell .settingsGrid,#ab2-shell #ab2-backup-list{grid-template-columns:1fr}#ab2-loaded-panel[data-inpage] .saveGroup{grid-template-columns:1fr}}'
     ].join('\n');
 
@@ -224,12 +224,14 @@ function installAutoBackupShell(host, api, hooks) {
         const valid = list => [...new Set(Array.isArray(list) ? list.filter(k => keys.includes(k)) : [])];
         const old = ['library','backup','restore','settings','other','help','rewind'];
         const legacy = data.mainEdited!==true && Array.isArray(data.main) && data.main.length===old.length &&
-            [old,['backup','restore','rewind','library','settings','other','help']].some(order=>order.every((k,i)=>data.main[i]===k));
+            [old,['library','rewind','backup','restore','settings','other','help'],['backup','restore','rewind','library','settings','other','help']].some(order=>order.every((k,i)=>data.main[i]===k));
         const main = legacy ? keys.slice() : [...new Set([...valid(data.main), ...keys])];
         const native = Array.isArray(data.native) ? valid(data.native) : ['settings'];
         const allowed = (key, list) => list.includes(key === 'library-implicit' ? 'library' : key);
         return { main, native, ...(data.mainEdited===true?{mainEdited:true}:{}), sidebar: data.sidebar !== false,
-            home: allowed(data.home, main) ? data.home : 'library',
+            ...(data.homeEdited===true?{homeEdited:true}:{}),
+            home: data.homeEdited!==true&&(!data.home||data.home==='library'&&(legacy||!data.main)||legacy&&data.home==='backup')
+                ? 'rewind' : allowed(data.home,main)?data.home:'library',
             first: allowed(data.first, native) ? data.first : 'original' };
     }
     let layout = normalizeLayout(), nativeKey = '', nativeHost, currentTabs;
@@ -248,7 +250,7 @@ function installAutoBackupShell(host, api, hooks) {
     function update(patch, message) {
         const start = nowMs();
         try {
-            const nextLayout = patch ? { ...layout, ...patch, ...(patch.main?{mainEdited:true}:{}) } : normalizeLayout();
+            const nextLayout = patch ? { ...layout, ...patch, ...(patch.home?{homeEdited:true}:{}), ...(patch.main?{mainEdited:true}:{}) } : normalizeLayout();
             if (typeof api?.service?.saveLayout === 'function') {
                 api.service.saveLayout(nextLayout, normalizeLayout);
             } else if (typeof api?.saveLayout === 'function') {
@@ -412,6 +414,7 @@ function installAutoBackupShell(host, api, hooks) {
         }
     }
     function resolvePage(value) {
+        if(value==='rewind'&&!api.timeline)return 'library';
         if (value === 'library-implicit') { activeLibSub = 'implicit'; return 'library'; }
         if (value === 'library') activeLibSub = 'loaded';
         return value;
@@ -476,7 +479,7 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     function buildRewindPage(page) {
-        const sec = makeSection(page, '步进回溯与窗口恢复');
+        const sec = makeSection(page, '时间链');
         slots.rewindUI = el('div', undefined, sec.box);
         const absent = el('p', timelineNotice, sec.box);
         absent.id = 'ab2-rewind-absent-note';
@@ -531,7 +534,7 @@ function installAutoBackupShell(host, api, hooks) {
         slots.budgetImport = budgetSlot('ab2-other-budget-import', '全量备份 ZIP 导入 · 校验与保护额度');
         slots.budgetLoaded = budgetSlot('ab2-other-budget-loaded', '已载入存档 · 独立库处理额度');
         slots.budgetContinuation = budgetSlot('ab2-other-budget-continuation', '导入核对与继续 · 执行及分项额度', true);
-        slots.budgetPreheat = budgetSlot('ab2-other-budget-preheat', '回溯 · 预热恢复窗口参数（10 项）', true);
+        slots.budgetPreheat = budgetSlot('ab2-other-budget-preheat', '时间链 · 预热恢复窗口参数（10 项）', true);
         slots.budgetPreheatEmpty = el('p', '当前未加载回溯模块，无预热窗口参数。', slots.budgetPreheat);
 
         const feSec = makeSection(page, '首次使用提示状态');
@@ -557,7 +560,7 @@ function installAutoBackupShell(host, api, hooks) {
         for (const step of [
             '换机备份：打开「全量备份」→ 点上方「准备完整备份包」→ 就绪后点「下载完整备份包」保存到本地。',
             '换机导入：新设备打开「恢复与导入」→ 选 ZIP → 核对模组与版本 → 勾选并确认导入独立库 → 在备份库加载。',
-            '日常救档：进入「备份库」在「已载入存档」或「自动备份库」里找回存档，组合包支持受保护的线性回溯。'
+            '日常救档：进入「备份库」在「已载入存档」或「自动备份库」里找回存档，组合包支持受保护的跨分支回溯。'
         ]) el('li', step, ol);
 
         const s2 = makeSection(page, '常见疑问');
@@ -942,14 +945,39 @@ function installAutoBackupShell(host, api, hooks) {
         on(root, 'focusout', hideTip);
     }
 
-    function syncSidebarPosition() {
-        if (!shell || disposed) return;
-        const bar = doc.getElementById('ui-bar');
-        const stowed = !bar || bar.classList?.contains('stowed');
-        shell.classList?.toggle('ab2-bar-stowed', stowed);
-        if (shell.style) {
-            const rect = !stowed && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
-            shell.style.left = stowed ? '0px' : (rect && rect.right > 0 ? Math.round(rect.right) + 'px' : '17.6em');
+    let watchedBar,resizeBar,observeBar;
+    function stopWatchingBar(){
+        resizeBar?.disconnect();observeBar?.disconnect();
+        watchedBar?.removeEventListener?.('transitionend',syncShellOffset);
+    }
+    cleanup.push(stopWatchingBar);
+    function syncShellOffset(){
+        if(!shell||disposed)return;
+        const bar=doc.getElementById('ui-bar');
+        if(watchedBar!==bar){
+            stopWatchingBar();watchedBar=bar;
+            if(bar){
+                if(win.ResizeObserver)(resizeBar=new win.ResizeObserver(syncShellOffset)).observe(bar);
+                if(win.MutationObserver)(observeBar=new win.MutationObserver(syncShellOffset)).observe(bar,{attributes:true,attributeFilter:['class','style','hidden']});
+                bar.addEventListener?.('transitionend',syncShellOffset);
+            }
+        }
+        const css=bar&&win.getComputedStyle?.(bar);
+        const hidden=!bar||bar.hidden||bar.classList?.contains('stowed')||win.innerWidth<=780||css?.display==='none'||css?.visibility==='hidden';
+        const right=hidden?0:bar.getBoundingClientRect?.().right;
+        shell.classList?.toggle('ab2-bar-stowed',!right);
+        if(shell.style){
+            const target=right>0?Math.ceil(right):0;
+            shell.style.left=target+'px';
+            // A theme can zoom the entire containing block. Measure CSS px in viewport coordinates.
+            if(target&&!shell.hidden&&shell.getBoundingClientRect){
+                const actual=shell.getBoundingClientRect().left;
+                if(actual>0&&Math.abs(actual-target)>.01){
+                    shell.style.left='0px';
+                    const zero=shell.getBoundingClientRect().left;
+                    if(actual>zero)shell.style.left=(target-zero)*target/(actual-zero)+'px';
+                }
+            }
         }
     }
 
@@ -958,10 +986,10 @@ function installAutoBackupShell(host, api, hooks) {
         releasePage();
         try { if (typeof win?.closeOverlay === 'function') win.closeOverlay(); } catch (_) {}
         relocate();
-        syncSidebarPosition();
         shell.hidden = false;
+        syncShellOffset();
         launchBtn?.setAttribute('aria-expanded', 'true');
-        selectTab(key || activeTab || 'backup');
+        selectTab(key || resolvePage(layout.home));
         const activeBtn = shell.querySelector?.('.ab2-tab.tab-selected');
         activeBtn?.focus?.();
     }
@@ -1008,15 +1036,15 @@ function installAutoBackupShell(host, api, hooks) {
 
     buildShell();
     relocate();
-    selectTab(layout.home);
+    selectTab(resolvePage(layout.home));
     selectLibrarySubtab('loaded');
-    on(win, 'resize', () => { if (!disposed && !shell.hidden) syncSidebarPosition(); });
+    on(win, 'resize', () => { if (!disposed && !shell.hidden) syncShellOffset(); });
     on(doc.body, 'click', event => {
         if (!shell || (shell.hidden && !nativeKey) || disposed) return;
         const bar = doc.getElementById('ui-bar');
         if (!bar?.contains?.(event.target)) return;
         if (event.target?.id === 'ab2-shell-launch') return;
-        if (event.target?.id === 'ui-bar-toggle') { setTimer(syncSidebarPosition, 60); return; }
+        if (event.target?.id === 'ui-bar-toggle') { setTimer(syncShellOffset, 60); return; }
         if (event.target?.closest?.('#ui-bar-body button, #ui-bar-body a')) closeShell();
     });
     if (host.jQuery) {

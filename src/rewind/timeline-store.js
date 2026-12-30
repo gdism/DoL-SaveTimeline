@@ -58,11 +58,7 @@ function timelineStore(host) {
                 if ((prior && prior.leaseOwnerId !== session.leaseOwnerId) ||
                     (prior?.headSeq || 0) < row.seq-1) return fail(Error('时间线租约冲突或前序缺失'));
                 const heads=table('stepHeaders');
-                if (prior?.headSeq >= row.seq) {
-                    const tail=range(row.sessionId,row.seq);
-                    steps.delete(tail);
-                    heads.delete(tail);
-                }
+                if(prior?.headSeq>=row.seq)return fail(Error('步号重复'));
                 const {display,...body}=row;
                 steps.add(body);
                 heads.add(stepHeader(row));
@@ -96,15 +92,89 @@ function timelineStore(host) {
             heads.put({...q.result,star:!!star,bookmarkNote:String(note).slice(0,120)});
         };
     });
-    const remove=id=>run(['sessions','steps','stepHeaders'],'readwrite',table=>{
-        table('sessions').delete(id);
-        for(const k of ['steps','stepHeaders'])table(k).delete(range(id));
-    });
+    async function remove(id){
+        // Materialize references before deleting their only source. Check again in the write transaction.
+        const source=await get('sessions',id);
+        if(!source)return;
+        const refs=await run(['attachments'],'readonly',(table,done)=>{
+            const q=table('attachments').getAll();
+            q.onsuccess=()=>done(q.result.filter(a=>a.mode==='ref'&&a.sessionId===id));
+        });
+        const detached=new Map();
+        if(refs.length){
+            const transfer=timelineTransfer(host,{get,headers},source.leaseOwnerId,()=>{}),tools=createByteTools(host);
+            for(const a of refs){
+                const gzChainBytes=await transfer.pack(source,a.tipSeq,null,[],true);
+                detached.set(a.backupId,{...a,mode:'chain',upToSeq:a.tipSeq,gzChainBytes,
+                    byteLength:gzChainBytes.length,sha256:await tools.sha256(gzChainBytes)});
+            }
+        }
+        await run(['sessions','steps','stepHeaders','attachments'],'readwrite',(table,done,fail)=>{
+            const sessions=table('sessions'),attachments=table('attachments');
+            const now=sessions.get(id),q=attachments.getAll();
+            q.onsuccess=()=>{
+                if(JSON.stringify(source)!==JSON.stringify(now.result))return fail(Error('会话已变化'));
+                for(const a of q.result)if(a.mode==='ref'&&a.sessionId===id){
+                    const copy=detached.get(a.backupId);
+                    if(copy?.tipSeq!==a.tipSeq)return fail(Error('快照已变化'));
+                    attachments.put(copy);
+                }
+                sessions.delete(id);
+                for(const k of ['steps','stepHeaders'])table(k).delete(range(id));
+            };
+        });
+    }
+    async function unlink(ids){
+        return run(['steps','stepHeaders','attachments'],'readwrite',table=>{
+            const attachments=table('attachments');
+            for(const id of ids){
+                const q=attachments.get(id);
+                q.onsuccess=()=>{
+                    const a=q.result;if(!a)return;
+                    attachments.delete(id);
+                    for(const name of ['steps','stepHeaders']){
+                        const tab=table(name),n=a.tipSeq??a.upToSeq;
+                        if(!a.sessionId||!n)continue;
+                        const row=tab.get([a.sessionId,n]);
+                        row.onsuccess=()=>{
+                            if(row.result?.linkedBackupId===id)tab.put({...row.result,linkedBackupId:null,link:'',mark:'',badgeKind:null});
+                        };
+                    }
+                };
+            }
+        });
+    }
     const list = () => run(['sessions'],'readonly',(table,done) => {
         const q = table('sessions').index('updatedAt').getAll();
         q.onsuccess = () => done(q.result.filter(s=>!s.hiddenFromList).reverse());
     });
-    return {run,get,write,headers,bookmark,remove,list,range};
+    function manage(id,key,patch,active){
+        return run(['sessions','steps','stepHeaders','attachments'],'readwrite',(table,done,fail)=>{
+            const q=table('sessions').get(id),h=table('stepHeaders').getAll(range(id)),a=table('attachments').getAll();
+            a.onsuccess=()=>{
+                try{
+                    const s=timelineTree(q.result),b=s.branches[key];
+                    if(!b)throw Error('分支不存在');
+                    const cursor=active??s.activeSeq;
+                    const rows=h.result.map(treeHeader),current=rows.find(r=>r.seq===cursor);
+                    if(!current)throw Error('当前步骤不存在');
+                    if(patch.remove){
+                        if(b.pinned||+key===current.branchId||!+key)throw Error('不能删除主干、当前或保护分支');
+                        const dead=branchGarbage(s,rows,key,a.result);
+                        for(const n of dead)for(const name of ['steps','stepHeaders'])table(name).delete([id,n]);
+                        s.nodeCount=rows.length-dead.length;
+                    }else{
+                        if(patch.name?.trim())b.name=patch.name.trim().slice(0,60);
+                        if(typeof patch.pinned==='boolean')b.pinned=patch.pinned;
+                        if(typeof patch.collapsed==='boolean')b.collapsed=patch.collapsed;
+                    }
+                    s.activeSeq=cursor;s.activeBranchId=current.branchId;s.updatedAt=Date.now();
+                    table('sessions').put(s);done(s);
+                }catch(e){fail(e)}
+            };
+        });
+    }
+    return {unlink,manage,run,get,write,headers,bookmark,remove,list,range};
 }
 
 function stepHeader(r){
@@ -115,7 +185,7 @@ function stepHeader(r){
         h[k]=typeof v==='string'?v.slice(0,512):typeof v==='boolean'||Number.isFinite(v)?v:'';
     }
     h.cnTitle ||= r.title;
-    return timelinePlace({...h,sessionId:r.sessionId,seq:r.seq,title:r.title,day:r.day,gameTime:r.gameTime,
+    return timelinePlace({...h,sessionId:r.sessionId,seq:r.seq,parentStepId:r.parentStepId,branchId:r.branchId??0,lane:r.lane??0,depth:r.depth,title:r.title,day:r.day,gameTime:r.gameTime,
         anchorSeq:r.anchorSeq,kind:r.kind,badgeKind:r.badgeKind||r.mark||'',linkedBackupId:r.linkedBackupId||r.link||'',
         capturedAt:r.capturedAt,payloadBytes:r.payloadBytes});
 }
@@ -175,9 +245,9 @@ function timelineEnrich(h,host){
 }
 
 // Diagnostic reads deliberately bypass headers(), which can persist enrichment.
-function checkRow(r,n,anchor){
-    if(!r||r.seq!==n||r.parentStepId!==(n===1?null:n-1)||r.lane!==0)throw Error('缺步或前序错误');
-    if(!anchor||r.anchorSeq!==anchor||n-anchor>=64||r.kind!==(n===anchor?'anchor':'delta'))throw Error('锚点引用错误');
+function checkRow(r,n,anchor,tree=false){
+    if(!r||r.seq!==n||!tree&&(r.parentStepId!==(n===1?null:n-1)||r.lane!==0))throw Error('缺步或前序错误');
+    if(!anchor||r.anchorSeq!==anchor||!tree&&n-anchor>=64||r.kind!==(n===anchor?'anchor':'delta'))throw Error('锚点引用错误');
     if(!r.payloadBytes||r.payloadBytes!==r.gzBytes?.byteLength||!Array.isArray(r.expired)||!Number.isInteger(r.depth)||r.depth<1)throw Error('长度或帧目录异常');
 }
 async function inspectTimeline(host,t,id,opts={}){
@@ -186,8 +256,15 @@ async function inspectTimeline(host,t,id,opts={}){
     const end=session.headSeq,from=opts.from||1,to=opts.to||end,full=!!opts.full;
     if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||from>to||to>end)throw Error('步号范围无效');
     const first=await store.get('steps',[id,from]),base=first?.anchorSeq;
-    const begin=Number.isInteger(base)&&base>0&&base<=from&&from-base<64?base:from;
-    const report={会话:id,时间:new Date().toLocaleString(),模式:full?'完整':'快速',总步:end,当前:session.activeSeq,选区:[from,to],依赖起点:begin,
+    const tree=!!session.branches&&!!store.headers;
+    const headers=tree?await store.headers(id):[];
+    const uses=new Map(),parents=new Map(),depths=new Map();
+    for(const h of headers){
+        const p=treeHeader(h).parentStepId;
+        if(h.kind==='delta')uses.set(p,(uses.get(p)||0)+1);
+    }
+    const begin=tree?1:Number.isInteger(base)&&base>0&&base<=from&&from-base<64?base:from;
+    const report={会话:id,时间:new Date().toLocaleString(),模式:full?'完整':'快速',总步:session.nodeCount??end,最大步号:end,当前:session.activeSeq,选区:[from,to],依赖起点:begin,
         已检:0,锚点:0,差分:0,摘要一致:0,重建:0,可补步骤:0,可补字段:0,无正文:0,字节:0,问题:[],游戏加载:'未执行'};
     const errors=report.问题,rows=[],heads=[],old=[],copy=(opts.copy||opts.overwrite)&&full&&from===1&&to===end;
     let prefix=0;
@@ -200,11 +277,12 @@ async function inspectTimeline(host,t,id,opts={}){
         b.onsuccess=()=>done([a.result,b.result]);
     });
     report.表头数=counts[1];
-    if(counts[0]!==end||counts[1]>end)errors.push('目录数量不符');
+    if(counts[0]!==(session.nodeCount??end)||counts[1]>(session.nodeCount??end)||tree&&counts[0]!==counts[1])errors.push('目录数量不符');
     let anchor=0,frame,segment=0,broken=false;
-    for(let n=begin;n<=to;n++){
+    const order=tree?headers.filter(h=>h.seq<=to).map(h=>h.seq):Array.from({length:Math.min(to-begin+1,params.maxReads+1)},(_,i)=>i+begin);
+    for(const n of order){
         check();
-        if(Date.now()-start>params.maxMs||n-begin>=params.maxReads){errors.push('达到时间或步数上限');break}
+        if(Date.now()-start>params.maxMs||report.已检>=params.maxReads){errors.push('达到时间或步数上限');break}
         const [r,h]=await Promise.all(['steps','stepHeaders'].map(k=>store.get(k,[id,n])));
         if(copy){rows.push(r);old.push(h)}
         if(r?.kind==='anchor'){anchor=n;segment=0;broken=false;report.锚点++}else if(r?.kind==='delta')report.差分++;
@@ -212,7 +290,19 @@ async function inspectTimeline(host,t,id,opts={}){
         if(report.字节>params.maxBytes){errors.push('达到字节上限');break}
         report.已检++;
         try{
-            checkRow(r,n,anchor);
+            if(tree){
+                const p=depths.get(r.parentStepId);
+                if(n===1?r.parentStepId!==null:!p||r.parentStepId>=n)throw Error('缺步或前序错误');
+                if(h&&treeHeader(h).parentStepId!==r.parentStepId)throw Error('表头父步冲突');
+                anchor=r.kind==='anchor'?n:p?.anchor;
+                const distance=n===anchor?0:(p?.distance??64)+1;
+                if(distance>=64)throw Error('锚点越界');
+                depths.set(n,{anchor,distance});
+                const base=parents.get(r.parentStepId);
+                frame=base?.frame;segment=n===anchor?0:base?.segment||0;
+                broken=n!==anchor&&!frame?r.parentStepId:false;
+            }
+            checkRow(r,n,anchor,tree);
             if(h&&['seq','sessionId','capturedAt','title','kind','payloadBytes'].some(k=>h[k]!==r[k]))throw Error('表头身份冲突');
             if(h&&((h.star!==undefined&&h.star!==''&&typeof h.star!=='boolean')||h.bookmarkNote&&typeof h.bookmarkNote!=='string'))throw Error('书签格式异常');
             const link=r.linkedBackupId||h?.linkedBackupId;
@@ -229,6 +319,11 @@ async function inspectTimeline(host,t,id,opts={}){
                 const data=reconstructOwnIDBGraph(passiveJSON(new TextDecoder().decode(raw)));
                 frame=n===anchor?data:host.SugarCube.State.deltaDecode([frame,data])[1];
                 if(frame?.title!==r.title||!frame.variables)throw Error('重建帧异常');
+                if(tree){
+                    if(uses.has(n))parents.set(n,{frame,segment});
+                    const p=r.parentStepId;
+                    if(n!==anchor&&uses.set(p,uses.get(p)-1).get(p)===0)parents.delete(p);
+                }
                 report.重建++;
             }
             const next={...stepHeader(r),...h,anchorSeq:anchor};
@@ -243,8 +338,8 @@ async function inspectTimeline(host,t,id,opts={}){
             const count=Object.keys(fixed).filter(k=>fixed[k]!==h?.[k]).length;
             if(count||!h){report.可补步骤++;report.可补字段+=count}
             if(!fixed.preview)report.无正文++;
-            if(n===prefix+1){
-                prefix=n;
+            if(tree?prefix===report.已检-1:n===prefix+1){
+                prefix=tree?prefix+1:n;
                 if(copy)heads.push(fixed);
             }
         }catch(e){
@@ -257,10 +352,10 @@ async function inspectTimeline(host,t,id,opts={}){
     }
     check();
     if(JSON.stringify(session)!==JSON.stringify(await store.get('sessions',id)))errors.push('会话变化，结果过期');
-    report.未检=to-begin+1-report.已检;report.耗时毫秒=Date.now()-start;
+    report.未检=(tree?order.length:to-begin+1)-report.已检;report.耗时毫秒=Date.now()-start;
     report.连续有效=prefix;
-    if(copy&&prefix&&!report.未检&&(!errors.length||opts.allowPrefix&&errors.every(e=>e.startsWith('#')||e==='目录数量不符'))){
-        if(opts.confirm?.(report)){
+    if(copy&&prefix&&!report.未检&&(!errors.length||!tree&&opts.allowPrefix&&errors.every(e=>e.startsWith('#')||e==='目录数量不符'))){
+        if(await opts.confirm?.(report)){
             check();
             const total=heads.filter(h=>!h.preview).length;
             if(total&&t.extract){
@@ -268,12 +363,17 @@ async function inspectTimeline(host,t,id,opts={}){
                 // and its isolated copy need to coexist across a batch yield.
                 async function* missing(){
                     let current;
+                    const frames=new Map(),remaining=new Map();
+                    for(const row of rows)if(row?.kind==='delta')remaining.set(row.parentStepId,(remaining.get(row.parentStepId)||0)+1);
                     for(const [i,header] of heads.entries()){
                         check();
                         const row=rows[i];
                         const raw=await graphStream(row.gzBytes,true,params.maxBytes);
                         const data=reconstructOwnIDBGraph(passiveJSON(new TextDecoder().decode(raw)));
-                        current=row.kind==='anchor'?data:host.SugarCube.State.deltaDecode([current,data])[1];
+                        const p=row.parentStepId;
+                        current=row.kind==='anchor'?data:host.SugarCube.State.deltaDecode([frames.get(p),data])[1];
+                        if(remaining.has(row.seq))frames.set(row.seq,current);
+                        if(row.kind==='delta'&&remaining.set(p,remaining.get(p)-1).get(p)===0)frames.delete(p);
                         if(!header.preview)yield {frame:current,header};
                     }
                 }
@@ -337,7 +437,7 @@ function rewriteChain(host,store,session,plan){
                             const {gzBytes:b,...other}=rs.result[i];
                             return !same(meta,other)||gzBytes?.length!==b?.length||gzBytes&&!gzBytes.every((v,j)=>v===b[j]);
                         }))throw Error('源步骤或表头已变化');
-                    const n=plan.heads.length;
+                    const n=session.branches?session.headSeq:plan.heads.length;
                     if(plan.overwrite){
                         if(prior)clear(hidden);
                         insert({sessionId:hidden,original:session,hiddenBackupFor:id,hiddenFromList:true,
@@ -374,4 +474,30 @@ async function chainDownload(host,t,id){
     a.href=URL.createObjectURL(new Blob([bytes]));a.download=name;a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     return name;
+}
+
+function timelineTree(s){
+    s.nextSeq??=s.headSeq;s.nodeCount??=s.headSeq;s.activeBranchId??=0;
+    s.branches??={0:{id:0,name:'主干',firstSeq:1,rootSeq:1,headSeq:s.headSeq,createdAt:s.createdAt}};
+    s.nextBranchId??=Math.max(0,...Object.values(s.branches).map(b=>b.id));
+    return s;
+}
+function treeHeader(h){
+    return {seq:h.seq,parentStepId:h.parentStepId===undefined?h.seq-1||null:h.parentStepId,branchId:h.branchId??0,depth:h.branchId==null?h.seq:h.depth??h.seq};
+}
+function branchGarbage(s,rows,key,attachments){
+    const byId=new Map(rows.map(r=>[r.seq,r])),alive=new Set();
+    function retain(n){
+        while(n&&!alive.has(n)){
+            const r=byId.get(n);
+            if(!r||r.parentStepId>=n)throw Error('分支引用异常');
+            alive.add(n);n=r.parentStepId;
+        }
+    }
+    for(const b of Object.values(s.branches))if(b.id!==+key)retain(b.headSeq);
+    for(const a of attachments)if(a.sessionId===s.sessionId)retain(a.tipSeq??a.upToSeq);
+    const kept=rows.filter(r=>r.branchId===+key&&alive.has(r.seq));
+    if(kept.length)s.branches[key].headSeq=kept.at(-1).seq;
+    else delete s.branches[key];
+    return rows.filter(r=>!alive.has(r.seq)).map(r=>r.seq);
 }

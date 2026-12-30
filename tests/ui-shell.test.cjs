@@ -207,7 +207,7 @@ function createMockEnv(withRewind = true) {
     const ctx = vm.createContext({ host, api, hooks });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/backup/ui-shell.js'), 'utf8'), ctx);
     const shell = vm.runInContext('installAutoBackupShell(host, api, hooks)', ctx);
-    return { doc, sidebar, shell, calls, timers, intervals, downloads, logInput, fullExportInput, backupMain };
+    return { host, doc, sidebar, shell, calls, timers, intervals, downloads, logInput, fullExportInput, backupMain };
 }
 
 test('BBBA layout: single sidebar entry, backup tab order, centralized real budgets, inline library sub-tabs', async () => {
@@ -297,15 +297,15 @@ test('plain copy avoids 全量->完整 corruption, 0.5s hover tip, event-driven 
 
 test('rewind-only build profile excludes ui-shell.js', () => {
     const version=require('../package.json').version;
-    const report=JSON.parse(fs.readFileSync(path.join(__dirname,'../build',version,'build-report.json'),'utf8'));
+    const report=JSON.parse(fs.readFileSync(path.join(__dirname,'../build',process.env.AB_BUILD||version,'build-report.json'),'utf8'));
     for(const r of report)assert.equal(r.sources.includes('src/backup/ui-shell.js'), r.profile!=='rewind-only');
 });
 test('layout defaults, independent orders and safe fallback for removed library routes', () => {
     const {shell} = createMockEnv(true);
     const defaults = shell.normalizeLayout();
-    assert.equal(defaults.main.join(), 'library,rewind,backup,restore,settings,other,help');
+    assert.equal(defaults.main.join(), 'rewind,library,backup,restore,settings,other,help');
     assert.equal(defaults.native.join(), 'settings');
-    assert.equal(defaults.home, 'library');
+    assert.equal(defaults.home, 'rewind');
     assert.equal(defaults.first, 'original');
     assert.equal(defaults.sidebar, true);
     const custom = shell.normalizeLayout({main:['settings','settings','unknown'],native:['library','settings','library'],first:'library-implicit',home:'library',sidebar:false});
@@ -327,7 +327,7 @@ test('only migrate exact unmarked trailing rewind order',()=>{
     const main='library,backup,restore,settings,other,help,rewind'.split(',');
     const layout={main,home:'settings',sidebar:false,native:['other']};
     const next=shell.normalizeLayout(layout);
-    assert.equal(next.main[1],'rewind');assert.equal(next.home,'settings');
+    assert.equal(next.main[0],'rewind');assert.equal(next.home,'settings');
     assert.equal(next.sidebar,false);assert.equal(next.native.join(),'other');
     assert.equal(shell.normalizeLayout({...layout,mainEdited:true}).main.join(),main.join());
     [main[1],main[2]]=[main[2],main[1]];
@@ -348,9 +348,32 @@ test('sidebar launcher toggles the open shell without changing programmatic open
 
 test('M6 0.5.x defaults and late timeline registration',()=>{
  const {shell}=createMockEnv(true),main='backup,restore,rewind,library,settings,other,help'.split(',');
- assert.equal(shell.normalizeLayout({main}).main.join(),'library,rewind,backup,restore,settings,other,help');
+ assert.equal(shell.normalizeLayout({main}).main.join(),'rewind,library,backup,restore,settings,other,help');
  assert.equal(shell.normalizeLayout({main,mainEdited:true}).main.join(),main.join());
  const src=fs.readFileSync('src/backup/ui-shell.js','utf8'),api={};
  const tabs=Function('api',src.slice(src.indexOf('const TABS ='),src.indexOf('];',src.indexOf('const TABS ='))+2)+'return TABS')(api);
- assert.match(tabs[1].hint,/暂未启用/);api.timeline={};assert.match(tabs[1].hint,/可视时间轴/);
+ assert.match(tabs[0].hint,/暂未启用/);api.timeline={};assert.match(tabs[0].hint,/可视时间轴/);
+});
+
+test('M3 preserve user decisions independently',()=>{
+ const {shell}=createMockEnv(true),main='library,rewind,backup,restore,settings,other,help'.split(',');
+ assert.equal(shell.normalizeLayout({main,home:'library'}).home,'rewind');
+ assert.equal(shell.normalizeLayout({main,home:'library',homeEdited:true}).home,'library');
+ assert.equal(shell.normalizeLayout({main,mainEdited:true}).main[0],'library');
+});
+
+test('M4 dynamic sidebar',()=>{
+ const {doc,shell,host}=createMockEnv(true),bar=doc.createElement('div');
+ bar.id='ui-bar';doc.body.appendChild(bar);bar.getBoundingClientRect=()=>({right:299.8});
+ const left=()=>{shell.open('backup');return doc.getElementById('ab2-shell').style.left};
+ host.innerWidth=1300;assert.equal(left(),'300px');
+ bar.classList.add('stowed');assert.equal(left(),'0px');
+ bar.classList.remove('stowed');host.innerWidth=780;assert.equal(left(),'0px');
+});
+
+test('M4 CSS zoom on containing block still clears actual sidebar',()=>{
+ const {doc,shell,host}=createMockEnv(true),bar=doc.createElement('div'),overlay=doc.getElementById('ab2-shell');
+ bar.id='ui-bar';doc.body.appendChild(bar);bar.getBoundingClientRect=()=>({right:211});
+ overlay.getBoundingClientRect=()=>({left:.75*parseFloat(overlay.style.left)});
+ host.innerWidth=1920;shell.open('backup');assert.equal(overlay.getBoundingClientRect().left,211);
 });

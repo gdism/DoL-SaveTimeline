@@ -181,6 +181,7 @@ function createBackupService(deps) {
             throw Error('找不到所选参数档');
         }
         return {
+            exportTimelineScope:data.exportTimelineScope==="activeBranch"?"activeBranch":"all",
             ...(data.timelineView ? {timelineView:structuredClone(data.timelineView)} : {}),
             ...(data.timeline ? {timeline: structuredClone(data.timeline)} : {}),
             ...(data.maxStates ? {maxStates:data.maxStates} : {}),
@@ -493,7 +494,7 @@ function createBackupService(deps) {
         if (include(C.TIMELINE) || include(C.IMPLICIT_LIBRARY)) {
             meta.timeline = await timeline()?.exportFiles(extras,
                 storedList.filter(h=>include(C.IMPLICIT_LIBRARY)&&h.library===LIB.IMPLICIT),
-                include(C.TIMELINE),signal) || null;
+                include(C.TIMELINE),signal,options.exportTimelineScope||getSettings().exportTimelineScope) || null;
         }
         if (include(C.SETTINGS)) {
             meta.first = (await firstExportStore.read(getGameId()))?.firstExport?.answer || null;
@@ -760,6 +761,7 @@ function createBackupService(deps) {
             throw Error('请先选择未固定的存档');
         }
         await store.commit(pending.map(header => ({ header, expected: header.rev, remove: true })));
+        await timeline()?.store?.unlink?.(pending.map(h=>h.backupId));
         const skippedPinnedCount = headers.length - pending.length;
         log('delete', 'removed', {
             count: pending.length,
@@ -793,7 +795,9 @@ function createBackupService(deps) {
         if (!chosen.length) {
             throw Error('请先选择存档');
         }
-        const result = await archive().pack(chosen, {}, [], { signal });
+        const extras=[],meta={};
+        if(timeline())meta.timeline=await timeline().exportFiles(extras,headers,false,signal);
+        const result = await archive().pack(chosen, meta, extras, { signal });
         return {
             bytes: result.bytes,
             filename: BRAND.files.selectedZip,

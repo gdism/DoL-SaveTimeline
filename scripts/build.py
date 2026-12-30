@@ -57,8 +57,12 @@ def main():
         (folder / "boot.json").write_bytes(data)
         package = out / ("AutoBackup-" + profile + "-" + VERSION + ".mod.zip")
         with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("boot.json", data)
-            archive.writestr(script_path(profile), code.encode("utf-8"))
+            # ZIP timestamps must not change the SHA-256 between acceptance and release.
+            for name, payload in [("boot.json", data), (script_path(profile), code.encode("utf-8"))]:
+                member = zipfile.ZipInfo(name)
+                member.create_system = 0
+                member.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(member, payload)
         with zipfile.ZipFile(package) as archive:
             assert set(archive.namelist()) == {"boot.json", script_path(profile)}
             assert archive.read("boot.json") == (folder / "boot.json").read_bytes()

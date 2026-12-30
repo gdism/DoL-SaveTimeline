@@ -44,21 +44,39 @@ function timelineController(host, store=timelineStore(host)) {
         return copy;
     }
     let previewTicket;
-    function add(moment,n,index) {
+    let topology=new Map();
+    const parent=n=>topology.get(n)?.parentStepId;
+    function cursor(n){
+        session.activeSeq=n;session.activeBranchId=topology.get(n)?.branchId??0;
+    }
+    async function loadTree(s){
+        const rows=await store.headers(s.sessionId);
+        return new Map(rows.map(r=>[r.seq,treeHeader(r)]));
+    }
+    function add(moment,prev,index) {
         const frame = {...moment,variables:copyEntry(moment.variables)};
-        const cut = n<=session.headSeq;
+        timelineTree(session);
+        const n=++session.nextSeq,base=topology.get(prev);
+        let branchId=base?.branchId??0,b=session.branches[branchId];
+        if(prev&&b.headSeq!==prev){
+            const id=++session.nextBranchId;
+            b=session.branches[id]={id,name:'分支 #'+(id+1),parentBranchId:branchId,forkFromSeq:prev,
+                firstSeq:n,createdAt:Date.now(),pinned:false,collapsed:false};
+            branchId=id;
+        }
+        b.headSeq=session.headSeq=n;session.nodeCount++;
         refs.set(moment,n);
-        session.headSeq=session.activeSeq=n;
         const v=frame.variables, seconds=Number(v.timeStamp)||0;
         const clock = new Date(((Number(v.startDate)||62135596800)-62135596800+seconds)*1000);
         const expired = Array.from(S.expired||[]);
-        const row = {sessionId:session.sessionId,seq:n,parentStepId:n===1?null:n-1,lane:0,
+        const row = {sessionId:session.sessionId,seq:n,parentStepId:prev||null,lane:branchId,branchId,
             linkedBackupId:null,badgeKind:null,mark:'',link:'',title:frame.title,pull:frame.pull,
-            expiredAdded:expired.at(-1)??null,expired,depth:index+1,capturedAt:Date.now(),
+            expiredAdded:expired.at(-1)??null,expired,depth:(base?.depth??0)+1,nativeDepth:index+1,capturedAt:Date.now(),
             day:Math.floor(seconds/86400)+1,gameTime:clock.toISOString().slice(11,16)};
         row.display=timelineMetadata(host,frame,clock,n===1 && S.history.length>1);
         if(index===S.activeIndex)previewTicket={row,moment,generation};
-        pipe.add({row,session,frame,cut,interval:params.anchorInterval});
+        topology.set(n,treeHeader(row));cursor(n);
+        pipe.add({row,session:structuredClone(session),live:session,frame,interval:params.anchorInterval});
     }
     let extractingPreview=false;
     async function extract(frames,seed,options){
@@ -74,7 +92,7 @@ function timelineController(host, store=timelineStore(host)) {
             return result;
         }finally{extractingPreview=false}
     }
-    function reset() { if(restoring||extractingPreview)return; hot.clear(); generation++; refs=new WeakMap(); session=null; }
+    function reset() { if(restoring||extractingPreview)return; hot.clear(); generation++; refs=new WeakMap();topology.clear();session=null; }
     function capture() {
         const started = performance.now();
         if (!allowed()) {
@@ -88,18 +106,18 @@ function timelineController(host, store=timelineStore(host)) {
                 generation++;
                 log('cursor','move',{count:refs.get(current)});
             }
-            session.activeSeq=refs.get(current);
+            cursor(refs.get(current));
             return;
         }
         generation++;
         const prev=refs.get(S.history[i-1]);
-        if (prev) {hot.clear();add(current,prev+1,i);}
+        if (prev) {hot.clear();add(current,prev,i);}
         else {
             reset();
             session={sessionId:host.crypto.randomUUID(),leaseOwnerId:owner,createdAt:Date.now(),
                 seed:S.prng?.seed,saveId:current.variables.saveId,character:current.variables.saveName,
                 baseSeq:1,initialExpired:[...(S.expired||[])],headSeq:0,activeSeq:0,persisted:0};
-            for (let j=0;j<=i;j++) add(S.history[j],j+1,j);
+            for (let j=0;j<=i;j++) add(S.history[j],j,j);
         }
         lastMs=performance.now()-started;
         log('capture','queued',{count:session.activeSeq,durationMs:lastMs});
@@ -115,10 +133,10 @@ function timelineController(host, store=timelineStore(host)) {
         }
         return f;
     }
-    function register(first) {
+    function register(ids) {
         refs=new WeakMap();
-        S.history.forEach((m,i)=>refs.set(m,first+i));
-        session.activeSeq=first+S.activeIndex;
+        S.history.forEach((m,i)=>refs.set(m,ids[i]));
+        cursor(ids[S.activeIndex]);
         generation++;
         hot.clear();
     }
@@ -136,7 +154,7 @@ function timelineController(host, store=timelineStore(host)) {
         if(canceled()) return;
         await pipe.flush();
         const prepared=new Map();
-        for (let n=first-1;n>=Math.max(1,first-params.refillBatch);n--) {
+        for (let n=parent(first),i=0;n&&i<params.refillBatch;n=parent(n),i++) {
             if(canceled()) return;
             const item=pipe.peek(id,n)||await pipe.replay(id,n,limits,canceled);
             if(canceled())return;
@@ -150,7 +168,7 @@ function timelineController(host, store=timelineStore(host)) {
         const first=earliest(), id=session?.sessionId;
         if (!id||!allowed()||!(first>1)) return false;
         const extra=[];
-        for(let n=first-1;n>=Math.max(1,first-params.refillBatch);n--){
+        for(let n=parent(first),i=0;n&&i<params.refillBatch;n=parent(n),i++){
             const x=hot.get(n)||pipe.peek(id,n);
             if (!x || x.row.sessionId!==id) break;
             extra.push(x);
@@ -165,10 +183,11 @@ function timelineController(host, store=timelineStore(host)) {
         const before=S.current;
         const item=pipe.peek(id,refs.get(before));
         const exact=item?.row.expired;
-        if (exact && exact.length>=extra.length && S.expired.length===100 && first===item.row.seq-item.row.depth+1)
+        if (exact && exact.length>=extra.length && S.expired.length===100 && S.activeIndex+1===(item.row.nativeDepth??item.row.depth))
             expired.splice(0,expired.length,...exact.slice(0,-extra.length));
+        const ids=extra.map(x=>x.row.seq).concat(S.history.map(m=>refs.get(m)));
         S.unmarshalForSave({history,index,expired,seed:session.seed,idx:S.qc});
-        register(first-extra.length);
+        register(ids);
         log('refill','done',{count:extra.length});
         warm();
         return true;
@@ -217,7 +236,15 @@ function timelineController(host, store=timelineStore(host)) {
             const date=Number(body.details?.data?.date||decoded?.date||source.date)||0;
             const segment={date,seed:state.seed,frames:[],title:source.title,external:!!source.external};
             const a=source.id&&await store.get('attachments',source.id);
-            if(a?.gzChainBytes){
+            if(a?.mode==='ref'){
+                const items=[];
+                for(let n=a.tipSeq;n;){
+                    check();
+                    const item=await pipe.replay(a.sessionId,n);
+                    items.push({frame:item.frame,expired:item.row.expired});n=item.row.parentStepId;
+                }
+                segment.frames.push(...items.reverse());
+            }else if(a?.gzChainBytes){
                 if(await tools.sha256(a.gzChainBytes)!==a.sha256)throw Error('附件校验失败');
                 const chain=await transfer.unpack(a.gzChainBytes);
                 segment.external ||= chain.session.external;
@@ -289,7 +316,7 @@ function timelineController(host, store=timelineStore(host)) {
         }
         return results;
     }
-    const point=()=>session&&{...session};
+    const point=()=>session&&structuredClone(session);
     async function bind(header,s=point()) {
         if(header.protection)last=header;
         if(!s||!backup)return;
@@ -303,27 +330,28 @@ function timelineController(host, store=timelineStore(host)) {
         try {
             const source=await transfer.linked(header.backupId);
             if(!source||current!==S.current||!allowed())return;
-            const first=source.activeSeq-S.activeIndex;
-            if(first<1)return;
+            const tree=await loadTree(source),ids=[];
+            for(let n=source.activeSeq;n&&ids.length<=S.activeIndex;n=tree.get(n)?.parentStepId)ids.unshift(n);
+            if(ids.length!==S.activeIndex+1)return;
             const row=await store.get('steps',[source.sessionId,source.activeSeq]);
             if(row.title!==S.current.title||current!==S.current)return;
-            session=source;
-            register(first);
+            session=timelineTree(source);topology=tree;
+            register(ids);
             warm();
         } catch(e){log('attachment','detached',{message:e.message})}
     }
-    async function exportFiles(extras,headers,includeSessions,signal) {
+    async function exportFiles(extras,headers,includeSessions,signal,scope) {
         const active=point(), gen=generation, start=extras.length;
         try {
             await pipe.flush();
-            const info=await transfer.exportFiles(extras,active,headers,includeSessions,signal);
+            const info=await transfer.exportFiles(extras,active,headers,includeSessions,signal,scope);
             if(gen!==generation)throw Error('打包时进度已变化');
             return info;
         } catch(e){
             extras.splice(start);
             signal?.throwIfAborted();
-            log('export','chain-skipped',{message:e.message});
-            return {count:0,skipped:true};
+            log('export','chain-failed',{message:e.message});
+            throw e;
         }
     }
     async function protect() {
@@ -336,7 +364,7 @@ function timelineController(host, store=timelineStore(host)) {
             await bind(last,here);
         } else {
             const backupId=host.crypto.randomUUID();
-            await store.run(['attachments'],'readwrite',table=>table('attachments').add({backupId,body}));
+            await store.run(['attachments'],'readwrite',table=>table('attachments').add({backupId,body,...(session?{sessionId:session.sessionId,tipSeq:session.activeSeq,mode:'ref'}:{})}));
             if(!(await store.get('attachments',backupId))?.body)throw Error('保护档校验失败');
             last={backupId};
         }
@@ -372,8 +400,9 @@ function timelineController(host, store=timelineStore(host)) {
             }
             const limits=budget(), items=[];
             const row=await store.get('steps',[id,n]);
-            const first=Math.max(1,n-Math.min(Config.history.maxStates,row.depth)+1);
-            for(let i=n;i>=first;i--) {
+            if(!row)throw Error('目标已删除');
+            const tree=await loadTree(target);
+            for(let i=n;i&&items.length<Config.history.maxStates;i=tree.get(i)?.parentStepId){
                 const item=pipe.peek(id,i)||await pipe.replay(id,i,limits);
                 items.unshift(item);
             }
@@ -381,14 +410,14 @@ function timelineController(host, store=timelineStore(host)) {
             check();
             await protect();
             check();
-            const data={history:items.map(revive),index:n-first,expired:row.expired.slice(),seed:row.sourceSeed??target.seed,idx:S.qc};
+            const data={history:items.map(revive),index:items.length-1,expired:row.expired.slice(),seed:row.sourceSeed??target.seed,idx:S.qc};
             const full={id:host.SugarCube.Story.domId,state:data,title:row.title,date:row.capturedAt};
             restoring=true;
             try {
                 host.SugarCube.Save.onLoad.handlers.forEach(fn=>fn(full));
                 S.unmarshalForSave(data);
                 session={...target,activeSeq:n,persisted:target.headSeq};
-                register(first);
+                topology=tree;timelineTree(session);register(items.map(x=>x.row.seq));
                 host.SugarCube.Engine.show();
             } finally { restoring=false; }
             warm();
@@ -402,19 +431,24 @@ function timelineController(host, store=timelineStore(host)) {
             const record=backup?await backup.store.read(target.backupId):await store.get('attachments',target.backupId);
             if(!record?.body)throw Error('找不到保护档');
             check(); await protect(); check();
-            game.restore(record.body);
-            if(backup)await resume(target);
+            restoring=true;
+            try{
+                game.restore(record.body);
+                session=null;refs=new WeakMap();topology=new Map();hot.clear();generation++;
+                await resume(target);
+            }finally{restoring=false}
+            if(!session)capture();
         });
     }
     function safeCapture() {
-        if(extractingPreview)return;
+        if(extractingPreview||restoring)return;
         previewTicket=null;
         try { capture(); } catch(e) { reset(); log('capture','failed',{message:e.message}); }
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
     safeCapture();
     host.jQuery(host.document).on(':passageend.ab2preview',event=>{
-        if(extractingPreview)return;
+        if(extractingPreview||restoring)return;
         const ticket=previewTicket;previewTicket=null;
         if(!ticket||ticket.generation!==generation||ticket.moment!==S.current)return;
         try{
@@ -430,7 +464,37 @@ function timelineController(host, store=timelineStore(host)) {
             if(preview)Object.assign(row.display,{preview,previewSource:'当时正文'});
         }catch{log('preview','unavailable')}
     });
-    return {buildHistory,extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    async function manage(id,key,patch){
+        if(busy)throw Error('操作中');
+        busy=true;
+        try{
+            await pipe.flush();
+            const live=id===session?.sessionId;
+            const updated=await store.manage(id,key,patch,live?session.activeSeq:null);
+            if(live){
+                session=updated;topology=await loadTree(session);
+                if(patch.remove){heat++;hot.clear();pipe.clear();generation++}
+            }
+            return updated;
+        }finally{busy=false}
+    }
+    async function usage(scope='all'){
+        const list=scope==='activeBranch'?(session?[point()]:[]):await store.list();
+        let branches=0,count=0,bytes=0;
+        for(const s of list){
+            const rows=await store.headers(s.sessionId),map=new Map(rows.map(h=>[h.seq,h]));
+            const single=scope==='activeBranch';
+            branches+=single?1:Object.keys(s.branches||{0:{}}).length;
+            if(single){
+                let n=session?.sessionId===s.sessionId?session.activeSeq:s.activeSeq;
+                while(n&&map.has(n)){
+                    const r=map.get(n);bytes+=r.payloadBytes||0;count++;map.delete(n);n=r.parentStepId??n-1;
+                }
+            }else for(const r of rows){bytes+=r.payloadBytes||0;count++}
+        }
+        return list.length+' 个会话 · '+branches+' 条分支 · '+count+' 个节点 · '+(bytes/1048576).toFixed(2)+' MB（压缩）';
+    }
+    return {usage,manage,buildHistory,extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }
 

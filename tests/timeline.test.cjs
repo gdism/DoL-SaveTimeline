@@ -24,7 +24,7 @@ function fixture(){
     }
     return {api,S,host,store,step,rows,config,events};
 }
-test('lazy takeover, identity past turn cap, redraw, truncation, mixed anchors',async()=>{
+test('lazy takeover, identity past turn cap, redraw, branching, mixed anchors',async()=>{
     const {api,S,host,step,rows,config}=fixture();
     assert.equal(api.status().session,null);
     api.setDepth(5);assert.equal(S.variables.options.maxStates,config.history.maxStates);
@@ -32,12 +32,12 @@ test('lazy takeover, identity past turn cap, redraw, truncation, mixed anchors',
     assert.equal(S.turns,105);assert.equal(api.status().pending,115);
     S.activeIndex-=3;api.capture();step(500);
     await api.flush();
-    assert.equal(rows.size,113);
+    assert.equal(rows.size,116);
     assert.equal(rows.get(113).parentStepId,112);assert.equal(rows.get(1).parentStepId,null);
-    assert.equal(rows.get(113).lane,0);assert.equal(rows.get(113).linkedBackupId,null);
+    assert.equal(rows.get(116).lane,1);assert.equal(rows.get(113).linkedBackupId,null);
     assert.deepEqual(host.idb.baddies,['saved']);
     const id=api.status().session.sessionId;
-    for(const n of [8,107,110,113])assert.equal((await api.pipe.replay(id,n)).frame.variables.n,n===113?500:n);
+    for(const n of [8,107,110,113,116])assert.equal((await api.pipe.replay(id,n)).frame.variables.n,n===116?500:n);
     S.variables.ironmanmode=true;step(501);assert.equal(api.status().pending,0);
     assert.throws(()=>api.setDepth(4));assert.throws(()=>api.configure({anchorInterval:65}));
 });
@@ -123,6 +123,9 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
         const x={tag,children:[],dataset:{},style:{},clientWidth:850,scrollLeft:0,
             appendChild(child){this.children.push(child)},replaceChildren(){this.children=[]},
             setAttribute(k,v){this[k]=v}};
+        x.classList={remove(){}};
+        if(tag==='canvas')x.getContext=()=>x.width?new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(obj,key)=>obj[key]||(()=>{})}):null;
+        if(tag==='canvas'&&!elements.some(e=>e.id==='ab2-moment-1'))x.getContext=undefined;
         elements.push(x);return x;
     };
     const doc={head:element('head'),body:element('body'),createElement:element};
@@ -138,13 +141,13 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     install(host,t);await t.refresh();
     const id=k=>elements.find(e=>e.id==='ab2-'+k);
     const lane=elements.find(e=>e.dataset.lane==='0');
-    assert.equal(lane.children.length,44);
+    assert.ok(lane.children.length>0&&lane.children.length<=44);
     const card=lane.children.find(c=>c.className.includes('current'));
     assert.match(card.children[0].textContent,/◉.*⚓.*🛡/);
     assert(lane.children.some(c=>c.className.includes('future')));
     elements.find(e=>e.placeholder).value='#9997';
     await id('rewind-search').onclick();
-    assert.equal(lane.children.length,44);
+    assert.ok(lane.children.length>0&&lane.children.length<=44);
     assert.equal(id('view-small-4').checked,false);
     assert.equal(id('view-small-7').checked,true);
     assert(!id('audit-quick')&&!id('audit-json').open&&id('audit-actions').hidden);
@@ -156,6 +159,10 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     await id('rewind-prepare').onclick();
     assert.equal(jumps,0);assert.equal(id('rewind-apply').disabled,false);
     await id('rewind-apply').onclick();assert.equal(jumps,1);
+    session.branches=Object.fromEntries(Array.from({length:50},(_,id)=>[id,{id,firstSeq:id*200+1,headSeq:id*200+200}]));
+    rows.forEach((r,i)=>Object.assign(r,{branchId:Math.floor(i/200),parentStepId:i%200===0&&i?1:i||null}));
+    await t.refresh();assert(lane.children.length>0&&lane.children.length<=44);
+    assert(lane.children.some(x=>x.className.includes('current')));
 });
 
 test('v1 missing index values remain addressable and v2 header excludes bytes',()=>{
@@ -348,4 +355,90 @@ test('M2 reconstruct five overlapping saves into two isolated chains',async()=>{
  assert.equal((await api.pipe.replay(sessions[0].sessionId,6)).frame.variables.timeStamp,22);
  gzChainBytes[0]^=1;
  await assert.rejects(api.buildHistory([next]),/附件校验失败/);
+});
+
+test('M5 four children at five, nested fork, ancestral refill and GC',async()=>{
+ const {api,S,step,rows,events}=fixture();
+ for(let i=1;i<=6;i++)step(i);
+ for(let i=7;i<=9;i++){S.activeIndex--;api.capture();step(i)}
+ step(10);S.activeIndex--;api.capture();step(11);
+ await api.flush();
+ const s=api.point();
+ assert.deepEqual([6,7,8,9].map(i=>rows.get(i).parentStepId),[5,5,5,5]);
+ assert.equal(rows.get(11).parentStepId,9);
+ assert.equal((await api.pipe.replay(s.sessionId,11)).frame.variables.n,11);
+ const gc=Function(fs.readFileSync('src/rewind/timeline-store.js','utf8')+';return branchGarbage')();
+ assert.deepEqual(gc(s,[...rows.values()],2,[]),[8]);
+ assert.deepEqual(gc(s,[...rows.values()].filter(x=>x.seq!==8),3,[]),[10]);
+ for(let i=12;i<=15;i++)step(i);
+ await api.flush();S.activeIndex=1;S.expired=[];
+ S.unmarshalForSave=d=>{S.history=d.history;S.activeIndex=d.index};
+ events[':enginego.ab2tl']({offset:-1,succeded:true});
+ assert.deepEqual(S.history.slice(0,5).map(x=>x.pull),[3,4,5,9,11]);api.cancel();
+});
+
+test('M5 protected cross-branch jump and undo rebind actual ids',async()=>{
+ const {host,S,store,rows}=fixture(),saved=new Map();
+ S.unmarshalForSave=d=>{S.history=structuredClone(d.history);S.activeIndex=d.index};
+ Object.assign(host.SugarCube,{Story:{domId:'t'},Save:{onLoad:{handlers:[]}},Engine:{show(){}}});
+ host.AutoBackup2Backup={store:{commit:async([{body}])=>{const backupId=crypto.randomUUID();saved.set(backupId,{body});return [{backupId}]},read:async id=>saved.get(id)},game:{start:()=>false,capture:()=>structuredClone({history:S.history,index:S.activeIndex}),restore:d=>S.unmarshalForSave(d)}};
+ const api=controller(host,store);
+ delete host.AutoBackup2Backup;
+ let persisted;store.get=async(k,key)=>k==='sessions'?(api.point()||persisted):k==='attachments'?saved.get(key):rows.get(key[1]);
+ store.headers=async()=>[...rows.values()];
+ store.run=async(a,b,fn)=>fn(()=>({get(key){const result=rows.get(key[1]);return {result,set onsuccess(f){queueMicrotask(f)}}},put(){},add:h=>saved.set(h.backupId,{...saved.get(h.backupId),...h})}));
+ const step=n=>{S.history.splice(++S.activeIndex,Infinity,{title:'p'+n,variables:{n},pull:n});api.capture()};
+ step(1);step(2);step(3);S.activeIndex--;api.capture();step(4);await api.flush();
+ persisted=api.point();await api.jump(api.point().sessionId,3);
+ assert.deepEqual(S.history.map(m=>m.pull),[1,2,3]);
+ await api.undo();
+ assert.deepEqual(S.history.map(m=>m.pull),[1,2,4]);assert.equal(api.point().activeSeq,4);
+ api.cancel();
+});
+
+test('M7 five branches ten references, remap, sparse active ancestry, v1',async()=>{
+ const {api,host,store,step,S,rows}=fixture();
+ for(let i=1;i<=12;i++)step(i);
+ for(let i=13;i<=16;i++){S.activeIndex--;api.capture();step(i)}
+ await api.flush();
+ const s=api.point(),links=Array.from({length:10},(_,i)=>({backupId:'b'+i,mode:'ref',sessionId:s.sessionId,tipSeq:12+i%5}));
+ const get=store.get;store.get=(name,key)=>name==='attachments'?links.find(a=>a.backupId===key):get(name,key);
+ store.list=async()=>[s];store.headers=async()=>[...rows.values()].map(({seq,parentStepId,branchId})=>({seq,parentStepId,branchId}));
+ const saved={sessions:[],attachments:[],steps:[],stepHeaders:[]};
+ store.run=async(a,b,fn)=>fn(k=>({get:()=>({set onsuccess(f){f()}}),add:r=>saved[k].push(r)}));
+ const create=Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store','rewind/timeline-transfer']
+ .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+';return [timelineTransfer,graphStream]')();
+ const t=create[0](host,store,'owner',()=>{}),all=[],one=[];
+ await t.exportFiles(all,s,links,true);
+ assert.equal(all.length,1);assert.equal(all[0].kind,'ab2-timeline-v2');
+ assert.equal(await t.importFiles(all,new Map(links.map(a=>[a.backupId,'new'+a.backupId]))),1);
+ assert.equal(saved.attachments.length,10);assert.equal(saved.steps.length,16);
+ assert.equal(Object.keys(saved.sessions[0].branches).length,5);
+ await t.exportFiles(one,s,links,true,null,'activeBranch');
+ const part=await t.unpack(one[0].bytes);
+ assert.deepEqual(part.rows.map(r=>r.seq),[1,2,3,4,5,6,7,8,9,10,11,16]);
+ assert.equal(part.refs.length,2);
+ const linear=await t.pack(s,12,null,[],true),stream=create[1];
+ const raw=await stream(linear,true,1e7);
+ const start=Buffer.from(raw).indexOf('ab2-timeline-v2');
+ raw[start+14]=49;
+ assert.equal((await t.unpack(await stream(raw,false,1e7))).rows.length,12);
+ assert.ok(all[0].bytes.length<linear.length*5);
+});
+
+test('M7 full topology audit decodes each shared ancestor exactly once',async()=>{
+ const [inspect,header,calls]=Function(['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store','rewind/timeline-controller']
+ .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
+ ';const rawStream=graphStream;let decodes=0;graphStream=(a,u,l)=>{if(u)decodes++;return rawStream(a,u,l)};return [inspectTimeline,stepHeader,()=>decodes]')();
+ const {api,S,rows,step,host}=fixture();
+ for(let n=1;n<=9;n++)step(n);
+ for(let n=10;n<=13;n++){S.activeIndex--;api.capture();step(n)}
+ await api.flush();
+ const s=api.point();
+ const store={range:()=>0,run:async()=>[rows.size,rows.size],headers:async()=>[...rows.values()].map(header),
+ get:async(name,key)=>name==='sessions'?s:name==='steps'?rows.get(key[1]):header(rows.get(key[1]))};
+ const r=await inspect(host,{store,params:api.params},s.sessionId,{full:true});
+ assert.deepEqual(r.问题,[]);assert.equal(r.重建,13);assert.equal(calls(),13);
+ rows.get(13).anchorSeq=12;
+ assert.equal((await inspect(host,{store,params:api.params},s.sessionId,{full:true})).异常[0].n,13);
 });

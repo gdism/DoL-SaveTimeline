@@ -35,8 +35,10 @@ function momentPipeline(host,store,params,log) {
     async function replay(id,n,budget={start:Date.now(),maxBytes:0,maxReads:0},cancel=()=>false) {
         const rows = [await read(id,n,budget)];
         const anchor = rows[0].anchorSeq;
-        if (!Number.isInteger(anchor)||anchor<1||anchor>n||n-anchor>=64) throw Error('锚点越界');
-        for (let i=n-1;i>=anchor;i--) {
+        if (!Number.isInteger(anchor)||anchor<1||anchor>n) throw Error('锚点越界');
+        while(rows.at(-1).seq!==anchor){
+            const child=rows.at(-1),i=child.parentStepId;
+            if(!Number.isInteger(i)||i<anchor||i>=child.seq||rows.length>=64)throw Error('父链异常');
             if (cancel()) throw Error('预热已取消');
             rows.push(await read(id,i,budget));
         }
@@ -69,9 +71,11 @@ function momentPipeline(host,store,params,log) {
             job.frame = frame = structuredClone(frame);
             job.nuked=true; }
         let base = previous;
-        if (n>1 && (base?.row.sessionId!==id || base.row.seq!==n-1))
-            base = cache.get(key(id,n-1)) || await replay(id,n-1);
-        const anchor = job.forceAnchor || n===1 || (n-1)%interval===0 || n-base.row.anchorSeq>=interval;
+        if (n>1 && (base?.row.sessionId!==id || base.row.seq!==row.parentStepId))
+            base = cache.get(key(id,row.parentStepId)) || await replay(id,row.parentStepId);
+        const distance=base?(base.row.anchorDistance??base.row.seq-base.row.anchorSeq)+1:0;
+        const anchor = job.forceAnchor || n===1 || distance>=interval;
+        row.anchorDistance=anchor?0:distance;
         row.kind = anchor?'anchor':'delta';
         row.anchorSeq = anchor?n:base.row.anchorSeq;
         const data = anchor ? frame : State.deltaEncode([base.frame,frame])[1];
@@ -81,12 +85,9 @@ function momentPipeline(host,store,params,log) {
         row.sha256 = await tools.sha256(row.gzBytes);
         await store.write(session,row);
         if ((await read(id,n)).sha256!==row.sha256) throw Error('写后校验不一致');
-        if (job.cut) for (const [k,x] of cache) {
-            if (x.row.sessionId===id && x.row.seq>=n) { cache.delete(k); size-=x.cost; }
-        }
         previous = {row,frame,cost:bytes.length+(anchor?0:base.cost)};
         keep(previous);
-        session.persisted = n;
+        session.persisted = n;if(job.live)job.live.persisted=n;
         log('write','verified',{seq:n,bytes:row.payloadBytes});
     }
     function drain() {
@@ -99,7 +100,8 @@ function momentPipeline(host,store,params,log) {
             }
         })().finally(()=>working=null);
     }
-    return {replay,trim,peek:(id,n)=>cache.get(key(id,n)),
+    return {replay,trim,clear(){cache.clear();previous=null;size=0},
+        peek(id,n){const item=cache.get(key(id,n));if(item)keep(item);return item},
         add(job) { queue.push(job); if (!failure) drain(); },
         async flush() { await drain(); if (failure) throw failure; },
         status:()=>({pending:queue.length,error:failure?.message,cached:cache.size,bytes:size})};

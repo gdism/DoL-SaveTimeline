@@ -274,7 +274,7 @@ function createArchive(host, budget) {
         files.delete('manifest.json');
         for (const e of json.entries) {
             const f = files.get(e.path);
-            if (e.kind===(protocol?.timelineKind||'ab2-timeline-v1')) {
+            if (e.kind==='ab2-timeline-v2'||e.kind===(protocol?.timelineKind||'ab2-timeline-v1')) {
                 files.delete(e.path);
                 if(!f||f.sha256!==e.sha256) problems.push({path:e.path,code:'TIMELINE_HASH'});
                 else chainFiles.push({bytes:f.bytes,backupId:e.backupId,live:e.live===true});
