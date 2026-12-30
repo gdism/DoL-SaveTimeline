@@ -118,12 +118,12 @@ function installAutoBackupShell(host, api, hooks) {
         '#ab2-shell *{box-sizing:border-box}',
         '#ab2-shell .customOverlay.ab2-overlay{position:absolute;z-index:1000;top:10px;right:10px;bottom:10px;left:10px;width:auto;max-width:1000px;height:auto;display:flex;flex-direction:column;line-height:1.5em;text-align:left;font:inherit}',
         '#ab2-shell .ab2-overlay-title{display:flex;align-items:stretch;gap:0;margin:.5rem .5rem 0;border:1px solid var(--150,#777);border-bottom:0;background:var(--800,#222);position:relative}',
-        '#ab2-shell #ab2-overlay-tabs.tab{display:flex;flex-wrap:wrap;gap:0;flex:1 1 auto;width:auto!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important}',
-        '#ab2-shell #ab2-overlay-tabs button{font:inherit;background:transparent;color:var(--200,#ccc);border:0;border-right:1px solid var(--600,#444);padding:6px 14px!important;cursor:pointer;margin:0;width:auto!important;min-width:0!important;flex:0 0 auto}',
+        '#ab2-shell #ab2-overlay-tabs.tab{display:flex;flex-wrap:wrap;gap:0;min-width:0;flex:1 1 0%;width:auto!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important}',
+        '#ab2-shell #ab2-overlay-tabs button{font:inherit;background:transparent;color:var(--200,#ccc);border:0;border-right:1px solid var(--600,#444);white-space:nowrap!important;padding:6px clamp(6px,1.4vw,14px)!important;cursor:pointer;margin:0;width:auto!important;min-width:0!important;flex:0 0 auto}',
         '#ab2-shell #ab2-overlay-tabs button:hover{background:var(--750,#2a2a2a);color:var(--000,#fff)}',
         '#ab2-shell #ab2-overlay-tabs button.tab-selected{background:var(--850,#111);color:var(--000,#fff);font-weight:bold}',
-        '#ab2-shell .ab2-title-right{display:flex;align-items:center;gap:8px;flex:0 0 auto;white-space:nowrap;margin-left:auto;padding:0 36px 0 8px}',
-        '#ab2-shell #ab2-refresh-badge{font-size:12px;color:var(--300,#aaa);white-space:nowrap}',
+        '#ab2-shell .ab2-title-right{display:flex;align-items:center;gap:8px;flex:0 0 auto;white-space:nowrap;margin-left:auto;padding:0 34px 0 0}',
+        '#ab2-shell #ab2-refresh-badge{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
         '#ab2-shell .customOverlayClose{position:absolute;top:50%;transform:translateY(-50%);right:8px;width:24px;height:24px;padding:0;margin:0;border:0;background:transparent;cursor:pointer;opacity:.6}',
         '#ab2-shell .customOverlayClose:hover{opacity:1;background:transparent;border:0}',
         '#ab2-shell .ab2-overlay-content{flex:1;position:relative;padding:.65rem .9rem 1rem;margin:0 .5rem .5rem;border:1px solid var(--150,#777);border-top:1px solid var(--600,#444);background-color:var(--850,#111);color:var(--000,#eee);overflow-y:auto;overflow-wrap:anywhere}',
@@ -622,6 +622,7 @@ function installAutoBackupShell(host, api, hooks) {
         const right = el('div', undefined, titleBar, 'ab2-title-right');
         badge = el('span', '自动刷新待命', right);
         badge.id = 'ab2-refresh-badge';
+        badge.setAttribute('role', 'status');
         const closeBtn = el('button', '', titleBar, 'customOverlayClose');
         closeBtn.type = 'button';
         closeBtn.id = 'ab2-shell-close';
@@ -864,7 +865,10 @@ function installAutoBackupShell(host, api, hooks) {
         Promise.resolve(hooks?.refreshQuiet?.()).then(() => {
             if (badge && !disposed) badge.textContent = '需要时可手动刷新来源';
         }, () => {
-            if (badge && !disposed) badge.textContent = '刷新失败，请手动重试';
+            if (badge && !disposed) {
+                badge.textContent = '刷新失败，请手动重试';
+                hooks.say?.(badge.textContent);
+            }
         });
     }
 

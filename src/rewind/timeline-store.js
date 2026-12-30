@@ -484,10 +484,7 @@ async function chainDownload(host,t,id){
         bytes=await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
         name=id+'.recovery.json.gz';
     }
-    const a=host.document.createElement('a');
-    a.href=URL.createObjectURL(new Blob([bytes]));a.download=name;a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-    return name;
+    return {blob:new Blob([bytes],{type:ab2FileType(name)}),name};
 }
 
 function timelineTree(s){

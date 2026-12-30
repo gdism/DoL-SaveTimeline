@@ -77,7 +77,7 @@ test('M5 semantic precedence, no downgrade, variant upgrade and same version',as
 
 test('M6 safe custom names and zip suffix',()=>{
  const name=Function(fs.readFileSync('src/backup/backup-service.js','utf8')+';return sanitizeArchiveFilename')();
- assert.equal(name(' 示例 Day1.zip.ZIP '),'示例 Day1.zip');
+ assert.equal(name(' 孤儿院 Day450.zip.ZIP '),'孤儿院 Day450.zip');
  assert.equal(name(''),'AutoBackup.zip');
  assert.equal(name('CON'),'_CON.zip');
  assert.doesNotMatch(name('../a\\b:*?"<>|\x03. '),/[\\/:*?"<>|\x03]|\.\./);

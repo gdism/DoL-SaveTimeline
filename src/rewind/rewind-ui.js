@@ -510,6 +510,9 @@ function installTimelineUI(host,t) {
     @media(prefers-reduced-motion:no-preference){.ab2-subchain{animation:ab2-open .21s ease-out}@keyframes ab2-open{from{opacity:0;clip-path:inset(0 45%)}to{opacity:1;clip-path:inset(0)}}}
     #ab2-preheat-params label{display:flex;justify-content:space-between;gap:10px;margin:5px}
     #ab2-preheat-params input{width:10em}
+    #ab2-history-picks,#ab2-history-legacy{display:flex;flex-flow:row wrap;align-items:center;gap:2px 14px}
+    #ab2-history-sources :is(#ab2-history-picks,#ab2-history-legacy)>label{display:inline-flex;width:auto;flex:0 1 auto;max-width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;cursor:pointer;min-height:2.25em}
+    #ab2-history-sources input[type=checkbox]{flex:none}
     #ab2-rewind-advanced summary{cursor:pointer;color:var(--200,#ccc);padding:7px} #ab2-rewind-advanced details{margin:5px 0;padding:5px;border:1px solid var(--600,#444)} #ab2-rewind-advanced label{display:inline-flex;align-items:center;gap:5px;padding:5px}
     `);
     
@@ -1114,9 +1117,9 @@ function installTimelineUI(host,t) {
     if(backup){
         const panel=make(advanced,'details',undefined,'history-sources');
         make(panel,'summary','从历史存档生成回溯差分链');
-        const picks=make(panel,'div'),legacy=make(panel,'details');
+        const picks=make(panel,'div',undefined,'history-picks'),legacy=make(panel,'details');
         make(legacy,'summary','展开旧式原生槽');
-        const old=make(legacy,'div'),selected=new Set(),legacySelected=new Set();
+        const old=make(legacy,'div',undefined,'history-legacy'),selected=new Set(),legacySelected=new Set();
         function choices(parent,sources,set){
             parent.replaceChildren();set.clear();
             for(const src of sources){
@@ -1331,7 +1334,10 @@ function installTimelineUI(host,t) {
     const overwrite=button(auditActions,'修复并覆盖当前时间链','audit-overwrite',()=>audit('overwrite'));
     const copy=button(auditActions,'修复并另存为新会话','audit-copy',()=>audit('copy'));
     button(auditActions,'导出时间链备份','audit-export',async()=>{
-        try{summaryCard.textContent='已请求下载 '+await chainDownload(host,t,verified)}
+        try{
+            const {blob,name}=await chainDownload(host,t,verified);
+            await ab2SaveFile(host,blob,name,text=>summaryCard.textContent=text);
+        }
         catch(e){summaryCard.textContent=e.message}
     });
     const undo=button(checkPanel,'↩ 撤回覆盖前时间链','audit-undo',async()=>{
@@ -1451,17 +1457,18 @@ function installTimelineUI(host,t) {
         panel.style.cssText='background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;width:min(90vw,900px)';
         panel.appendChild(root);
         renderTutorial(doc,panel,true,false);
-        let preparedURL;
+        let pendingLog;
         const download=button(panel,'准备运行日志','rewind-log',async()=>{
-            if(preparedURL){
-                const a=make(panel,'a');
-                a.download='AutoBackup.jsonl';a.href=preparedURL;a.click();a.remove();
-                const url=preparedURL;preparedURL=null;setTimeout(()=>URL.revokeObjectURL(url),30000);
-                download.textContent='准备运行日志';return;
+            if(!pendingLog){
+                const data=(await t.standalone.list()).map(r=>wireJSON(r)+'\n');
+                pendingLog=new Blob(data,{type:'application/x-ndjson'});
+                download.textContent='保存运行日志';return;
             }
-            const data=(await t.standalone.list()).map(r=>wireJSON(r)+'\n');
-            preparedURL=URL.createObjectURL(new Blob(data,{type:'application/x-ndjson'}));
-            download.textContent='点击下载';
+            const result=await ab2SaveFile(host,pendingLog,'AutoBackup.jsonl',text=>notice.textContent=text);
+            if(result==='saved'||result==='sent'){
+                pendingLog=null;
+                download.textContent='准备运行日志';
+            }
         });
         button(panel,'关闭','rewind-close',()=>panel.close());
         const launch=button(doc.body,'时间链','rewind-launch',()=>{panel.showModal();return refresh()});

@@ -25,7 +25,7 @@ function installActions(api) {
 
     /** @type {AbortController | null} */
     let running = null;
-    /** @type {{ button: HTMLButtonElement, url: string, name: string, started: number } | null} */
+    /** @type {{ button: HTMLElement, timer?: number, name: string, started: number } | null} */
     let download = null;
     /** @type {string | null} */
     let pendingId = null;
@@ -109,7 +109,7 @@ function installActions(api) {
     const status = el(document.body, 'div', '', 'ab2-operation');
     status.style.cssText =
         'position:fixed;bottom:10px;right:12px;z-index:2147483646;background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;' +
-        'padding:10px;max-width:75vw';
+        'padding:10px;max-width:85vw;max-height:55vh;overflow:auto;overflow-wrap:anywhere';
     status.hidden = true;
     const note = el(status, 'span');
     note.role = 'status';
@@ -139,19 +139,21 @@ function installActions(api) {
         release('cancel');
     };
     el(status, 'button', '关闭').onclick = () => {
+        release('cancel');
         status.hidden = true;
     };
 
-    /** @param {'timeout' | 'selection' | 'cancel' | 'exit' | 'replace'} reason */
+    /** @param {'complete' | 'timeout' | 'selection' | 'cancel' | 'exit' | 'replace'} reason */
     function release(reason) {
         if (!download) return;
         const { name, started } = download;
-        URL.revokeObjectURL(download.url);
+        window.clearTimeout(download.timer);
         download.button.remove();
         download = null;
         /** @type {Record<string, string>} */
         const labels = {
-            timeout: '请求发出 4 秒后清理',
+            complete: '写入完成',
+            timeout: '保存面板超时清理',
             selection: '切换操作',
             cancel: '取消',
             exit: '退出',
@@ -166,7 +168,7 @@ function installActions(api) {
     }
 
     /**
-     * Prepare a Blob URL for synchronous download inside the player's next click gesture.
+     * Prepare a Blob for synchronous download inside the player's next click gesture.
      * @param {BlobPart} bytes
      * @param {string} name
      */
@@ -174,51 +176,54 @@ function installActions(api) {
         release('replace');
         const started = performance.now();
         log('download-prepare', 'start', { target: name, message: '准备下载文件 ' + name });
-        const blob = new Blob([bytes]);
-        const url = URL.createObjectURL(blob);
-        const b = /** @type {HTMLButtonElement} */ (el(status, 'button', '点击下载', 'ab2-download'));
-        download = { button: b, url, name, started };
-        log('download-prepare', 'ready', {
-            target: name,
-            durationMs: performance.now() - started,
-            count: 1,
-            bytes: /** @type {any} */ (bytes).byteLength ?? blob.size,
-            message: '下载文件已准备',
-        });
-        b.onclick = () => {
-            if (!navigator.userActivation?.isActive && navigator.userActivation) {
-                log('download-request', 'blocked', { target: name, message: '缺少用户点击手势，未请求下载' });
-                say('请直接点击下载按钮');
-                return;
-            }
-            const a = /** @type {HTMLAnchorElement} */ (el(document.body, 'a'));
-            a.href = url;
-            a.download = name;
-            const clickTime = performance.now();
-            log('download-request', 'start', { target: name, message: '用户点击下载 ' + name });
-            try {
-                a.click();
-                log('download-request', 'sent', {
-                    target: name,
-                    count: 1,
-                    durationMs: performance.now() - clickTime,
-                    message: '浏览器下载请求已发出',
-                });
-                say('已发出下载请求');
-                b.remove();
-                setTimeout(() => {
-                    if (download?.url === url) {
-                        release('timeout');
-                    }
-                }, 4000);
-            } catch (e) {
-                const err = /** @type {Error} */ (e);
-                log('download-request', 'error', { target: name, message: err.message });
-                say('浏览器拒绝下载，请重试');
-            } finally {
-                a.remove();
-            }
+        const blob = new Blob([bytes], {type:ab2FileType(name)});
+        const box = el(status, 'div');
+        const b = el(box, 'button', window.cordova?.plugins?.saveDialog ? '选择位置保存' : '点击下载', 'ab2-download');
+        const item = { button:box, name, started, timer:undefined };
+        download = item;
+        const update = text => { if (download === item) say(text); };
+        const expire = () => {
+            item.timer = window.setTimeout(() => {
+                if (download === item) {
+                    release('timeout');
+                    say('保存面板已过期，若需重试请重新导出 · ' + name);
+                }
+            }, 300000);
         };
+        const attempt = async fn => {
+            if (download !== item || b.disabled) return;
+            window.clearTimeout(item.timer);
+            b.disabled = true;
+            try {
+                const result = await fn();
+                log('download-request', result || 'busy', { target:name });
+                if (download !== item) return;
+                if (result === 'saved') release('complete');
+                else {
+                    b.textContent = '重试保存';
+                    expire();
+                }
+            } finally { b.disabled = false; }
+        };
+        b.onclick = () => attempt(() => ab2SaveFile(window, blob, name, update));
+        if (/Android/i.test(navigator.userAgent) && navigator.share && navigator.canShare && window.File) {
+            try {
+                const files = [new File([blob], name, {type:blob.type})];
+                if (navigator.canShare({files})) {
+                    el(box, 'button', '系统分享').onclick = () => attempt(async () => {
+                        try {
+                            await navigator.share({files});
+                            update('已交给所选应用，请在该应用中确认 · ' + name);
+                            return 'sent';
+                        } catch (e) {
+                            update(e.name === 'AbortError' ? '已取消分享' : '分享失败，请重试保存');
+                            return 'cancelled';
+                        }
+                    });
+                }
+            } catch {}
+        }
+        log('download-prepare', 'ready', {target:name, count:1, bytes:blob.size});
         say('已准备就绪 · ' + name);
     }
 
