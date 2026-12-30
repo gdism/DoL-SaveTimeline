@@ -191,6 +191,7 @@ function createMockEnv(withRewind = true) {
         clearInterval(id) { intervals.delete(id); }
     };
     const api = {
+        timeline: withRewind ? {} : null,
         readFirstExportRecord: async () => ({ ok: true, value: { state: 'unrecorded', record: null } }),
         prepareRuntimeLogJSONL: async () => ({ ok: true, value: { text: '{"event":"ok"}\n', entries: 1, byteCount: 15 } })
     };
@@ -205,7 +206,7 @@ function createMockEnv(withRewind = true) {
     };
 
     const ctx = vm.createContext({ host, api, hooks });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/backup/ui-shell.js'), 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync('src/shared/tutorial.js','utf8')+fs.readFileSync(path.join(__dirname, '../src/backup/ui-shell.js'), 'utf8'), ctx);
     const shell = vm.runInContext('installAutoBackupShell(host, api, hooks)', ctx);
     return { host, doc, sidebar, shell, calls, timers, intervals, downloads, logInput, fullExportInput, backupMain };
 }
@@ -218,7 +219,7 @@ test('BBBA layout: single sidebar entry, backup tab order, centralized real budg
     const launch = doc.getElementById('ab2-shell-launch');
     assert.ok(launch);
     assert.equal(launch.parentNode, sidebar);
-    assert.equal(launch.textContent, '备份与恢复');
+    assert.equal(launch.textContent, '时间链');
     assert.equal(doc.getElementById('ab2-loaded-menu-item').classList.contains('ab2-hide-toggle'), true);
 
     // Option 3 = B: backup tab puts full-export ABOVE backup-ui, main CTA in .ab2-bar
@@ -376,4 +377,34 @@ test('M4 CSS zoom on containing block still clears actual sidebar',()=>{
  bar.id='ui-bar';doc.body.appendChild(bar);bar.getBoundingClientRect=()=>({right:211});
  overlay.getBoundingClientRect=()=>({left:.75*parseFloat(overlay.style.left)});
  host.innerWidth=1920;shell.open('backup');assert.equal(overlay.getBoundingClientRect().left,211);
+});
+
+test('launcher names match the installed capabilities',()=>{
+ for(const enabled of [true,false]){
+  const {doc,shell}=createMockEnv(enabled), button=doc.getElementById('ab2-shell-launch');
+  assert.equal(button.textContent,enabled?'时间链':'备份与恢复');
+  assert.ok(button.title.includes(button.textContent));
+  button.click();assert.equal(doc.getElementById('ab2-shell').hidden,false);
+  button.click();assert.equal(doc.getElementById('ab2-shell').hidden,true);
+  shell.dispose();
+ }
+});
+
+test('offline tutorial chapters and zoom controls',()=>{
+ const {doc,shell}=createMockEnv();
+ const book=doc.getElementById('ab2-tutorial');
+ assert.equal(book.tagName,'DETAILS');
+ assert.equal(book.children.filter(n=>n.tagName==='DETAILS').length,8);
+ assert.match(book.parentNode.textContent,/常见疑问/);
+ assert.doesNotMatch(book.parentNode.textContent,/常用按钮速查|三步上手/);
+ assert.equal(doc.getElementById('ab2-tab-help').textContent,'教程与帮助');
+ const page=doc.createElement('div');
+ const create=doc.createElement.bind(doc);
+ doc.createElement=tag=>{const n=create(tag);n.showModal=()=>n.open=true;n.close=()=>n.onclose();return n};
+ Function('AB_TUTORIAL',fs.readFileSync('src/shared/tutorial.js','utf8')+';return renderTutorial')({'01-library':'data:image/png;base64,AA'})(doc,page,false,true);
+ const button=page.children[2].children[2].children[2];
+ for(const close of [d=>d.children[0].children[0].click(),d=>d.onclick({target:d}),d=>d.onkeydown({key:'Escape',stopPropagation(){},preventDefault(){}})]){
+  button.click();const d=page.children.at(-1);assert.ok(d.open);close(d);assert.equal(d.parentNode,null);
+ }
+ shell.dispose();
 });

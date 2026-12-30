@@ -20,6 +20,7 @@ function installAutoBackupShell(host, api, hooks) {
         else if (typeof api?.audit === 'function') api.audit(stage, code, detail);
     };
     const SHELL_ID = 'ab2-shell';
+    const launcher = api.timeline || typeof mountTimeline === 'function' ? '时间链' : '备份与恢复';
     const TABS = [
         { key: 'rewind', label: '时间链', get hint(){return api.timeline?'查看可视时间轴、多选筛选并回溯到任意已记录步骤。':'回溯功能暂未启用。'} },
         { key: 'library', label: '备份库', hint: '页内切换查看「已载入存档」和「自动备份库」，不做独立弹窗，不改原生槽位。' },
@@ -27,11 +28,11 @@ function installAutoBackupShell(host, api, hooks) {
         { key: 'restore', label: '恢复与导入', hint: '导入全量备份 ZIP、导入单个 .save 存档，或核对/继续/撤回之前的导入操作。' },
         { key: 'settings', label: '设置', hint: '调整入口、页签顺序和默认页面。' },
         { key: 'other', label: '其他', hint: '导出运行日志 (.jsonl)、集中管理全部性能与额度参数、查看首次使用提示状态。' },
-        { key: 'help', label: '帮助', hint: '三步上手指南、常用按钮说明与常见疑问解答。' }
+        { key: 'help', label: '教程与帮助', hint: '查看离线图文教程与常见疑问。' }
     ];
 
     const TIPS = {
-        'ab2-shell-launch': ['备份与恢复', '打开 ' + brandTitle + ' 独立管理窗口。不会立刻写入或改动游戏存档。'],
+        'ab2-shell-launch': [launcher, '打开或关闭「' + launcher + '」' + brandTitle + ' 独立管理窗口。不会立刻写入或改动游戏存档。'],
         'ab2-shell-close': ['关闭窗口', '隐藏管理窗口，不影响已保存的备份文件或游戏进度。'],
         'ab2-full-export-prepare': ['准备完整备份包', '固定打包全部 9 类数据（当前进度、全部存档位、自动备份、独立库、回溯、模组与配置），适合换机。不会改原生槽位。'],
         'ab2-full-export-download': ['下载完整备份包', '把已准备好的换机完整备份包下载到本地磁盘。'],
@@ -295,9 +296,9 @@ function installAutoBackupShell(host, api, hooks) {
             select.value = layout[key];
             select.onchange = () => update({[key]:select.value}, title + ' → ' + select.selectedOptions[0].textContent);
         }
-        choice('home', '点击侧栏「备份与恢复」时打开', layout.main);
+        choice('home', '点击侧栏「' + launcher + '」时打开', layout.main);
         choice('first', '点击游戏「存档」时打开', layout.native);
-        check(general, 'sidebar', '在游戏进行过程中显示侧栏「备份与恢复」按钮', layout.sidebar,
+        check(general, 'sidebar', '在游戏进行过程中显示侧栏「' + launcher + '」按钮', layout.sidebar,
             sidebar => update({sidebar}, '游戏内侧栏入口' + (sidebar ? '显示' : '隐藏')));
         el('small', '游戏主菜单页将始终保留显示该按钮，防止误关全部入口。', general);
         const grid = el('div', undefined, page, 'settingsGrid');
@@ -431,10 +432,10 @@ function installAutoBackupShell(host, api, hooks) {
         const anchor = save?.closest?.('.sidebarButtonSplit') || save;
         const sidebar = anchor?.parentNode || parent || doc.getElementById('story-caption') || doc.getElementById('ui-bar-body') || doc.body;
         if (!launchBtn) {
-            launchBtn = el('button', '备份与恢复');
+            launchBtn = el('button', launcher);
             launchBtn.id = 'ab2-shell-launch';
             launchBtn.type = 'button';
-            launchBtn.title = '打开或关闭 ' + brandTitle + ' 备份与恢复窗口';
+            launchBtn.title = TIPS['ab2-shell-launch'][1];
             launchBtn.setAttribute('aria-controls', 'ab2-shell');
             launchBtn.setAttribute('aria-expanded', String(!!shell && !shell.hidden));
             on(launchBtn, 'click', () => {
@@ -555,14 +556,7 @@ function installAutoBackupShell(host, api, hooks) {
     }
 
     function buildHelpPage(page) {
-        const s1 = makeSection(page, '三步上手指南');
-        const ol = el('ol', undefined, s1.box);
-        for (const step of [
-            '换机备份：打开「全量备份」→ 点上方「准备完整备份包」→ 就绪后点「下载完整备份包」保存到本地。',
-            '换机导入：新设备打开「恢复与导入」→ 选 ZIP → 核对模组与版本 → 勾选并确认导入独立库 → 在备份库加载。',
-            '日常救档：进入「备份库」在「已载入存档」或「自动备份库」里找回存档，组合包支持受保护的跨分支回溯。'
-        ]) el('li', step, ol);
-
+        renderTutorial(doc,page,launcher==='时间链',true);
         const s2 = makeSection(page, '常见疑问');
         const faq = el('ul', undefined, s2.box);
         for (const q of [
@@ -572,13 +566,6 @@ function installAutoBackupShell(host, api, hooks) {
             '把鼠标停在任意页签或按钮上 0.5 秒，会弹出该按钮的作用与风险说明。'
         ]) el('li', q, faq);
 
-        const s3 = makeSection(page, '常用按钮速查');
-        const ul = el('ul', undefined, s3.box);
-        for (const key of Object.keys(TIPS)) {
-            const li = el('li', undefined, ul);
-            el('strong', TIPS[key][0], li);
-            li.appendChild(doc.createTextNode('：' + TIPS[key][1]));
-        }
     }
 
     async function refreshFirstExportStatus() {
@@ -611,7 +598,7 @@ function installAutoBackupShell(host, api, hooks) {
         shell.hidden = true;
         shell.setAttribute('role', 'dialog');
         shell.setAttribute('aria-modal', 'false');
-        shell.setAttribute('aria-label', brandTitle + ' 备份与恢复');
+        shell.setAttribute('aria-label', brandTitle + ' ' + launcher);
 
         const style = el('style', CSS.replaceAll('#ab2-shell ', ':is(#ab2-shell,#ab2-native-overlay-host) ') + `
             #ab2-shell-launch[hidden]{display:none!important}
@@ -889,7 +876,7 @@ function installAutoBackupShell(host, api, hooks) {
             if (tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'LABEL') {
                 const text = (elNode.textContent || '').trim().slice(0, 32);
                 for (const key of Object.keys(TIPS)) {
-                    if (TIPS[key][0] === text) return { el: elNode, info: TIPS[key] };
+                    if (key !== 'ab2-shell-launch' && TIPS[key][0] === text) return { el: elNode, info: TIPS[key] };
                 }
                 break;
             }

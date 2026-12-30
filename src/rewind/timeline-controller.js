@@ -9,6 +9,25 @@ function timelineController(host, store=timelineStore(host)) {
     };
     const pipe = momentPipeline(host,store,params,log);
     const owner = host.crypto.randomUUID();
+    const lockName=id=>'ab2-tl-owner-'+id;
+    // The document owns this lock until the browser tears down its execution context.
+    const ready=new Promise(resolve=>{
+        try {
+            const locks=host.navigator?.locks;
+            if(!locks)return resolve(null);
+            locks.request(lockName(owner),lock=>{
+                resolve(lock?locks:null);
+                if(lock)return new Promise(()=>{});
+            }).catch(()=>resolve(null));
+        } catch {resolve(null)}
+    });
+    async function available(id){
+        if(id===owner)return true;
+        const locks=await ready;
+        if(!locks)return null;
+        try{return await locks.request(lockName(id),{ifAvailable:true},lock=>Boolean(lock))}
+        catch{return null}
+    }
     let session=null, refs = new WeakMap(), generation=0, lastMs=0, depth;
     const allowed = () => !!S.current && S.passage!=='Start' && !S.variables?.ironmanmode &&
         (!Config.saves.isAllowed || Config.saves.isAllowed());
@@ -135,7 +154,7 @@ function timelineController(host, store=timelineStore(host)) {
     }
     function register(ids) {
         refs=new WeakMap();
-        S.history.forEach((m,i)=>refs.set(m,ids[i]));
+        S.history.forEach((m,i)=>{if(ids[i])refs.set(m,ids[i])});
         cursor(ids[S.activeIndex]);
         generation++;
         hot.clear();
@@ -387,16 +406,21 @@ function timelineController(host, store=timelineStore(host)) {
         finally{busy=false}
     }
     async function jump(id,n) {
+        await reconnecting?.promise;
         return guarded(async check=>{
             let target=await store.get('sessions',id);
             if (!target||!Number.isInteger(n)||n<1||n>target.headSeq)throw Error('目标步不可用');
             if(target.importedFromSaves||target.leaseOwnerId!==owner) {
-                // Retain the read-only source when another tab may still be using it.
-                const copy=await transfer.unpack(await transfer.pack(target));
-                delete copy.session.importedFromSaves;
-                delete copy.session.importKey;
-                target=await transfer.insert(copy);
-                id=target.sessionId;
+                if(await available(target.leaseOwnerId)){
+                    target=await store.claim(id,target.leaseOwnerId,owner);
+                }else{
+                    const copy=await transfer.unpack(await transfer.pack(target));
+                    delete copy.session.importedFromSaves;
+                    delete copy.session.importKey;
+                    copy.session.character='并行副本 · '+(target.character||'进度').replace(/^并行副本 · /,'');
+                    target=await transfer.insert(copy);
+                    id=target.sessionId;
+                }
             }
             const limits=budget(), items=[];
             const row=await store.get('steps',[id,n]);
@@ -440,9 +464,59 @@ function timelineController(host, store=timelineStore(host)) {
             if(!session)capture();
         });
     }
+    // SugarCube restores its own history on reload before the player clicks jump.
+    // Keep only this tab's cursor and frame identities, never game variables.
+    const reloadKey='ab2-tl-reload';
+    let reload, reconnecting;
+    try{
+        const storage=host.sessionStorage;
+        if(storage){
+            const saved=storage.getItem(reloadKey);
+            storage.removeItem(reloadKey);
+            if(saved&&host.performance?.getEntriesByType('navigation')[0]?.type==='reload')
+                reload=passiveJSON(saved);
+            host.addEventListener('pagehide',()=>{
+                try{
+                    storage.removeItem(reloadKey);
+                    if(!session||!allowed()||busy||pipe.status().pending)return;
+                    storage.setItem(reloadKey,wireJSON({
+                        id:session.sessionId,owner,head:session.headSeq,index:S.activeIndex,
+                        frames:S.history.slice(0,S.activeIndex+1).map(m=>[refs.get(m),m.title,m.pull??null])
+                    }));
+                }catch{/* Storage disabled: normal capture stays available. */}
+            });
+        }
+    }catch{reload=null}
+    async function reconnect(saved,current,gen){
+        try{
+            const source=await store.get('sessions',saved.id);
+            if(!source||source.leaseOwnerId!==saved.owner||source.headSeq!==saved.head||
+                source.saveId!==current.variables.saveId||!await available(saved.owner))return;
+            const tree=await loadTree(source),ids=saved.frames.map(f=>f[0]);
+            if(ids.some((n,i)=>!tree.has(n)||i>0&&tree.get(n).parentStepId!==ids[i-1]))return;
+            if(gen!==generation||current!==S.current||!allowed())return;
+            const claimed=await store.claim(saved.id,saved.owner,owner);
+            if(gen!==generation||current!==S.current||!allowed())return;
+            session=timelineTree({...claimed,persisted:claimed.headSeq});topology=tree;
+            register(ids);warm();
+        }catch(e){log('reload','detached',{message:e.message})}
+        finally{
+            reconnecting=null;
+            if(!session&&gen===generation&&current===S.current&&allowed())safeCapture();
+        }
+    }
     function safeCapture() {
         if(extractingPreview||restoring)return;
         previewTicket=null;
+        if(reconnecting?.current===S.current&&reconnecting)return;
+        if(reload&&allowed()){
+            const saved=reload;reload=null;
+            if(saved.index===S.activeIndex&&Array.isArray(saved.frames)&&saved.frames.length===S.activeIndex+1&&
+                S.history.slice(0,S.activeIndex+1).every((m,i)=>saved.frames[i]?.[1]===m.title&&saved.frames[i]?.[2]===(m.pull??null))){
+                reconnecting={current:S.current,promise:reconnect(saved,S.current,generation)};
+                return;
+            }
+        }
         try { capture(); } catch(e) { reset(); log('capture','failed',{message:e.message}); }
     }
     host.jQuery(host.document).on(':onloadsave.ab2tl',reset).on(':passagestart.ab2tl',safeCapture);
@@ -464,6 +538,18 @@ function timelineController(host, store=timelineStore(host)) {
             if(preview)Object.assign(row.display,{preview,previewSource:'当时正文'});
         }catch{log('preview','unavailable')}
     });
+    async function removeSession(id,expected){
+        if(busy||extractingPreview)throw Error('操作中');
+        busy=true;
+        try{
+            await pipe.flush();
+            const source=expected||await store.get('sessions',id);
+            if(!source||source.sessionId!==id)throw Error('会话已变化');
+            if(await available(source.leaseOwnerId)===false)throw Error('另一个标签页正在使用此时间链，请先关闭该页');
+            await store.remove(id,source);
+            if(session?.sessionId===id){heat++;reset();pipe.clear()}
+        }finally{busy=false}
+    }
     async function manage(id,key,patch){
         if(busy)throw Error('操作中');
         busy=true;
@@ -494,7 +580,7 @@ function timelineController(host, store=timelineStore(host)) {
         }
         return list.length+' 个会话 · '+branches+' 条分支 · '+count+' 个节点 · '+(bytes/1048576).toFixed(2)+' MB（压缩）';
     }
-    return {usage,manage,buildHistory,extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:pipe.flush,
+    return {removeSession,usage,manage,buildHistory,extract,pack:transfer.pack,standalone,bind,resume,point,exportFiles,importFiles:transfer.importFiles,jump,undo,preheat,warm,cancel:()=>{heat++;hot.clear()},log,store,pipe,params,configure,setDepth,capture,reset,flush:async()=>{await reconnecting?.promise;await pipe.flush()},
         status:()=>({...pipe.status(),lastMs,generation,session:session&&{...session}})};
 }
 

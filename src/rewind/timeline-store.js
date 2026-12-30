@@ -1,5 +1,4 @@
-// A tab owns only sessions it created. Imported and cold sessions are
-// read-only until explicitly resumed as an independent local session.
+// Resume cold sessions by comparing the persisted owner in one write transaction.
 function timelineStore(host) {
     let opening;
     function open() {
@@ -92,10 +91,25 @@ function timelineStore(host) {
             heads.put({...q.result,star:!!star,bookmarkNote:String(note).slice(0,120)});
         };
     });
-    async function remove(id){
+    function claim(id,expected,owner){
+        return run(['sessions'],'readwrite',(table,done,fail)=>{
+            const sessions=table('sessions'), request=sessions.get(id);
+            request.onsuccess=()=>{
+                const current=request.result;
+                if(!current||current.leaseOwnerId!==expected)return fail(Error('会话租约已变化，请刷新后再试'));
+                current.leaseOwnerId=owner;
+                delete current.importedFromSaves;
+                delete current.importKey;
+                sessions.put(current);
+                done(current);
+            };
+        });
+    }
+    async function remove(id,expected){
         // Materialize references before deleting their only source. Check again in the write transaction.
         const source=await get('sessions',id);
         if(!source)return;
+        if(expected&&JSON.stringify(expected)!==JSON.stringify(source))throw Error("会话已变化，请重新确认");
         const refs=await run(['attachments'],'readonly',(table,done)=>{
             const q=table('attachments').getAll();
             q.onsuccess=()=>done(q.result.filter(a=>a.mode==='ref'&&a.sessionId===id));
@@ -174,7 +188,7 @@ function timelineStore(host) {
             };
         });
     }
-    return {unlink,manage,run,get,write,headers,bookmark,remove,list,range};
+    return {claim,unlink,manage,run,get,write,headers,bookmark,remove,list,range};
 }
 
 function stepHeader(r){

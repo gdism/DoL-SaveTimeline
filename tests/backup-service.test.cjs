@@ -324,7 +324,7 @@ test('optional AdvancedBackup.mapping.register announces databases/keys safely a
 test('#customOverlay native tab coexistence preserves other mod tabs without mis-hiding or restoring stale selection', () => {
     // Verify switching from an ab2 embedded tab to a third-party mod tab releases ab2-embedded
     // and clears stale ab2Selected without re-selecting vanilla tab over the third-party tab.
-    const shellCode = fs.readFileSync('src/shared/constants.js', 'utf8') + '\n' + fs.readFileSync('src/backup/ui-shell.js', 'utf8');
+    const shellCode = fs.readFileSync("src/shared/tutorial.js","utf8") + fs.readFileSync('src/shared/constants.js', 'utf8') + '\n' + fs.readFileSync('src/backup/ui-shell.js', 'utf8');
     let clickHandler = null;
     const classes = () => {
         const set = new Set();

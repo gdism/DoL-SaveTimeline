@@ -115,7 +115,7 @@ test('entry clone isolates pending changes, preserves sparse properties and call
     assert.equal(calls,1);
 });
 test('10,000-step lane mounts bounded cards and search requires explicit confirmation',async()=>{
-    const [install,defaults]=new Function(['shared/constants','shared/graph-codec','rewind/rewind-ui']
+    const [install,defaults]=new Function(['shared/constants','shared/graph-codec','shared/tutorial','rewind/rewind-ui']
         .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n')+
         ';return [installTimelineUI,AB2_CONSTANTS.BUDGETS.timeline]')();
     const elements=[];
@@ -124,6 +124,7 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
             appendChild(child){this.children.push(child)},replaceChildren(){this.children=[]},
             setAttribute(k,v){this[k]=v}};
         x.classList={remove(){}};
+        if(tag==='dialog')x.showModal=()=>{x.open=true};
         if(tag==='canvas')x.getContext=()=>x.width?new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(obj,key)=>obj[key]||(()=>{})}):null;
         if(tag==='canvas'&&!elements.some(e=>e.id==='ab2-moment-1'))x.getContext=undefined;
         elements.push(x);return x;
@@ -163,6 +164,17 @@ test('10,000-step lane mounts bounded cards and search requires explicit confirm
     rows.forEach((r,i)=>Object.assign(r,{branchId:Math.floor(i/200),parentStepId:i%200===0&&i?1:i||null}));
     await t.refresh();assert(lane.children.length>0&&lane.children.length<=44);
     assert(lane.children.some(x=>x.className.includes('current')));
+    assert.equal(id('inner-count').disabled,true);
+    let removed=false;
+    t.store.get=async()=>session;t.removeSession=async key=>{assert.equal(key,'one');removed=true};
+    t.store.list=async()=>removed?[]:[session];
+    const request=id('remove-session').onclick();
+    await new Promise(ok=>setImmediate(ok));
+    const modal=id('tree-confirm');
+    assert.ok(modal&&!removed);
+    modal.remove=()=>{};modal.close=value=>{modal.returnValue=value;modal.onclose()};
+    await id('tree-ok').onclick();await request;
+    assert.ok(removed);assert.ok(id('remove-session').disabled);
 });
 
 test('v1 missing index values remain addressable and v2 header excludes bytes',()=>{
@@ -441,4 +453,90 @@ test('M7 full topology audit decodes each shared ancestor exactly once',async()=
  assert.deepEqual(r.问题,[]);assert.equal(r.重建,13);assert.equal(calls(),13);
  rows.get(13).anchorSeq=12;
  assert.equal((await inspect(host,{store,params:api.params},s.sessionId,{full:true})).异常[0].n,13);
+});
+
+for(const alive of [false,true,null])test('jump and continue with previous owner alive='+alive,async()=>{
+ const {host,S,store,rows}=fixture();
+ S.unmarshalForSave=d=>{S.history=structuredClone(d.history);S.activeIndex=d.index};
+ Object.assign(host.SugarCube,{Story:{domId:'t'},Save:{onLoad:{handlers:[]}},Engine:{show(){}}});
+ host.AutoBackup2Backup={game:{start:()=>true}};
+ const held=new Set();
+ if(alive!==null)host.navigator={locks:{async request(name,opt,cb){
+  if(cb){assert.ok(opt.ifAvailable);return cb(held.has(name)?null:{name})}
+  held.add(name);return opt({name});
+ }}};
+ const api=controller(host,store);
+ const sessions=new Map(),all=new Map();
+ store.write=async(s,r)=>{sessions.set(s.sessionId,structuredClone(s));all.set([s.sessionId,r.seq].join(),structuredClone(r))};
+ store.get=async(k,id)=>structuredClone(k==='sessions'?sessions.get(id):all.get(id.join()));
+ store.headers=async id=>[...all.values()].filter(r=>r.sessionId===id).map(({gzBytes,...h})=>h);
+ store.claim=async(id,old,owner)=>{
+  const s=sessions.get(id);assert.equal(s.leaseOwnerId,old);s.leaseOwnerId=owner;delete s.importedFromSaves;return s;
+ };
+ store.run=async(a,b,fn)=>fn(k=>({add:r=>{if(k==='sessions')sessions.set(r.sessionId,r);if(k==='steps')all.set([r.sessionId,r.seq].join(),r)}}));
+ const step=async n=>{S.history.splice(++S.activeIndex,Infinity,{title:'p'+n,variables:{n},pull:n});api.capture();await api.flush()};
+ await step(1);await step(2);
+ const id=api.point().sessionId,original=sessions.get(id);
+ original.leaseOwnerId='prior';original.importedFromSaves=true;
+ if(alive)held.add('ab2-tl-owner-prior');
+ api.reset();await api.jump(id,1);await step(3);
+ const current=api.point();
+ assert.equal(sessions.size,alive===false?1:2);
+ assert.equal(current.sessionId===id,alive===false);
+ assert.ok(!current.importedFromSaves);
+ assert.equal(all.get([current.sessionId,3].join()).parentStepId,1);
+ if(alive!==false){assert.match(current.character,/并行副本/);assert.equal(original.leaseOwnerId,'prior');assert.ok(!all.has(id+',3'))}
+ else assert.ok(held.has('ab2-tl-owner-'+current.leaseOwnerId));
+ store.remove=async key=>sessions.delete(key);
+ await api.removeSession(current.sessionId);assert.equal(api.point(),null);assert.ok(!sessions.has(current.sessionId));
+ api.cancel();
+});
+
+test('lease CAS rejects stale ownership and remove preserves a replayable attachment',async()=>{
+ const {api,step,host,rows}=fixture();step(1);step(2);await api.flush();
+ const source=api.point(),id=source.sessionId;
+ const data={sessions:new Map([[id,source]]),steps:rows,stepHeaders:new Map(),
+  attachments:new Map([['a',{backupId:'a',sessionId:id,mode:'ref',tipSeq:2}]])};
+ const request=value=>({result:structuredClone(value),set onsuccess(fn){fn()}});
+ const run=async(names,mode,body)=>{
+  let result;
+  body(k=>({get:key=>request(data[k].get(Array.isArray(key)?key[1]:key)),
+   getAll:()=>request([...data[k].values()]),put:r=>data[k].set(r.backupId||r.sessionId,r),
+   delete:key=>key===id?data[k].delete(key):data[k].clear()}),r=>result=r,e=>{throw e});
+  return result;
+ };
+ host.IDBKeyRange={bound:()=>({})};
+ const [make,transfer]=Function('transaction',['shared/constants','shared/bytes','shared/graph-codec','rewind/timeline-store','rewind/timeline-transfer']
+  .map(n=>fs.readFileSync('src/'+n+'.js','utf8')).join('\n').replace('let opening;', 'let opening;run=transaction;')+';return [timelineStore,timelineTransfer]')(run);
+ const store=make(host);
+ const claimed=await store.claim(id,source.leaseOwnerId,'new');
+ await assert.rejects(store.claim(id,source.leaseOwnerId,'stale'),/租约/);
+ await store.remove(id,claimed);
+ assert.equal(data.sessions.size,0);assert.equal(rows.size,0);
+ const attachment=data.attachments.get('a');assert.equal(attachment.mode,'chain');
+ assert.equal((await transfer(host,store,'test',()=>{}).unpack(attachment.gzChainBytes)).rows.length,2);
+});
+
+test('SugarCube reload binds restored history before first automatic capture',async()=>{
+ const {host,S,store,rows}=fixture();
+ let saved,hide,source;
+ host.addEventListener=(event,fn)=>{if(event==='pagehide')hide=fn};
+ host.performance={getEntriesByType:()=>[{type:'reload'}]};
+ host.sessionStorage={setItem:(k,v)=>saved=v,getItem:()=>saved,removeItem:()=>{saved=null}};
+ host.navigator={locks:{async request(name,opts,cb){return (cb||opts)({name})}}};
+ store.get=async(k,id)=>k==='sessions'?source:rows.get(id[1]);
+ store.headers=async()=>[...rows.values()];
+ store.claim=async(id,old,owner)=>({...source,leaseOwnerId:owner});
+ const a=controller(host,store);
+ S.history=[{title:'a',pull:1,variables:{n:1}}];S.activeIndex=0;
+ a.capture();await a.flush();source=a.point();
+ // Native saves may include forward history which has never been captured.
+ S.history.push({title:'future',variables:{n:2},pull:2});
+ hide();assert.ok(saved);
+ S.history=structuredClone(S.history);
+ const b=controller(host,store);await b.flush();
+ assert.equal(b.point().sessionId,source.sessionId);
+ assert.notEqual(b.point().leaseOwnerId,source.leaseOwnerId);
+ assert.equal(b.point().activeSeq,1);assert.equal(rows.size,1);
+ S.activeIndex=1;b.capture();await b.flush();assert.equal(rows.get(2).parentStepId,1);
 });

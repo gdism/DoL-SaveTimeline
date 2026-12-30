@@ -66,6 +66,8 @@ function resizedBird(p,v,w,h){
 }
 function timelinePreferences(saved){
     const p={...timelineDefaults,...saved};
+    if(saved?.innerRevision!==2&&!saved?.innerEdited&&saved?.inner==='s')p.inner='line';
+    p.innerRevision=2;
     if(saved?.detailsRevision!==2&&String(p.details)==='1,2,3,5,6,7,8,10,11,12,13,14,16,19,22,23,24,25')p.details=timelineDefaults.details;
     p.detailsRevision=2;
     for(const [k,v] of Object.entries(timelineDefaults))if(typeof v==='boolean'&&typeof p[k]!=='boolean')p[k]=v;
@@ -231,7 +233,7 @@ function foldedChain(groups,mode,count,vertical,width,height){
 }
 const timelineFields=['步号与角标','中文场景','所在地点','日期和星期','游戏时刻','累计天数','现实时间','战斗','原始段落','金钱','环境天气','六维状态','衣物异常','书签备注','角色与存档','未来步提示','技术锚点','压缩体积','正文首句'];
 const groupFields=['名称与步数','步号范围','游戏时间跨度','现实时间跨度','特殊标记计数','首尾场景','金钱变化','总压缩体积','首尾正文'];
-const timelineDefaults={gridMode:'gameDay',birdSnapEdge:null,scope:'all',scopeRevision:2,small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'s',innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,detailsRevision:2,details:[1,2,3,5,6,7,10,13,14,19,22,23],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdSyncAspect:true,birdLandscape:[260,145],birdPortrait:[145,260],birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
+const timelineDefaults={gridMode:'gameDay',birdSnapEdge:null,scope:'all',scopeRevision:2,small:[1,2,3,5,6,7],big:[1,2,3,4,5],merge:'place',axis:'auto',turn:'auto',map:true,fold:'line',count:4,inner:'line',innerRevision:2,innerEdited:false,innerCount:3,navigation:'both',autoTurn:false,autoMerge:false,low:75,high:118,radius:5,keepOpen:true,keepClosed:true,textMode:'smart',textRevision:2,pixels:[1,2,3],levels:[8,16,30],farIcons:true,previewEnabled:true,previewLimit:80,previewRows:2,searchPreview:true,detailsRevision:2,details:[1,2,3,5,6,7,10,13,14,19,22,23],filterOpen:true,detailOpen:true,doubleClick:true,frame:true,animate:true,birdSyncAspect:true,birdLandscape:[260,145],birdPortrait:[145,260],birdWidth:260,birdHeight:145,opacity:19,searchNotes:true,searchID:true,rememberPanels:false,rememberMini:false,anchorIcon:true,anchorCount:true,anchorMap:true,anchorStrip:false,showStar:true,showShield:true,showSnapshot:true,showCombat:true,showHit:true,showCurrent:true,showAlert:true};
 function realStamp(r,full=false){
     if(r.inherited)return '接管自原存档';
     if(!r.capturedAt)return '';
@@ -368,6 +370,18 @@ function installTimelineUI(host,t) {
     button(historyTools,'刷新 / 重试写入','rewind-refresh',()=>refresh());
     const sessions=make(historyTools,'select');
     sessions.setAttribute('aria-label','存档时间线');
+    const removeChain=button(historyTools,'删除当前时间链','remove-session',async()=>{
+        const id=sessions.value;
+        if(!id)return;
+        await t.flush();
+        const source=await t.store.get('sessions',id);
+        if(!source||sessions.value!==id)throw Error('请重新选择时间链');
+        const title=(source.character||'进度')+' · '+new Date(source.updatedAt).toLocaleString();
+        if(!await confirmAction('删除「'+title+'」共 '+(source.nodeCount??source.headSeq)+' 步？此操作不可撤销。关联快照会保留，不会删除原生存档或备份库中的存档。'))return;
+        if(sessions.value!==id)throw Error('请重新选择时间链');
+        await t.removeSession(id,source);
+        invalidate();await refresh();
+    });
     const bar=cluster('按 '),outer=cluster('组外按 '), modes={place:'地点',day:'游戏日',title:'场景',period:'现实时段',none:'不合并'};
     function select(parent,options){
         const el=make(parent,'select');
@@ -924,6 +938,7 @@ function installTimelineUI(host,t) {
         const data=s?await t.store.headers(s.sessionId):[];
         if(ticket!==request)return;
         sessions.replaceChildren();
+        removeChain.disabled=!s;
         for(const x of list)make(sessions,'option',(x.character||'进度')+' · '+new Date(x.updatedAt).toLocaleString()+' · '+(x.nodeCount??x.headSeq)+' 步').value=x.sessionId;
         if(s)sessions.value=s.sessionId;
         active=s&&s.sessionId===live?.sessionId?live.activeSeq:s?.activeSeq||0;
@@ -1157,6 +1172,7 @@ function installTimelineUI(host,t) {
     function change(k,value){
         const next={...pref,[k]:value};
         if(k==='autoMerge'&&!value)next.scope=viewGroups(rows,active,pref,zoom,expanded).scope;
+        if(k==='inner')next.innerEdited=true;
         if(k==='scope')next.scopeEdited=true;
         if(k==='scope'||k==='merge')expanded.clear();
         if(k==='low'&&value>pref.high||k==='high'&&value<pref.low){
@@ -1434,6 +1450,7 @@ function installTimelineUI(host,t) {
         const panel=make(doc.body,'dialog');
         panel.style.cssText='background:var(--850,#111);color:var(--000,#eee);border:1px solid var(--150,#777);border-radius:0;padding:16px;width:min(90vw,900px)';
         panel.appendChild(root);
+        renderTutorial(doc,panel,true,false);
         let preparedURL;
         const download=button(panel,'准备运行日志','rewind-log',async()=>{
             if(preparedURL){
@@ -1447,7 +1464,7 @@ function installTimelineUI(host,t) {
             download.textContent='点击下载';
         });
         button(panel,'关闭','rewind-close',()=>panel.close());
-        const launch=button(doc.body,'时间线','rewind-launch',()=>{panel.showModal();return refresh()});
+        const launch=button(doc.body,'时间链','rewind-launch',()=>{panel.showModal();return refresh()});
         launch.style.cssText='position:fixed;bottom:12px;right:12px;z-index:9999';
     }
 }

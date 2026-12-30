@@ -107,7 +107,7 @@ test('Chinese location vocabulary covers game fixture declarations, streets and 
 test('preferences preserve explicit legacy choices and inner straight chain',()=>{
     const [pref]=api('timelinePreferences');
     const p=pref({turn:'auto'});
-    assert.deepEqual([p.fold,p.count,p.inner,p.innerCount,p.autoMerge,p.autoTurn],['line',4,'s',3,false,false]);
+    assert.deepEqual([p.fold,p.count,p.inner,p.innerCount,p.autoMerge,p.autoTurn],['line',4,'line',3,false,false]);
     const q=pref({turn:'2',map:false,inner:'line',axis:'y'});
     assert.deepEqual([q.fold,q.count,q.inner,q.navigation,q.axis],['s',3,'line','slider','y']);
 });

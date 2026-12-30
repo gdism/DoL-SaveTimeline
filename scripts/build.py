@@ -1,5 +1,6 @@
 """Local development build. No network, player storage, or legacy build execution."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT/'package.json').read_text('utf8'))['version']
-COMMON = ["src/shared/constants.js","src/shared/bytes.js","src/shared/graph-codec.js"]
+COMMON = ["src/shared/constants.js","src/shared/tutorial.js","src/shared/bytes.js","src/shared/graph-codec.js"]
 BACKUP = ["src/shared/"+n+".js" for n in ("bounded-lz","zip-store")] + ["src/backup/"+n+".js" for n in ("current","idb-store","idb-record","clone-protection","archive","first-export-store","legacy-store-reader","operation-audit","backup-service","library-ui","content-catalog","ui","ui-shell")] + ["src/adapters/loader/mods.js","src/backup/entry.js"]
 REWIND = ["src/rewind/"+n+".js" for n in ("timeline-store","moment-pipeline","timeline-transfer","timeline-controller","rewind-ui","entry")]
 PROFILES = {"backup-only": BACKUP, "rewind-only": ["src/backup/current.js","src/backup/operation-audit.js"] + REWIND, "combined": BACKUP + REWIND}
@@ -17,7 +18,12 @@ def sources(profile):
     return COMMON + PROFILES[profile]
 
 def bundle(profile):
-    text = "\n".join((ROOT / p).read_text(encoding="utf-8") for p in sources(profile))
+    images = {}
+    for name, excluded in [('01-library', 'rewind-only'), ('02-options', 'backup-only')]:
+        if profile != excluded:
+            raw = (ROOT / 'assets' / 'tutorial' / (name + '.png')).read_bytes()
+            images[name] = 'data:image/png;base64,' + base64.b64encode(raw).decode('ascii')
+    text = 'const AB_TUTORIAL=' + json.dumps(images) + ';\n' + "\n".join((ROOT / p).read_text(encoding="utf-8") for p in sources(profile))
     return "(function AutoBackupRuntime() {\n'use strict';\ntry {\nconst AB_VERSION="+json.dumps(VERSION)+";\n" + text + (
         "\n} catch (error) {\n"
         "if (window.console) window.console.error('[AutoBackup]', error.message);\n"
