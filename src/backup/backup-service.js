@@ -513,7 +513,7 @@ function createBackupService(deps) {
 
         const result = await archive().pack(rows, meta, extras, {
             signal,
-            progress: options.progress,
+            progress: options.progress, onProgress: options.onProgress,
             check: verifyStable,
         });
 
@@ -533,7 +533,7 @@ function createBackupService(deps) {
         });
 
         return {
-            bytes: result.bytes,
+            bytes: result.bytes, sha256: result.sha256,
             recordCount: rows.length,
             modCount,
             totalCount,

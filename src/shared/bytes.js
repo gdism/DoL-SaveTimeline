@@ -44,6 +44,12 @@ function portableSha256(value) {
         throw new TypeError('SHA-256 requires bytes');
     }
 
+    return ab2DigestBlocks().finish(data);
+}
+
+// Only feed complete 64-byte blocks before the last slice.
+function ab2DigestBlocks() {
+    let processed = 0;
     const k = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -108,6 +114,13 @@ function portableSha256(value) {
         h[7] += last;
     }
 
+    function update(data) {
+        if (data.length % 64) throw Error('unaligned block');
+        const view = new DataView(data.buffer, data.byteOffset, data.length);
+        for (let i=0;i<data.length;i+=64) block(view,i);
+        processed += data.length;
+    }
+    return {update,finish(data) {
     const length = data.length;
     const remaining = length % 64;
     const view = new DataView(data.buffer, data.byteOffset, length);
@@ -119,11 +132,74 @@ function portableSha256(value) {
     const end = new DataView(tail.buffer);
     tail.set(data.subarray(length - remaining));
     tail[remaining] = 128;
-    end.setUint32(tail.length - 8, Math.floor(length / 0x20000000));
-    end.setUint32(tail.length - 4, length * 8);
+    end.setUint32(tail.length - 8, Math.floor((processed + length) / 0x20000000));
+    end.setUint32(tail.length - 4, (processed + length) * 8);
     for (let i = 0; i < tail.length; i += 64) {
         block(end, i);
     }
 
     return Array.from(h, n => n.toString(16).padStart(8, '0')).join('');
+    }};
+}
+
+/**
+ * Format a byte count for human-readable status messages.
+ * @param {number} bytes
+ * @returns {string}
+ */
+function ab2FormatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${(bytes / 1048576).toFixed(1)} MiB`;
+}
+
+/**
+ * Streamingly compute the SHA-256 hex digest of a Blob or File in chunks.
+ * @param {Blob} blob
+ * @param {{ chunkSize?: number, signal?: AbortSignal, onProgress?: (done: number, total: number) => void }} [options]
+ * @returns {Promise<string>}
+ */
+async function ab2HashBlob(blob, options = {}) {
+    const chunkSize = options.chunkSize ?? 1048576;
+    const { signal, onProgress } = options;
+    if (!Number.isInteger(chunkSize) || chunkSize <= 0 || chunkSize % 64 !== 0) {
+        throw new RangeError('chunkSize must be a positive multiple of 64');
+    }
+    const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    /** @param {Blob} slice @returns {Promise<ArrayBuffer>} */
+    const readSlice = slice => typeof slice.arrayBuffer === 'function'
+        ? slice.arrayBuffer()
+        : new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(/** @type {ArrayBuffer} */ (reader.result));
+            reader.onerror = () => reject(reader.error || new Error('read failed'));
+            reader.readAsArrayBuffer(slice);
+        });
+
+    const total = blob.size;
+    const hasher = ab2DigestBlocks();
+    if (signal?.aborted) throw abortError();
+    if (total === 0) {
+        onProgress?.(0, 0);
+        return hasher.finish(new Uint8Array(0));
+    }
+
+    for (let offset = 0; offset < total; offset += chunkSize) {
+        if (signal?.aborted) throw abortError();
+        const end = Math.min(offset + chunkSize, total);
+        const buf = await readSlice(blob.slice(offset, end));
+        if (signal?.aborted) throw abortError();
+        const view = new Uint8Array(buf);
+        if (offset + chunkSize < total) {
+            hasher.update(view);
+            onProgress?.(end, total);
+            await new Promise(r => setTimeout(r, 0));
+        } else {
+            const digest = hasher.finish(view);
+            onProgress?.(end, total);
+            return digest;
+        }
+    }
+    return hasher.finish(new Uint8Array(0));
 }

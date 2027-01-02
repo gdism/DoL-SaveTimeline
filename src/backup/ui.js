@@ -25,8 +25,10 @@ function installActions(api) {
 
     /** @type {AbortController | null} */
     let running = null;
-    /** @type {{ button: HTMLElement, timer?: number, name: string, started: number } | null} */
+    /** @type {{ button: HTMLElement, timer?: number, name: string, started: number, exportId?: string } | null} */
     let download = null;
+    /** @type {HTMLElement | null} */
+    let verifyBox = null;
     /** @type {string | null} */
     let pendingId = null;
     let operationCount = 1;
@@ -139,14 +141,23 @@ function installActions(api) {
         release('cancel');
     };
     el(status, 'button', '关闭').onclick = () => {
+        clearVerify();
         release('cancel');
         status.hidden = true;
     };
 
+    function clearVerify() {
+        if (verifyBox) {
+            verifyBox.remove();
+            verifyBox = null;
+        }
+    }
+
     /** @param {'complete' | 'timeout' | 'selection' | 'cancel' | 'exit' | 'replace'} reason */
     function release(reason) {
+        if (reason !== 'complete') clearVerify();
         if (!download) return;
-        const { name, started } = download;
+        const { name, started, exportId } = download;
         window.clearTimeout(download.timer);
         download.button.remove();
         download = null;
@@ -159,27 +170,110 @@ function installActions(api) {
             exit: '退出',
             replace: '替换下载',
         };
-        log('download-release', reason, {
+        const detail = {
             count: 1,
             target: name,
             durationMs: performance.now() - started,
             message: '释放下载链接 · ' + labels[reason],
-        });
+        };
+        if (audit.exportLog && exportId) {
+            audit.exportLog('download-release', reason, exportId, detail);
+        } else {
+            log('download-release', reason, detail);
+        }
+    }
+
+    /**
+     * Mount a lightweight post-save verification control after releasing the large Blob.
+     * @param {string} name
+     * @param {number} expectedSize
+     * @param {string | null} expectedSha256
+     * @param {string} exportId
+     */
+    function mountVerify(name, expectedSize, expectedSha256, exportId) {
+        clearVerify();
+        const vbox = el(status, 'div', '', 'ab2-verify-box');
+        verifyBox = vbox;
+        const vprog = /** @type {HTMLProgressElement} */ (el(vbox, 'progress', '', 'ab2-verify-progress'));
+        vprog.hidden = true;
+        vprog.style.cssText = 'display:block;width:100%;margin:4px 0';
+        const vinput = /** @type {HTMLInputElement} */ (el(vbox, 'input', '', 'ab2-verify-file'));
+        vinput.type = 'file';
+        vinput.style.display = 'none';
+        const vbtn = /** @type {HTMLButtonElement} */ (el(vbox, 'button', '验证已保存文件', 'ab2-verify-saved'));
+        vbtn.type = 'button';
+        if (!expectedSha256) {
+            el(vbox, 'small', '（预期摘要暂不可用，仅可核对文件大小）');
+        }
+        vbtn.onclick = () => {
+            vinput.value = '';
+            vinput.click();
+        };
+        vinput.onchange = async () => {
+            const file = vinput.files?.[0] || null;
+            vinput.value = '';
+            const vStart = performance.now();
+            vbtn.disabled = true;
+            vprog.hidden = false;
+            vprog.removeAttribute('value');
+            try {
+                const res = await ab2VerifySavedFile(file, { size: expectedSize, sha256: expectedSha256, name }, (done, total) => {
+                    vprog.max = total;
+                    vprog.value = done;
+                    const pct = total ? Math.floor((done / total) * 100) : 100;
+                    say('正在校验文件 · ' + ab2FormatBytes(done) + ' / ' + ab2FormatBytes(total) + ' · ' + pct + '%');
+                });
+                say(res.message);
+                const detail = {
+                    target: name,
+                    bytes: expectedSize,
+                    actual: res.actualSize,
+                    durationMs: performance.now() - vStart,
+                    message: res.message,
+                };
+                if (audit.exportLog) {
+                    audit.exportLog('download-verify', res.status, exportId, detail);
+                } else {
+                    log('download-verify', res.status, detail);
+                }
+            } finally {
+                vbtn.disabled = false;
+                vprog.hidden = true;
+            }
+        };
     }
 
     /**
      * Prepare a Blob for synchronous download inside the player's next click gesture.
      * @param {BlobPart} bytes
      * @param {string} name
+     * @param {{ sha256?: string | null }} [options]
      */
-    function prepare(bytes, name) {
+    function prepare(bytes, name, options = {}) {
         release('replace');
+        clearVerify();
+        const exportId = crypto.randomUUID();
+        const elog = (stage, code, detail = {}) =>
+            audit.exportLog ? audit.exportLog(stage, code, exportId, detail) : log(stage, code, detail);
         const started = performance.now();
-        log('download-prepare', 'start', { target: name, message: '准备下载文件 ' + name });
-        const blob = new Blob([bytes], {type:ab2FileType(name)});
+        elog('download-prepare', 'start', { target: name, message: '准备下载文件 ' + name });
+        const blob = new Blob([bytes], { type: ab2FileType(name) });
+        if (!blob.size) {
+            elog('download-prepare', 'empty', { target: name, bytes: 0, message: '文件为空，已阻止保存' });
+            say('文件为空，已阻止保存 · ' + name);
+            return;
+        }
+        const hashPromise = options.sha256
+            ? Promise.resolve(options.sha256)
+            : (typeof ab2HashBlob === 'function' ? ab2HashBlob(blob).catch(() => null) : Promise.resolve(null));
         const box = el(status, 'div');
-        const b = el(box, 'button', window.cordova?.plugins?.saveDialog ? '选择位置保存' : '点击下载', 'ab2-download');
-        const item = { button:box, name, started, timer:undefined };
+        const progressWrap = el(box, 'div');
+        progressWrap.hidden = true;
+        const progressBar = /** @type {HTMLProgressElement} */ (el(progressWrap, 'progress', '', 'ab2-save-progress'));
+        progressBar.style.cssText = 'display:block;width:100%;margin:4px 0';
+        const stageNote = el(progressWrap, 'div', '', 'ab2-save-stage');
+        const b = /** @type {HTMLButtonElement} */ (el(box, 'button', window.cordova?.plugins?.saveDialog ? '选择位置保存' : '点击下载', 'ab2-download'));
+        const item = { button: box, name, started, exportId, timer: undefined };
         download = item;
         const update = text => { if (download === item) say(text); };
         const expire = () => {
@@ -190,41 +284,144 @@ function installActions(api) {
                 }
             }, 300000);
         };
-        const attempt = async fn => {
+        const attempt = async (fn, initialChannel = '') => {
             if (download !== item || b.disabled) return;
             window.clearTimeout(item.timer);
             b.disabled = true;
+            /** @type {number | undefined} */
+            let writeTimer;
+            let writeStart = 0;
+            let lastLoggedPct = -1;
+            let lastConfirmed = 0;
+            let totalChunks = 0;
+            let channel = initialChannel;
+            const clickStart = performance.now();
+            const stopTimer = () => {
+                if (writeTimer !== undefined) {
+                    window.clearInterval(writeTimer);
+                    writeTimer = undefined;
+                }
+            };
+            /** @param {any} ev */
+            const onProgress = ev => {
+                if (download !== item || !ev || typeof ev !== 'object') return;
+                if (ev.channel) channel = ev.channel;
+                if (ev.chunks) totalChunks = ev.chunks;
+                if (Number.isFinite(ev.confirmed)) lastConfirmed = ev.confirmed;
+                if (ev.stage === 'staging') {
+                    progressWrap.hidden = false;
+                    progressBar.removeAttribute('value');
+                    stageNote.textContent = '正在准备系统暂存…';
+                    elog('download-stage', 'staging', { target: name, channel, bytes: blob.size, chunks: totalChunks });
+                } else if (ev.stage === 'staging-skipped') {
+                    elog('download-stage', 'staging-skipped', { target: name, channel, bytes: blob.size, chunks: totalChunks });
+                } else if (ev.stage === 'picker') {
+                    progressWrap.hidden = false;
+                    progressBar.removeAttribute('value');
+                    stageNote.textContent = '请在系统窗口选择保存位置…';
+                    elog('download-stage', 'picker', { target: name, channel, bytes: blob.size });
+                } else if (ev.stage === 'transfer') {
+                    stopTimer();
+                    const pct = ev.total ? Math.min(100, Math.floor((ev.confirmed / ev.total) * 100)) : 0;
+                    progressWrap.hidden = false;
+                    progressBar.max = ev.total;
+                    progressBar.value = ev.confirmed;
+                    stageNote.textContent = '正在传输到安卓 · ' + ab2FormatBytes(ev.confirmed) + ' / ' + ab2FormatBytes(ev.total) + ' · ' + pct + '%';
+                    if ((pct === 100 && lastLoggedPct < 100) || pct - lastLoggedPct >= 25) {
+                        lastLoggedPct = pct;
+                        elog('download-progress', 'transfer', {
+                            target: name,
+                            channel,
+                            bytes: ev.total,
+                            confirmed: ev.confirmed,
+                            chunks: totalChunks,
+                        });
+                    }
+                } else if (ev.stage === 'writing' || ev.stage === 'plugin') {
+                    stopTimer();
+                    writeStart = performance.now();
+                    progressWrap.hidden = false;
+                    progressBar.removeAttribute('value');
+                    const tick = () => {
+                        const sec = Math.max(0, Math.floor((performance.now() - writeStart) / 1000));
+                        stageNote.textContent = (ev.stage === 'writing' ? '等待系统完成保存' : '正在通过系统插件保存') + ' · 已用 ' + sec + ' 秒';
+                    };
+                    tick();
+                    writeTimer = window.setInterval(tick, 1000);
+                    elog('download-stage', ev.stage, {
+                        target: name,
+                        channel,
+                        bytes: blob.size,
+                        confirmed: lastConfirmed || undefined,
+                        chunks: totalChunks || undefined,
+                    });
+                } else if (ev.stage === 'interrupted') {
+                    stopTimer();
+                    stageNote.textContent = '传输中断，保存状态未知';
+                    elog('download-stage', 'interrupted', {
+                        target: name,
+                        channel,
+                        bytes: blob.size,
+                        confirmed: ev.confirmed,
+                        chunks: totalChunks,
+                        failedChunk: ev.failedChunk,
+                    });
+                }
+            };
             try {
-                const result = await fn();
-                log('download-request', result || 'busy', { target:name });
+                const result = await fn(onProgress);
+                stopTimer();
+                elog('download-request', result || 'busy', {
+                    target: name,
+                    channel: channel || undefined,
+                    bytes: blob.size,
+                    confirmed: lastConfirmed || undefined,
+                    chunks: totalChunks || undefined,
+                    durationMs: performance.now() - clickStart,
+                });
                 if (download !== item) return;
-                if (result === 'saved') release('complete');
-                else {
+                if (result === 'saved') {
+                    const expectedSha256 = await hashPromise;
+                    if (download !== item) return;
+                    const expectedSize = blob.size;
+                    release('complete');
+                    mountVerify(name, expectedSize, expectedSha256, exportId);
+                } else if (result === 'unknown') {
+                    const expectedSha256 = await hashPromise;
+                    if (download !== item) return;
+                    mountVerify(name, blob.size, expectedSha256, exportId);
+                    b.textContent = '重试保存';
+                    expire();
+                } else {
                     b.textContent = '重试保存';
                     expire();
                 }
-            } finally { b.disabled = false; }
+            } finally {
+                stopTimer();
+                b.disabled = false;
+            }
         };
-        b.onclick = () => attempt(() => ab2SaveFile(window, blob, name, update));
+        b.onclick = () => attempt(onProgress => ab2SaveFile(window, blob, name, update, onProgress));
         if (/Android/i.test(navigator.userAgent) && navigator.share && navigator.canShare && window.File) {
             try {
-                const files = [new File([blob], name, {type:blob.type})];
-                if (navigator.canShare({files})) {
+                const files = [new File([blob], name, { type: blob.type })];
+                if (navigator.canShare({ files })) {
                     el(box, 'button', '系统分享').onclick = () => attempt(async () => {
                         try {
-                            await navigator.share({files});
+                            await navigator.share({ files });
                             update('已交给所选应用，请在该应用中确认 · ' + name);
                             return 'sent';
                         } catch (e) {
-                            update(e.name === 'AbortError' ? '已取消分享' : '分享失败，请重试保存');
+                            const err = /** @type {any} */ (e);
+                            update(err?.name === 'AbortError' ? '已取消分享' : '分享失败，请重试保存');
                             return 'cancelled';
                         }
-                    });
+                    }, 'web-share');
                 }
             } catch {}
         }
-        log('download-prepare', 'ready', {target:name, count:1, bytes:blob.size});
-        say('已准备就绪 · ' + name);
+        elog('download-prepare', 'ready', { target: name, count: 1, bytes: blob.size });
+        say('已准备就绪 · ' + name + ' · ' + ab2FormatBytes(blob.size));
     }
 
     /**
@@ -472,9 +669,15 @@ function installActions(api) {
             all,
             onlySaved,
             selection: ctx.selection,
-            nativeKeys: chosen,filename:archiveName.value,
+            nativeKeys: chosen,
+            filename: archiveName.value,
             signal,
             progress: say,
+            onProgress: p => {
+                if (p?.phase === 'zip-checksums') {
+                    say('正在计算归档校验 · ' + p.completed + ' / ' + p.total);
+                }
+            },
             checkChanged: () => {
                 if (batch !== revision) {
                     throw Error('选择或进度已变化，请重选');
@@ -482,7 +685,7 @@ function installActions(api) {
             },
         });
         operationCount = result.totalCount;
-        prepare(result.bytes, result.filename);
+        prepare(result.bytes, result.filename, { sha256: result.sha256 });
         note.append(' 共 ' + result.recordCount + ' 条存档、' + result.modCount + ' 个模组文件。');
         if (result.skippedCurrent) {
             note.append(' 当前页面不允许保存，仅包含已有存档。');

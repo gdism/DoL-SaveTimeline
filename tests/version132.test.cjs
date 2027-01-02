@@ -15,12 +15,12 @@ test('Android save waits for native completion and excludes concurrent requests'
     assert.match(notes[1],/稍后/);
     finish('content://example/private');
     assert.equal(await job,'saved');
-    assert.match(notes[2],/已保存/);assert.doesNotMatch(notes[2],/content:/);
+    assert.match(notes[2],/尚未校验/);assert.doesNotMatch(notes[2],/content:/);
 });
 test('Cordova cancellation, disk failure and retry stay distinct',async()=>{
     const [save]=factory();
     for(const [error,status] of [['The dialog has been cancelled','cancelled'],[Error('disk full'),'error'],[null,'saved']]){
-        assert.equal(await save(native(async()=>{if(error)throw error}),new Blob(),'x.save',()=>{}),status);
+        assert.equal(await save(native(async()=>{if(error)throw error}),new Blob(['x']),'x.save',()=>{}),status);
     }
 });
 test('Android file picker closes after writing and reports actual name',async()=>{
@@ -34,7 +34,7 @@ test('browser link only reports request and releases its URL later',async()=>{
     const [save]=factory(),a={click(){this.clicked=true},remove(){}};
     let later,revoked,note;
     const host={document:{createElement:()=>a,body:{appendChild(){}}},URL:{createObjectURL:()=>'blob:test',revokeObjectURL:u=>revoked=u},setTimeout:f=>later=f};
-    assert.equal(await save(host,new Blob(),'档.save',x=>note=x),'sent');
+    assert.equal(await save(host,new Blob(['x']),'档.save',x=>note=x),'sent');
     assert.ok(a.clicked);assert.equal(a.download,'档.save');assert.match(note,/无法确认/);
     assert.equal(revoked,undefined);later();assert.equal(revoked,'blob:test');
 });

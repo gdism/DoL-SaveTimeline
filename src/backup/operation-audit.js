@@ -48,7 +48,7 @@ function createAudit(host, enabled) {
     function clean(x) {
         return String(x ?? '')
             .replace(/(?:\{.*|\[\s*["{].*|\(revive:eval\).*)/g, '[正文已隐藏]')
-            .replace(/(?:[A-Z]:[\\/]|file:|https?:|\/(?:home|Users)\/)\S+/gi, '[路径]')
+            .replace(/(?:[A-Z]:[\\/]|file:|content:|https?:|\/(?:home|Users)\/)\S+/gi, '[路径]')
             .replace(/(?:password|token|secret|authorization|bearer|cookie|api[_-]?key)\s*[:= ]\s*\S+/gi, '[已隐藏]')
             .replace(/[A-Za-z0-9+/=]{80,}/g, '[数据]')
             .replace(/[\r\n\t]/g, ' ')
@@ -93,10 +93,10 @@ function createAudit(host, enabled) {
             path: clean(detail.path || moduleName + '/' + stage),
             message: clean(detail.message || reasons[stage + '.' + code] || '模块 ' + stage + ' 事件 ' + code),
         };
-        for (const k of ['target', 'key', 'profile']) {
+        for (const k of ['target', 'key', 'profile', 'channel']) {
             if (detail[k] != null) data[k] = clean(detail[k]);
         }
-        for (const k of ['durationMs', 'count', 'actual', 'limit', 'bytes', 'skipped']) {
+        for (const k of ['durationMs', 'count', 'actual', 'limit', 'bytes', 'skipped', 'confirmed', 'chunks', 'failedChunk']) {
             if (Number.isFinite(detail[k])) data[k] = Math.round(detail[k]);
         }
         const row = {

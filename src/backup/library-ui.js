@@ -240,7 +240,7 @@ function setupManagement(api, ctx) {
             '另存为…',
             async (/** @type {AbortSignal} */ signal) => {
                 const res = await service.packSelectedRecords([...selected], signal);
-                prepare(res.bytes, res.filename);
+                prepare(res.bytes, res.filename, { sha256: res.sha256 });
             },
             '',
             loaded ? 'ab2-selected-save' : 'ab2-implicit-selected-save',

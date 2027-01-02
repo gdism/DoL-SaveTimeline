@@ -73,7 +73,7 @@ function mountBackup() {
         const cloud = createCloud(auditLog);
 
         const audit = Object.freeze({
-            log: auditLog,
+            log: auditLog, exportLog: rawAudit.log,
             list: rawAudit.list,
             flush: rawAudit.flush,
             cloud,
